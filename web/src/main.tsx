@@ -58,8 +58,12 @@ function SessionRef({ id, list, show }: { id: string; list: Conversation[]; show
   );
 }
 
+// The user's own ticks of the task lists in messages, per session, message and checkbox, where they differ from the agent's.
+const ticked: Record<string, boolean> = JSON.parse(localStorage.getItem("kk.ticked") || "{}");
+const taskBoxes = (box: HTMLElement) => [...box.querySelectorAll<HTMLInputElement>("li > input[type=checkbox]")];
+
 const mdCache = new Map<string, string>();
-function Markdown({ text, images = [], partial }: { text: string; images?: Attachment[]; partial?: boolean }) {
+function Markdown({ text, images = [], partial, tasks }: { text: string; images?: Attachment[]; partial?: boolean; tasks?: string }) {
   const key = images.length ? `${text}\0${images.map((i) => i.url).join("\0")}` : text;
   let html = mdCache.get(key);
   if (html === undefined) {
@@ -81,7 +85,23 @@ function Markdown({ text, images = [], partial }: { text: string; images?: Attac
   useLayoutEffect(() => {
     for (const slot of box.current!.querySelectorAll<HTMLElement>("[data-session]")) render(<SessionRef id={slot.dataset.session!} list={list} show={show} />, slot);
   }, [html, list]);
-  return <div ref={box} class="md" dangerouslySetInnerHTML={{ __html: html }} />;
+  useLayoutEffect(() => {
+    if (!tasks) return;
+    taskBoxes(box.current!).forEach((b, n) => {
+      b.disabled = false;
+      b.checked = ticked[`${tasks}/${n}`] ?? b.defaultChecked;
+    });
+  }, [html, tasks]);
+  const tick = (e: MouseEvent) => {
+    const b = e.target as HTMLInputElement;
+    if (b.type !== "checkbox") return;
+    e.stopPropagation();
+    const key = `${tasks}/${taskBoxes(box.current!).indexOf(b)}`;
+    if (b.checked === b.defaultChecked) delete ticked[key];
+    else ticked[key] = b.checked;
+    localStorage.setItem("kk.ticked", JSON.stringify(ticked));
+  };
+  return <div ref={box} class="md" onClick={tick} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 // The open panels in order. Pinned ones stay until hidden; the one marked with ~ is reused by the next session the user
@@ -859,7 +879,7 @@ function toolIcon(tool = "") {
 
 // Agents write whole messages to their transcripts, so a message that arrives while the page is open is revealed
 // progressively instead of appearing at once.
-function Reveal({ text, images }: { text: string; images?: Attachment[] }) {
+function Reveal({ text, images, tasks }: { text: string; images?: Attachment[]; tasks: string }) {
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const [shown, setShown] = useState(still ? text.length : 0);
   useEffect(() => {
@@ -867,7 +887,7 @@ function Reveal({ text, images }: { text: string; images?: Attachment[] }) {
     const t = setTimeout(() => setShown((n) => n + Math.max(6, Math.ceil(text.length / 60))), 16);
     return () => clearTimeout(t);
   }, [shown, text]);
-  return shown >= text.length ? <Markdown text={text} images={images} /> : <Markdown text={text.slice(0, shown)} images={images} partial />;
+  return shown >= text.length ? <Markdown text={text} images={images} tasks={tasks} /> : <Markdown text={text.slice(0, shown)} images={images} partial tasks={tasks} />;
 }
 
 function Feed({ c, live, rewind, retry }: { c: Conversation; live: number; rewind?: Rewind; retry?: () => void }) {
@@ -912,14 +932,14 @@ function Feed({ c, live, rewind, retry }: { c: Conversation; live: number; rewin
       out.push(
         // Claude Code lists only real prompts in its rewind menu; those carry their transcript id.
         <UserMessage key={i} id={c.id} index={i} event={e} rewind={c.harness !== "claude" || e.id ? rewind : undefined}>
-          {e.text && <Markdown text={e.text} images={e.images} />}
+          {e.text && <Markdown text={e.text} images={e.images} tasks={`${c.id}/${i}`} />}
           <Attachments items={e.attachments ?? []} />
         </UserMessage>,
       );
     else
       out.push(
         <div class={`msg ${e.kind}`} key={i} title={when(e.time)} data-event={i}>
-          {e.kind === "assistant" && i >= live ? <Reveal text={e.text ?? ""} images={e.images} /> : e.text && <Markdown text={e.text} images={e.images} />}
+          {e.kind === "assistant" && i >= live ? <Reveal text={e.text ?? ""} images={e.images} tasks={`${c.id}/${i}`} /> : e.text && <Markdown text={e.text} images={e.images} tasks={`${c.id}/${i}`} />}
           <Attachments items={e.attachments ?? []} />
         </div>,
       );

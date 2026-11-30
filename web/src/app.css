@@ -484,6 +484,7 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .md li:has(> input[type="checkbox"]) { list-style: none; margin-left: -22px; padding-left: 24px; text-indent: -24px; }
 .md li:has(> input[type="checkbox"]) > :is(ul, ol, p, pre) { text-indent: 0; }
 .md li > input[type="checkbox"] { width: 13px; height: 13px; margin: 0 7px 0 0; vertical-align: -1px; }
+.md li > input[type="checkbox"]:enabled { cursor: pointer; accent-color: var(--read-strong); }
 .md strong { color: var(--read-strong); font-weight: 600; }
 .md blockquote { padding: 6px 10px; border: 1px solid var(--line-strong); color: var(--text-dim); }
 .md hr { margin: 20px 0; border: 0; border-top: 1px solid var(--line); }

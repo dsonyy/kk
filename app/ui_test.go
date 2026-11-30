@@ -1536,3 +1536,94 @@ func TestRenameInHeader(t *testing.T) {
 		t.Errorf("another session changed its title: %q", c.Title)
 	}
 }
+
+// TestTaskListCheckboxes ticks the task lists of an answer in a session and in the konduktor panel. Nothing reaches the
+// agent; the ticks stay through new messages and a reload, each panel keeps its own.
+func TestTaskListCheckboxes(t *testing.T) {
+	const tasks = "Plan:\n\n- [ ] Write the test\n- [x] Read the code\n- [ ] Ship it"
+	e := newCoordinatorEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, tasks)
+	e.waitFor("answer", id, turnEnded)
+	e.startKonduktor(e.work, tasks)
+
+	p := e.openPage(1400, 800)
+	p.click(fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .dirs > div")].find((d) => d.title.startsWith(%q))`, e.work))
+	p.click(fmt.Sprintf(`document.querySelector(".tile[data-chain='%s']")`, id))
+	boxes := func(part string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll("%s .msg.assistant .md li > input[type=checkbox]")]`, part)
+	}
+	for _, part := range []string{".panels", ".side-panel"} {
+		p.until(boxes(part) + `.length === 3`)
+	}
+	ticks := func(part string) (got []bool) {
+		t.Helper()
+		p.eval(boxes(part)+`.map((b) => b.checked)`, &got)
+		return got
+	}
+	expect := func(when, part string, want ...bool) {
+		t.Helper()
+		if got := ticks(part); !slices.Equal(got, want) {
+			t.Errorf("%s, %s: ticks %v, want %v", when, part, got, want)
+		}
+	}
+	clickBox := func(part string, n, clicks int) {
+		t.Helper()
+		var at struct{ X, Y float64 }
+		p.eval(fmt.Sprintf(`(() => { const b = %s[%d]; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`, boxes(part), n), &at)
+		for i := 1; i <= clicks; i++ {
+			p.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": at.X, "y": at.Y, "button": "left", "buttons": 1, "clickCount": i})
+			p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": at.X, "y": at.Y, "button": "left", "clickCount": i})
+		}
+	}
+	// A background tab of headless Chrome holds the messages at the start of their fade-in, so the screenshots stop it.
+	still := func() {
+		p.eval(`document.head.insertAdjacentHTML("beforeend", "<style>* { animation: none !important; }</style>")`, nil)
+	}
+	expect("at first", ".panels", false, true, false)
+	var look struct{ Cursor, Disabled string }
+	p.eval(`(() => { const b = `+boxes(".panels")+`[0]; return { cursor: getComputedStyle(b).cursor, disabled: String(b.disabled) } })()`, &look)
+	if look.Cursor != "pointer" || look.Disabled != "false" {
+		t.Errorf("checkbox %+v, want an enabled box with a pointer cursor", look)
+	}
+	still()
+	p.shot("tasks-unchecked")
+
+	clickBox(".panels", 0, 1)
+	clickBox(".panels", 1, 1)
+	clickBox(".panels", 2, 3)
+	expect("after the clicks", ".panels", true, false, true)
+	var selected struct {
+		Text  string
+		Quote bool
+	}
+	p.eval(`({ text: getSelection().toString(), quote: !!document.querySelector(".quote-bar") })`, &selected)
+	if selected.Text != "" || selected.Quote {
+		t.Errorf("clicking the checkboxes selected text: %+v", selected)
+	}
+	clickBox(".side-panel", 2, 1)
+	expect("in the konduktor panel", ".side-panel", false, true, true)
+	expect("the session after a tick in the konduktor panel", ".panels", true, false, true)
+	still()
+	p.shot("tasks-checked")
+
+	e.mustKK("send", id, "one more message")
+	p.until(`document.querySelectorAll(".panels .msg.assistant").length === 2`)
+	expect("after the next message", ".panels", true, false, true)
+	users := 0
+	for _, ev := range e.conv(id).Events {
+		if ev.Kind == "user" {
+			users++
+		}
+	}
+	if users != 2 {
+		t.Errorf("the session has %d user messages, want the 2 that were sent", users)
+	}
+
+	p.call("Page.reload", nil)
+	p.until(boxes(".panels") + `.length === 3`)
+	p.until(boxes(".side-panel") + `.length === 3`)
+	expect("after a reload", ".panels", true, false, true)
+	expect("after a reload", ".side-panel", false, true, true)
+	still()
+	p.shot("tasks-reloaded")
+}
