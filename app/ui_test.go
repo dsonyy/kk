@@ -1824,3 +1824,21 @@ func TestTerminalReconnectsAfterRestart(t *testing.T) {
 	p.until(text + `.includes("fake claude started") && !` + text + `.includes("[disconnected]")`)
 }
 
+// On macOS, Option turns a letter into another character, so a mnemonic pressed while typing comes from the key's code.
+func TestMnemonicWithOptionWhileTyping(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("idle", id, turnEnded)
+	p := e.openPage(1600, 900)
+	p.openSession(id)
+	area := `document.querySelector(".composer textarea")`
+	p.until(area)
+	p.eval(fmt.Sprintf(`(() => { const a = %s; a.focus(); a.value = "from option"; a.dispatchEvent(new Event("input", { bubbles: true })) })()`, area), nil)
+	var key string
+	p.eval(`[...document.querySelectorAll(".composer [data-key]")].find((b) => b.textContent.trim() === "Send").dataset.key`, &key)
+	time.Sleep(100 * time.Millisecond)
+	code := "Key" + string(key[0]-'a'+'A')
+	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ß", "code": code, "modifiers": 1})
+	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "ß", "code": code, "modifiers": 1})
+	e.waitFor("the message sent with Option", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: from option") })
+}
