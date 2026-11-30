@@ -324,6 +324,9 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .conv-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 4px var(--gap); padding: 10px var(--gap); border-bottom: 1px solid var(--line); }
 .conv-head h1 { flex: 1 1 12em; min-width: 0; font-size: 16px; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .unpinned > .conv-head h1 { font-style: italic; }
+.conv-head h1.renamable { cursor: text; }
+.conv-head h1:has(input) { overflow: visible; }
+.conv-head h1 input { display: block; width: 100%; padding: 0; border: 0; outline: 1px solid var(--line-strong); outline-offset: 2px; background: none; color: inherit; font: inherit; }
 .conv-head .pin { flex: none; align-self: center; display: flex; margin: 0 -6px 0 -5px; padding: 4px; border-color: transparent; color: var(--text-dim); }
 .conv-head .pin:hover { border-color: var(--line-strong); color: var(--text-strong); }
 .conv-head .pin.on { border-color: var(--line-strong); background: var(--surface-2); color: var(--text-strong); }

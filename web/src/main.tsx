@@ -1146,7 +1146,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
             </button>
           )}
           {!side && !sub && <Star c={c} />}
-          {head ?? <h1>{side ? "konduktor" : c.title || "Untitled"}</h1>}
+          {head ?? (side || sub ? <h1>{side ? "konduktor" : c.title || "Untitled"}</h1> : <Title c={c} />)}
           {sub && (
             <a class="subagent-of" title="Open the session that started this subagent" onClick={() => onShow?.(sub.of)}>
               <Icon name="agent" />
@@ -1310,6 +1310,53 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
         {scheduling && <ScheduleDialog c={c} onClose={() => setScheduling(false)} />}
       </Scope>
     </Tag>
+  );
+}
+
+// Title turns into a field on a click. An empty title gives the session its automatic one back.
+function Title({ c }: { c: Conversation }) {
+  const [editing, setEditing] = useState(false);
+  const [want, setWant] = useState<string>();
+  if (want === c.title) setWant(undefined);
+  const current = want ?? c.title;
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => input.current?.select(), [editing]);
+  const save = (value: string) => {
+    setEditing(false);
+    const title = value.trim();
+    if (title === current) return;
+    if (title) setWant(title);
+    act(async () => {
+      try {
+        await api("PUT", `/api/conversations/${c.id}/title`, { title });
+      } catch (err) {
+        setWant(undefined);
+        throw err;
+      }
+    });
+  };
+  if (!editing)
+    return (
+      <h1 class="renamable" title="Rename" onClick={() => setEditing(true)}>
+        {current || "Untitled"}
+      </h1>
+    );
+  return (
+    <h1>
+      <input
+        ref={input}
+        aria-label="Title"
+        placeholder="Untitled"
+        value={current}
+        onBlur={(e) => save(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== "Escape") return;
+          e.stopPropagation();
+          if (e.key === "Escape") e.currentTarget.value = current;
+          e.currentTarget.blur();
+        }}
+      />
+    </h1>
   );
 }
 

@@ -1447,3 +1447,92 @@ func TestSessionBadges(t *testing.T) {
 	p.until(`(() => { const r = ` + card + `.getBoundingClientRect(), box = document.querySelector(".sidebar .groups").getBoundingClientRect(); return r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 })()`)
 	p.shot("badges-opened")
 }
+
+// TestRenameInHeader renames a session by clicking its title in the header. The field takes the title's place without moving
+// it, Enter and a click elsewhere save, Escape keeps the title, and an empty title brings back the automatic one.
+func TestRenameInHeader(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "plan the refactor")
+	other := e.mustKK("new", "claude", "-C", e.work, "something else")
+	e.waitFor("automatic title", id, func(c convView) bool { return turnEnded(c) && c.Title == "Title: plan the refactor" })
+	e.waitFor("answer", other, turnEnded)
+	p := e.openPage(1400, 800)
+	p.openSession(id)
+	head := fmt.Sprintf(`document.querySelector("#panel-%s .conv-head h1")`, id)
+	input := head + `.querySelector("input")`
+	card := fmt.Sprintf(`document.querySelector(".sidebar .tile[data-chain='%s'] .title")`, id)
+	type box struct{ Left, Top, Width, Height, Size, Text float64 }
+	measure := func() (b box) {
+		p.eval(`(() => {
+			const h = `+head+`, r = h.getBoundingClientRect(), f = h.querySelector("input") ?? h
+			const range = document.createRange(); range.selectNodeContents(f.tagName === "INPUT" ? h : f)
+			return { left: r.left, top: r.top, width: r.width, height: r.height, size: parseFloat(getComputedStyle(f).fontSize), text: f.tagName === "INPUT" ? 0 : range.getBoundingClientRect().height }
+		})()`, &b)
+		return
+	}
+	edit := func() {
+		t.Helper()
+		p.tap(head)
+		p.until(`document.activeElement === ` + input)
+	}
+	typeText := func(text string) {
+		p.call("Input.insertText", map[string]any{"text": text})
+	}
+	p.until(head + `?.textContent === "Title: plan the refactor"`)
+	rest := measure()
+	p.shot("title-at-rest")
+
+	edit()
+	var sel struct{ Start, End, Length int }
+	p.eval(`(() => { const i = `+input+`; return { start: i.selectionStart, end: i.selectionEnd, length: i.value.length } })()`, &sel)
+	if sel.Start != 0 || sel.End != sel.Length || sel.Length != len("Title: plan the refactor") {
+		t.Errorf("the title is not selected in the field: %+v", sel)
+	}
+	if editing := measure(); editing.Left != rest.Left || editing.Top != rest.Top || editing.Width != rest.Width || editing.Height != rest.Height || editing.Size != rest.Size {
+		t.Errorf("the header moved when the title turned into a field: %+v, then %+v", rest, editing)
+	}
+	var font [2]string
+	p.eval(`[getComputedStyle(`+input+`).font, getComputedStyle(`+head+`).font]`, &font)
+	if font[0] != font[1] {
+		t.Errorf("the field's font %q differs from the title's %q", font[0], font[1])
+	}
+	p.shot("title-editing")
+
+	typeText("Discarded")
+	p.press("Escape", 27, "")
+	p.until(head + `.textContent === "Title: plan the refactor" && !` + input)
+	if c := e.conv(id); c.Title != "Title: plan the refactor" {
+		t.Fatalf("Escape saved the title: %q", c.Title)
+	}
+
+	edit()
+	typeText("Tasky refactor")
+	p.press("Enter", 13, "\r")
+	p.until(head + `.textContent === "Tasky refactor" && ` + card + `.textContent === "Tasky refactor"`)
+	e.waitFor("saved title", id, func(c convView) bool { return c.Title == "Tasky refactor" })
+	if after := measure(); after != rest {
+		t.Errorf("the header changed size after the rename: %+v, then %+v", rest, after)
+	}
+	p.shot("title-renamed")
+
+	edit()
+	typeText("Tasky refactor, part two")
+	p.tap(fmt.Sprintf(`document.querySelector("#panel-%s .feed")`, id))
+	e.waitFor("title saved on blur", id, func(c convView) bool { return c.Title == "Tasky refactor, part two" })
+	p.call("Page.reload", nil)
+	p.until(head + `?.textContent === "Tasky refactor, part two"`)
+
+	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Sessions")`)
+	p.until(fmt.Sprintf(`document.querySelector(".board .tile[data-chain='%s'] .title")?.textContent === "Tasky refactor, part two"`, id))
+	p.shot("title-renamed-board")
+	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Agents")`)
+
+	edit()
+	p.press("Backspace", 8, "")
+	p.press("Enter", 13, "\r")
+	e.waitFor("automatic title back", id, func(c convView) bool { return c.Title == "Title: plan the refactor" })
+	p.until(head + `.textContent === "Title: plan the refactor" && ` + card + `.textContent === "Title: plan the refactor"`)
+	if c := e.conv(other); c.Title != "Title: something else" {
+		t.Errorf("another session changed its title: %q", c.Title)
+	}
+}
