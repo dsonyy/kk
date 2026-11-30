@@ -1807,3 +1807,20 @@ func TestEditEarlierMessageInNarrowTerminal(t *testing.T) {
 	p.until(fmt.Sprintf(`[...document.querySelectorAll("#panel-%s .msg.user")].map((m) => m.querySelector(":scope > :not(button)").textContent.trim()).join("|") === "one|changed"`, id))
 	p.shot("edit-sent")
 }
+
+// The server restarts on every redeploy; an open terminal connects again by itself.
+func TestTerminalReconnectsAfterRestart(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("idle", id, turnEnded)
+	p := e.openPage(1600, 900)
+	p.openSession(id)
+	p.click(`[...document.querySelectorAll(".panels button")].find((b) => b.textContent.trim() === "Terminal")`)
+	text := `(document.querySelector(".xterm")?.innerText ?? "")`
+	p.until(text + `.includes("fake claude started")`)
+	e.stop()
+	p.until(text + `.includes("[disconnected]")`)
+	e.start()
+	p.until(text + `.includes("fake claude started") && !` + text + `.includes("[disconnected]")`)
+}
+
