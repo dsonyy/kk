@@ -593,7 +593,7 @@ function App() {
             <div class="conversation placeholder">konduktor is not running.</div>
           ) : shownKonduktor ? (
             details[shownKonduktor.id] ? (
-              <ConversationView c={details[shownKonduktor.id]} reload={() => loadDetail(shownKonduktor.id)} side head={konduktorHead} />
+              <ConversationView key={shownKonduktor.id} c={details[shownKonduktor.id]} reload={() => loadDetail(shownKonduktor.id)} side head={konduktorHead} />
             ) : (
               <div class="conversation placeholder">Loading…</div>
             )
@@ -1041,7 +1041,7 @@ type Pending = { text: string; files: Attachment[]; expect: number };
 
 type ConversationViewProps = {
   c: Conversation;
-  reload: () => void;
+  reload: () => Promise<void>;
   side?: boolean;
   onHide?: () => void;
   pinned?: boolean;
@@ -1071,7 +1071,8 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
   const inner = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const live = useRef(c.events.length);
-  live.current = Math.min(live.current, c.events.length);
+  const synced = useRef(false);
+  live.current = synced.current && !document.hidden ? Math.min(live.current, c.events.length) : c.events.length;
   const rewind = useRewind(c);
   const composer = useRef<((text: string) => void) | undefined>(undefined);
   const [quote, setQuote] = useState<{ text: string; x: number; y: number }>();
@@ -1100,8 +1101,22 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
     };
   }, [c.events]);
 
-  useEffect(() => {
-    const observer = new ResizeObserver(() => {
+  const settle = () => {
+    for (const a of inner.current!.getAnimations({ subtree: true })) if ((a as CSSAnimation).animationName === "enter") a.finish();
+  };
+  useLayoutEffect(() => {
+    if (!synced.current || document.hidden) settle();
+  });
+  useLayoutEffect(() => {
+    let shown = false;
+    const observer = new ResizeObserver(([entry]) => {
+      const visible = entry.contentRect.height > 0;
+      if (visible && !shown) {
+        settle();
+        reload().then(() => (synced.current = shown));
+      }
+      if (!visible) synced.current = false;
+      shown = visible;
       if (stick.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight;
     });
     observer.observe(inner.current!);
