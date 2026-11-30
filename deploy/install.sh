@@ -41,3 +41,5 @@ else
 	systemctl --user enable "$name.service" "$name-redeploy.path"
 	systemctl --user restart "$name.service" "$name-redeploy.path"
 fi
+
+../desktop/install.sh "$name" "$bin" "$home"

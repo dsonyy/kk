@@ -241,6 +241,10 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
 		}
+		if r.Method == http.MethodGet && (r.URL.Path == "/kk.svg" || r.URL.Path == "/manifest.json") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		c, err := r.Cookie("kk_token")
 		if err != nil || subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.token)) != 1 {
 			http.Error(w, "open the address with ?token= printed by kk", http.StatusUnauthorized)

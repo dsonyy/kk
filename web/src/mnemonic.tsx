@@ -77,12 +77,14 @@ export function Check({ label, type = "checkbox", ...rest }: CheckProps) {
 }
 
 document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.key.length !== 1 || !/[a-z]/i.test(e.key)) return;
+  // On macOS, Option turns the letter in e.key into another character.
+  const letter = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : e.key;
+  if (e.ctrlKey || e.metaKey || letter.length !== 1 || !/[a-z]/i.test(letter)) return;
   const target = e.target as HTMLElement;
   if (target.closest?.(".xterm")) return;
   const typing = target.closest?.("input, textarea, select, [contenteditable]");
   if (typing && !e.altKey) return;
-  const key = e.key.toLowerCase();
+  const key = letter.toLowerCase();
   const root = document.querySelector(".overlay") ?? document;
   const candidates = [...root.querySelectorAll<HTMLElement>(`[data-key="${key}"]`)].filter(
     (el) => el.getClientRects().length > 0 && !(el as HTMLButtonElement).disabled,

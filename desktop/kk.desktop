@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=@NAME@
+Comment=konduktor for coding agents
+Exec=env KK_HOME=@KK_HOME@ KK_BIN=@BIN@ KK_APP_ID=com.konduktor.@NAME@ @APP@
+Icon=@NAME@
+StartupWMClass=@NAME@
+Categories=Development;

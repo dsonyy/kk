@@ -18,24 +18,40 @@ export function Terminal({ path }: { path: string }) {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(box.current!);
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`);
-    ws.binaryType = "arraybuffer";
+    const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`;
     const encoder = new TextEncoder();
+    let ws: WebSocket;
+    let retry = 0;
+    let first = true;
     const resize = () => {
       fit.fit();
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ cols: term.cols, rows: term.rows }));
     };
-    ws.onopen = () => {
-      resize();
-      term.focus();
+    // The server restarts on every redeploy; the terminal connects again and tmux redraws the screen.
+    const connect = () => {
+      let open = false;
+      ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      ws.onopen = () => {
+        open = true;
+        term.reset();
+        resize();
+        if (first) term.focus();
+        first = false;
+      };
+      ws.onmessage = (e) => term.write(new Uint8Array(e.data));
+      ws.onclose = () => {
+        if (open) term.write("\r\n\x1b[2m[disconnected]\x1b[0m\r\n");
+        retry = window.setTimeout(connect, 2000);
+      };
     };
-    ws.onmessage = (e) => term.write(new Uint8Array(e.data));
-    ws.onclose = () => term.write("\r\n\x1b[2m[disconnected]\x1b[0m\r\n");
+    connect();
     term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(encoder.encode(d)));
     const observer = new ResizeObserver(resize);
     observer.observe(box.current!);
     return () => {
       observer.disconnect();
+      clearTimeout(retry);
       ws.onclose = null;
       ws.close();
       term.dispose();

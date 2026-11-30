@@ -18,6 +18,13 @@ A second service watches the main branch of the checkout `just install` ran in. 
 
 Without the service: `just build && ./kk`.
 
+`just install` also installs the kk app, a window onto the local kk with its own Dock or taskbar icon, and opens it at every login. It gets the address and token from `kk url`, shows "kk is not running" with a retry while the server is down, and loads kk once it answers.
+
+- macOS: `~/Applications/kk.app`, a Swift program with a WKWebView, built with `swiftc` from the Xcode command line tools (`xcode-select --install`). A launchd agent, `~/Library/LaunchAgents/kk.app.plist`, opens it at login.
+- Linux: a Python program with GTK 3 and WebKitGTK 4.1 in `~/.local/share/kk`, a desktop file `com.konduktor.kk.desktop` and a copy of it in `~/.config/autostart`. It needs PyGObject and WebKitGTK 4.1: `python3-gi gir1.2-webkit2-4.1` on Debian and Ubuntu, `python3-gobject webkit2gtk4.1` on Fedora, `python-gobject webkit2gtk-4.1` on Arch.
+
+The icon has one source, `web/public/kk.svg`. It is the favicon and the web manifest icon as it is, the Linux app icon as a scalable icon, and the macOS app icon through `sips` and `iconutil` at install. kk shows no desktop notifications, so no notification uses an icon.
+
 ## Use
 
 - New session: prompt, program, model and directory. Each session gets its own window in the tmux session `kk` on the tmux server `kk`.
