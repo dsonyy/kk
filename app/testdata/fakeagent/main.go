@@ -432,6 +432,33 @@ func choose(mark string, head []string, items []string, at int, foot string, dig
 	}
 }
 
+// wrap breaks text into lines that fit the terminal, each starting with prefix, the way Claude Code
+// wraps its dialogs by words, two columns short of the right edge.
+func wrap(prefix, text string) []string {
+	cols := 200
+	stty := exec.Command("stty", "size")
+	stty.Stdin = os.Stdin
+	if out, err := stty.Output(); err == nil {
+		if f := strings.Fields(string(out)); len(f) == 2 {
+			cols, _ = strconv.Atoi(f[1])
+		}
+	}
+	width := cols - len([]rune(prefix)) - 2
+	var lines []string
+	for _, para := range strings.Split(text, "\n") {
+		line := ""
+		for _, word := range strings.Fields(para) {
+			if line != "" && len([]rune(line))+1+len([]rune(word)) > width {
+				lines = append(lines, prefix+line)
+				line = ""
+			}
+			line = strings.TrimPrefix(line+" "+word, " ")
+		}
+		lines = append(lines, prefix+line)
+	}
+	return lines
+}
+
 func size() int64 {
 	st, err := os.Stat(transcript)
 	if err != nil {
@@ -474,7 +501,13 @@ func rewind() {
 		}
 		head := append(title[:len(title):len(title)], "   "+items[at])
 		if mode == "claude" {
-			head = []string{title[0], "  Restore to the point before you sent this message:", "  │ " + items[at], "  The conversation goes back to before this message."}
+			head = []string{title[0]}
+			head = append(head, wrap("  ", "Restore to the point before you sent this message:")...)
+			head = append(head, wrap("  │ ", t.prompt)...)
+			head = append(head, wrap("  ", "The conversation goes back to before this message.")...)
+			if edited {
+				detail = strings.Join(wrap("  ", "⚠ Restored files go back whole, losing later changes by anyone. Bash changes to other files are not undone."), "\n")
+			}
 		}
 		picked := choose(mark, head, options, 0, detail, mode == "claude")
 		if picked < 0 {

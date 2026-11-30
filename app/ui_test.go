@@ -1743,3 +1743,52 @@ func TestKonduktorPanelShowsMessagesAtOnce(t *testing.T) {
 	p.until(answers + `?.length === 2`)
 	p.shownAtOnce("toggle")
 }
+
+// TestEditEarlierMessageInNarrowTerminal edits a message two turns back from the chat while the agent's terminal is as
+// narrow as a side panel, where Claude Code wraps the lines of its rewind dialog.
+func TestEditEarlierMessageInNarrowTerminal(t *testing.T) {
+	const target = "edit two: rename the handler and update every caller in the package"
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "one")
+	answered := func(text string) convView {
+		return e.waitFor("answer to "+text, id, func(c convView) bool { return c.Status == statusIdle && hasEvent(c, kindAssistant, "echo: "+text) })
+	}
+	answered("one")
+	for _, text := range []string{target, "three"} {
+		e.mustKK("send", id, text)
+		answered(text)
+	}
+	sock := strings.TrimPrefix(e.vars[2], "KK_TMUX=")
+	if out, err := exec.Command("tmux", "-L", sock, "resize-window", "-t", e.conv(id).Window, "-x", "52", "-y", "75").CombinedOutput(); err != nil {
+		t.Fatalf("resize-window: %v %s", err, out)
+	}
+	p := e.openPage(1400, 900)
+	p.openSession(id)
+	msg := fmt.Sprintf(`[...document.querySelectorAll("#panel-%s .msg.user")].find((m) => m.textContent.startsWith("edit two"))`, id)
+	p.until(msg)
+	var at struct{ X, Y float64 }
+	p.eval(fmt.Sprintf(`(() => { const r = %s.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`, msg), &at)
+	p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": at.X, "y": at.Y})
+	p.click(msg + `?.querySelector("button.edit")`)
+	p.until(`document.activeElement === document.querySelector(".rewind textarea")`)
+	p.eval(`document.querySelector(".rewind textarea").select()`, nil)
+	p.call("Input.insertText", map[string]any{"text": "changed"})
+	p.click(`[...document.querySelectorAll(".rewind button")].find((b) => b.textContent === "Restore files and send")`)
+	p.shot("edit-going-back")
+	c := answered("changed")
+	var users []string
+	for _, ev := range c.Events {
+		if ev.Kind == kindUser {
+			users = append(users, ev.Text)
+		}
+	}
+	if !slices.Equal(users, []string{"one", "changed"}) {
+		t.Fatalf("messages after the edit: %q", users)
+	}
+	if log, _ := os.ReadFile(filepath.Join(e.fake, "rewind.log")); string(log) != "claude: Restore code and conversation: "+target+"\n" {
+		t.Fatalf("rewind.log: %q", log)
+	}
+	p.until(`!document.querySelector(".rewind")`)
+	p.until(fmt.Sprintf(`[...document.querySelectorAll("#panel-%s .msg.user")].map((m) => m.querySelector(":scope > :not(button)").textContent.trim()).join("|") === "one|changed"`, id))
+	p.shot("edit-sent")
+}

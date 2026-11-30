@@ -148,9 +148,11 @@ func press(window string, keys ...string) error {
 
 var spaces = regexp.MustCompile(`\s+`)
 
-// shows tells whether the screen has text, however the terminal wrapped it.
+// shows tells whether the screen has text, however the agent wrapped it to the width of its window. A quoted message
+// carries a gutter on each of its lines.
 func shows(screen, text string) bool {
 	text = strings.TrimSuffix(text, "…")
+	screen = strings.ReplaceAll(screen, "│", " ")
 	return strings.Contains(spaces.ReplaceAllString(screen, " "), spaces.ReplaceAllString(text, " "))
 }
 
@@ -225,7 +227,7 @@ func (m rewindMenu) run(window, message string, back int, files bool) error {
 	press(window, "Enter")
 	screen, err := await(window, "what to restore", func(s string) bool {
 		d, _ := rewindDialog(s)
-		return strings.Contains(d, m.detail) && strings.Contains(d, m.conversation)
+		return shows(d, m.detail) && shows(d, m.conversation)
 	})
 	dialog, _ := rewindDialog(screen)
 	if err == nil && !shows(dialog, message) {
