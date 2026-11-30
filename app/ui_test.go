@@ -1216,7 +1216,7 @@ func TestResumeEarlierSessionFromItsTile(t *testing.T) {
 }
 
 // A page that outlives a restart of the server loads again when the server brings a new build, but not while it holds
-// unsent text.
+// unsent text or a field is being edited, and only once for a build.
 func TestPageReloadsOnNewBuild(t *testing.T) {
 	e := newEnv(t)
 	id := e.mustKK("new", "claude", "-C", e.work, "hello")
@@ -1225,38 +1225,53 @@ func TestPageReloadsOnNewBuild(t *testing.T) {
 	p.openSession(id)
 	p.until(`document.querySelector(".panels textarea")`)
 	p.eval(`window.loaded = 1`, nil)
-	// Each reconnect asks for the page to compare its build.
-	checks := 0
+	loaded := func() bool {
+		var ok bool
+		p.eval(`window.loaded === 1`, &ok)
+		return ok
+	}
 	restart := func() {
 		t.Helper()
-		checks++
+		var since float64
+		p.eval(`performance.now()`, &since)
 		e.stop()
 		e.start()
-		p.until(fmt.Sprintf(`performance.getEntriesByType("resource").filter((r) => new URL(r.name).pathname === "/").length === %d`, checks))
-		p.until(`document.querySelector(".tile")`)
+		p.until(fmt.Sprintf(`performance.getEntriesByType("resource").some((r) => new URL(r.name).pathname === "/api/conversations" && r.startTime > %f)`, since))
 		time.Sleep(300 * time.Millisecond)
+	}
+	oldBuild := `document.querySelector("meta[name=kk-build]").setAttribute("content", "old")`
+	setText := func(text string) {
+		p.eval(fmt.Sprintf(`(() => { const a = document.querySelector(".panels textarea"); a.value = %q; a.dispatchEvent(new Event("input", { bubbles: true })) })()`, text), nil)
 	}
 
 	restart()
-	var loaded bool
-	if p.eval(`window.loaded === 1`, &loaded); !loaded {
+	if !loaded() {
 		t.Fatal("the page loaded again after a restart with the same build")
 	}
 
-	p.eval(`document.querySelector("script[type=module][src]").setAttribute("src", "/assets/index-old.js")`, nil)
-	p.eval(`(() => { const a = document.querySelector(".panels textarea"); a.value = "unsent"; a.dispatchEvent(new Event("input", { bubbles: true })) })()`, nil)
+	p.eval(oldBuild, nil)
+	setText("unsent")
 	restart()
-	var kept struct {
-		Loaded bool
-		Text   string
-	}
-	if p.eval(`({ loaded: window.loaded === 1, text: document.querySelector(".panels textarea").value })`, &kept); !kept.Loaded || kept.Text != "unsent" {
-		t.Fatalf("the page with unsent text after a new build: %+v", kept)
+	var text string
+	if p.eval(`document.querySelector(".panels textarea").value`, &text); !loaded() || text != "unsent" {
+		t.Fatalf("the page with unsent text after a new build: loaded %v, text %q", loaded(), text)
 	}
 
-	p.eval(`(() => { const a = document.querySelector(".panels textarea"); a.value = ""; a.dispatchEvent(new Event("input", { bubbles: true })) })()`, nil)
-	e.mustKK("send", id, "hello again")
+	p.eval(`document.querySelector(".panels textarea").focus()`, nil)
+	setText("")
+	time.Sleep(300 * time.Millisecond)
+	if !loaded() {
+		t.Fatal("the page loaded again while a field was being edited")
+	}
+	p.eval(`document.querySelector(".panels textarea").blur()`, nil)
 	p.until(`window.loaded === undefined && document.querySelector(".tile")`)
+
+	p.eval(`window.loaded = 1`, nil)
+	p.eval(oldBuild, nil)
+	restart()
+	if !loaded() {
+		t.Fatal("the page loaded again for a build it already loaded")
+	}
 }
 
 func TestStarredSessions(t *testing.T) {

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -194,11 +197,23 @@ func (s *Server) routes() *http.ServeMux {
 		// The page names its scripts by content hash, so a page that is always fetched again never runs an old build.
 		if r.URL.Path == "/" {
 			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write(indexPage)
+			return
 		}
 		files.ServeHTTP(w, r)
 	})
 	return mux
 }
+
+// clientBuild names the web client embedded in this binary. The page carries it in a meta tag and the event stream sends it
+// first, so a page left open across a restart sees when the server brings a different client.
+var indexPage, clientBuild = func() ([]byte, string) {
+	page, _ := web.Dist.ReadFile("dist/index.html")
+	sum := sha256.Sum256(page)
+	id := hex.EncodeToString(sum[:6])
+	return bytes.Replace(page, []byte("<head>"), []byte(`<head><meta name="kk-build" content="`+id+`">`), 1), id
+}()
 
 // logged reports whether a successful request is an action for the log: reads, hooks, client errors and the inbox
 // polling log what happens on their own.
@@ -1078,7 +1093,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}()
 	flusher, _ := w.(http.Flusher)
-	fmt.Fprint(w, ": hello\n\n")
+	fmt.Fprintf(w, "event: build\ndata: %s\n\n", clientBuild)
 	flusher.Flush()
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()

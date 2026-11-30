@@ -142,14 +142,20 @@ function parsePanels(text: string): Panel[] {
 
 localStorage.removeItem("kk.konduktorPin");
 
-// A page that outlives a restart of the server still runs the build it was loaded with.
-async function newBuild() {
-  const src = document.querySelector("script[type=module][src]")?.getAttribute("src");
-  const page = await fetch("/", { cache: "no-store" })
-    .then((r) => (r.ok ? r.text() : ""))
-    .catch(() => "");
-  return !!src && !!page && !page.includes(src);
+// A page that outlives a restart of the server still runs the build it was loaded with. It loads the server's build once:
+// a page that still differs after that does not load again.
+let serverBuild = "";
+
+// Unsent text and a field being edited keep the old build until the text is sent or cleared and the field left.
+function reloadIfStale() {
+  const page = document.querySelector("meta[name=kk-build]")?.getAttribute("content");
+  if (!page || !serverBuild || serverBuild === page || sessionStorage.getItem("kk.reloadedFor") === serverBuild) return;
+  if ([...document.querySelectorAll("textarea")].some((t) => t.value.trim())) return;
+  if (document.activeElement?.matches("input, textarea, select, [contenteditable]")) return;
+  sessionStorage.setItem("kk.reloadedFor", serverBuild);
+  location.reload();
 }
+setInterval(reloadIfStale, 1000);
 
 function App() {
   const [sessions, setList] = useState<Conversation[]>([]);
@@ -260,16 +266,15 @@ function App() {
     loadList();
     const pending = new Set<string>();
     let timer = 0;
-    let opened = false;
-    let stale = false;
-    // Unsent text keeps the old build until it is sent or cleared.
-    const reloadIfStale = () => stale && ![...document.querySelectorAll("textarea")].some((t) => t.value.trim()) && location.reload();
     const source = new EventSource("/api/events");
+    source.addEventListener("build", (e) => {
+      serverBuild = e.data;
+      reloadIfStale();
+    });
     source.onmessage = (e) => {
       pending.add(e.data);
       clearTimeout(timer);
       timer = window.setTimeout(() => {
-        reloadIfStale();
         loadList();
         for (const id of pending) if (isOpen(id) || id === reading.current) loadDetail(id);
         // A subagent changes with its session.
@@ -277,10 +282,7 @@ function App() {
         pending.clear();
       }, 100);
     };
-    source.onopen = async () => {
-      if (opened) stale ||= await newBuild();
-      opened = true;
-      reloadIfStale();
+    source.onopen = () => {
       loadList();
       if (reading.current) loadDetail(reading.current);
       for (const p of placeRef.current.panels) loadDetail(p.id);
