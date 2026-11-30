@@ -5,6 +5,14 @@ cd "$(dirname "$0")"
 name=$1 bin=$2 home=$3
 icon=../web/public/kk.svg
 
+# A running app is restarted in the background; one that is not running opens.
+stop() {
+	pids=$(pgrep -f "$1" || true)
+	[ -n "$pids" ] || return 1
+	kill $pids
+	for pid in $pids; do while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done; done
+}
+
 render() {
 	sed -e "s|@NAME@|$name|g" -e "s|@BIN@|$bin|g" -e "s|@KK_HOME@|$home|g" -e "s|@APP@|$app|g" "$1"
 }
@@ -21,11 +29,13 @@ if [ "$(uname)" = Darwin ]; then
 	iconutil -c icns "$work/kk.iconset" -o "$work/$name.app/Contents/Resources/kk.icns"
 	swiftc -O kk.swift -o "$work/$name.app/Contents/MacOS/kk"
 	render Info.plist >"$work/$name.app/Contents/Info.plist"
+	# Notifications need a signature that names the bundle id; the linker signs the binary alone, as kk.
+	codesign --force --sign - "$work/$name.app"
 	mkdir -p "$HOME/Applications" "$HOME/Library/LaunchAgents"
 	rm -rf "${app:?}"
 	mv "$work/$name.app" "$app"
 	render kk-app.plist >"$HOME/Library/LaunchAgents/$name.app.plist"
-	open "$app"
+	if stop "$app/Contents/MacOS/kk\$"; then open -g "$app"; else open "$app"; fi
 else
 	data=${XDG_DATA_HOME:-$HOME/.local/share}
 	app=$data/$name/kk.py
@@ -36,4 +46,7 @@ else
 	cp "$icon" "$data/icons/hicolor/scalable/apps/$name.svg"
 	render kk.desktop >"$data/applications/com.konduktor.$name.desktop"
 	cp "$data/applications/com.konduktor.$name.desktop" "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/"
+	if stop "$app\$"; then
+		systemd-run --user --collect --quiet env KK_HOME="$home" KK_BIN="$bin" KK_APP_ID="com.konduktor.$name" "$app"
+	fi
 fi

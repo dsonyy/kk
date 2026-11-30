@@ -24,6 +24,7 @@ import { Media, media } from "./media";
 import { Logs, reportErrors } from "./logs";
 import { ScheduleDialog, scheduleText } from "./schedule";
 import { Stats } from "./stats";
+import { deliver, type Alert } from "./notify";
 import "./app.css";
 
 const COORDINATOR = "coordinator";
@@ -157,6 +158,14 @@ function reloadIfStale() {
 }
 setInterval(reloadIfStale, 1000);
 
+// The kk app opens the session of a clicked notification, also one clicked before the page has loaded the sessions.
+let toOpen = "";
+let poke = () => {};
+window.addEventListener("kk:open", (e) => {
+  toOpen = (e as CustomEvent<string>).detail;
+  poke();
+});
+
 function App() {
   const [sessions, setList] = useState<Conversation[]>([]);
   const [, setAcknowledged] = useState(0);
@@ -193,6 +202,10 @@ function App() {
     setCreating(prompt);
   };
   const loaded = useRef(new Set<string>());
+  const onAlert = useRef((_: Alert) => {});
+  const onOpen = useRef((_: string) => {});
+  const [, setPoked] = useState(0);
+  poke = () => setPoked((n) => n + 1);
   const isOpen = (id: string) => placeRef.current.panels.some((p) => p.id === id);
 
   // Moving to another directory brings back the panels it had open.
@@ -271,6 +284,7 @@ function App() {
       serverBuild = e.data;
       reloadIfStale();
     });
+    source.addEventListener("notification", (e) => onAlert.current(JSON.parse(e.data)));
     source.onmessage = (e) => {
       pending.add(e.data);
       clearTimeout(timer);
@@ -432,6 +446,27 @@ function App() {
     setFocus({ id });
   };
   const links = useMemo(() => ({ list: sessions, show }), [sessions]);
+  // A notification opens its session, or shows its konduktor in the panel.
+  onOpen.current = (id) => {
+    const k = konduktors?.find((x) => x.id === id);
+    if (!k) return show(id);
+    localStorage.setItem("kk.conductor", "");
+    setKonduktor(true);
+    setAway(undefined);
+    if (konduktorOf(placeRef.current.dir)?.id !== id) pick(k.scope ?? "");
+  };
+  useEffect(() => {
+    if (!toOpen || !konduktors) return;
+    const id = toOpen;
+    toOpen = "";
+    onOpen.current(id);
+  });
+  const looking = (a: Alert) =>
+    document.hasFocus() &&
+    document.visibilityState === "visible" &&
+    (a.konduktor ? reading.current === a.conversation : placeRef.current.tab === "Agents" && placeRef.current.panels.some((p) => p.id === a.conversation));
+  onAlert.current = (a) =>
+    deliver(a, a.konduktor ? (konduktorNames.get(a.conversation) ?? "konduktor") : a.title || "Untitled", () => looking(a), () => onOpen.current(a.conversation)).catch(() => {});
 
   return (
     <Sessions.Provider value={links}>

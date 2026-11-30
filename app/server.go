@@ -52,6 +52,11 @@ type Server struct {
 	// raises counts per conversation how often a hook raised attention, which may clear and come back between two ticks.
 	raises  map[string]int
 	watches map[string]*watch
+	// alerted holds what the user was last told about each conversation, alerts counts the alerts and claims holds when
+	// the first client answered each one.
+	alerted map[string]alertState
+	alerts  int
+	claims  map[string]time.Time
 	notices map[string]notice
 	// handovers holds the conversations handed to a konduktor, until it hears of them, with who handed them over: the
 	// user, or the konduktor that gave it away.
@@ -187,6 +192,7 @@ func (s *Server) routes() *http.ServeMux {
 	})
 	api("PUT /api/inbox/linear-key", s.handleLinearKey)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
+	api("POST /api/notifications/{id}/claim", s.handleClaim)
 	mux.HandleFunc("GET /api/conversations/{id}/terminal", s.handleTerminal)
 	mux.HandleFunc("GET /api/tmux", s.handleTmux)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
@@ -216,9 +222,9 @@ var indexPage, clientBuild = func() ([]byte, string) {
 }()
 
 // logged reports whether a successful request is an action for the log: reads, hooks, client errors and the inbox
-// polling log what happens on their own.
+// polling log what happens on their own, and the claims on notifications are logged as the notification.
 func logged(r *http.Request) bool {
-	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/inbox/tick"
+	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/inbox/tick" && !strings.HasPrefix(r.URL.Path, "/api/notifications/")
 }
 
 // who names who made a request for the log.
@@ -1105,8 +1111,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
-		case id := <-ch:
-			fmt.Fprintf(w, "data: %s\n\n", id)
+		case frame := <-ch:
+			fmt.Fprint(w, frame)
 		case <-ping.C:
 			fmt.Fprint(w, ": ping\n\n")
 		}
@@ -1114,12 +1120,15 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) publish(id string) {
+func (s *Server) publish(id string) { s.send("data: " + id + "\n\n") }
+
+// send writes an event to every client of /api/events.
+func (s *Server) send(frame string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for ch := range s.subs {
 		select {
-		case ch <- id:
+		case ch <- frame:
 		default:
 		}
 	}
@@ -1215,8 +1224,9 @@ func (s *Server) tick() {
 				s.queueGroup(c.ID)
 			}
 		}
+		cur, _ := s.store.get(c.ID)
+		s.alertUser(cur, now)
 		if notify {
-			cur, _ := s.store.get(c.ID)
 			s.observe(cur, events != nil, len(queued[c.ID]) > 0, now)
 		}
 		if c.Role == coordinatorID {
@@ -1226,6 +1236,7 @@ func (s *Server) tick() {
 	s.lifecycle(now)
 	s.flushNotices(now)
 	s.forget(now)
+	s.forgetClaims(now)
 }
 
 // readTail returns the tail of c's transcript when it has new lines.

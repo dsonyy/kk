@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import json
 import os
 import subprocess
 import threading
@@ -45,7 +46,7 @@ class App(Gtk.Application):
         Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
         manager = WebKit2.UserContentManager()
         manager.register_script_message_handler("kk")
-        manager.connect("script-message-received::kk", lambda *_: self.connect_server())
+        manager.connect("script-message-received::kk", self.on_message)
         manager.add_script(WebKit2.UserScript(DARK_DOCUMENTS, WebKit2.UserContentInjectedFrames.TOP_FRAME, WebKit2.UserScriptInjectionTime.END, None, None))
         self.web = WebKit2.WebView.new_with_user_content_manager(manager)
         self.web.get_settings().set_enable_developer_extras(True)
@@ -69,7 +70,28 @@ class App(Gtk.Application):
             act.connect("activate", lambda *_, f=action: f())
             self.add_action(act)
             self.set_accels_for_action("app." + name, keys)
+        opener = Gio.SimpleAction.new("open", GLib.VariantType.new("s"))
+        opener.connect("activate", lambda _, id: self.open(id.get_string()))
+        self.add_action(opener)
         self.connect_server()
+
+    def on_message(self, _manager, result):
+        value = result.get_js_value()
+        if value.is_string():
+            self.connect_server()
+            return
+        n = json.loads(value.to_json(0)).get("notify")
+        if not n:
+            return
+        note = Gio.Notification.new(n["title"])
+        note.set_body(n["body"])
+        note.set_icon(Gio.ThemedIcon.new(NAME))
+        note.set_default_action_and_target_value("app.open", GLib.Variant.new_string(n["conversation"]))
+        self.send_notification(n["id"], note)
+
+    def open(self, id):
+        self.window.present()
+        self.web.evaluate_javascript(f"dispatchEvent(new CustomEvent('kk:open', {{ detail: {json.dumps(id)} }}))", -1, None, None, None, None, None)
 
     def restore(self):
         try:

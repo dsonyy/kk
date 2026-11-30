@@ -3,7 +3,8 @@ import { useEffect, useState } from "preact/hooks";
 import { act, api, flash, harnessLabel, type Harness, type Settings, type Skill } from "./api";
 import { DirField } from "./dirpicker";
 import { InboxSettings } from "./inbox";
-import { Button, Field, Scope } from "./mnemonic";
+import { Button, Check, Field, Scope } from "./mnemonic";
+import { askPermission } from "./notify";
 
 type Prompt = "coordinator_prompt" | "worker_prompt";
 type View = { settings: Settings; env: Record<string, string>; defaults: Record<Prompt, string>; placeholders: Record<string, string> };
@@ -84,6 +85,17 @@ export function SettingsView() {
             {note("start_timeout_seconds", "How long an agent may take to start before kk flags it as waiting for input.")}
             {number("start_timeout_seconds")}
           </Field>
+
+          <h1>Notifications</h1>
+          <Check
+            label="Show notifications"
+            checked={draft.notifications}
+            onChange={(e) => {
+              set("notifications", e.currentTarget.checked);
+              if (e.currentTarget.checked) askPermission();
+            }}
+          />
+          {note("notifications", "A system notification when a session waits for you or a konduktor writes to you, unless you are looking at it. A browser asks once for permission.")}
 
           <h1>Skills</h1>
           <Field label="Extra skill directories">

@@ -23,4 +23,14 @@ while main=$(git --git-dir="$git_dir" rev-parse -q --verify refs/heads/main) && 
 		systemctl --user restart "$name.service"
 	fi
 	note "deployed $head"
+	# refs/kk/app is the commit the app was last built from; the app is built again when it or its icon changed since.
+	if ! git rev-parse -q --verify refs/kk/app >/dev/null || [ -n "$(git diff --name-only refs/kk/app HEAD -- desktop web/public/kk.svg)" ]; then
+		if out=$(desktop/install.sh "$name" "$bin" "$KK_HOME" 2>&1); then
+			git update-ref refs/kk/app HEAD
+			note "installed the app of $head"
+		else
+			note "build of the app of $head failed, the installed app stays:"
+			echo "$out" >>"$log"
+		fi
+	fi
 done

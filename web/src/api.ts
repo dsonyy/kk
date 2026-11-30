@@ -115,6 +115,7 @@ export type Settings = {
   compact_after_minutes: number;
   compact_tokens: number;
   inbox: Record<string, { interval_minutes: number; methods: Record<string, boolean> }>;
+  notifications: boolean;
 };
 
 // Rewind says what going back to an earlier message does in a harness, with and without restoring files.
