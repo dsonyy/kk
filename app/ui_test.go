@@ -1536,3 +1536,119 @@ func TestRenameInHeader(t *testing.T) {
 		t.Errorf("another session changed its title: %q", c.Title)
 	}
 }
+
+// watchFeeds counts, in every frame the page paints, the answers whose text grew and the messages that play the enter
+// animation, under the phase named by window.phase. A reload starts the phase "load".
+func (p *page) watchFeeds() {
+	p.t.Helper()
+	p.call("Page.enable", nil)
+	p.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `(() => {
+		window.phase = "load"; window.phases = {};
+		const sizes = new WeakMap();
+		const tick = () => requestAnimationFrame(() => setTimeout(() => {
+			const seen = (phases[phase] ||= { typed: 0, entering: 0 });
+			for (const feed of document.querySelectorAll(".feed-inner")) {
+				for (const m of feed.querySelectorAll(".msg.assistant")) {
+					if (sizes.get(m) < m.textContent.length) seen.typed++;
+					sizes.set(m, m.textContent.length);
+				}
+				seen.entering += feed.getAnimations({ subtree: true }).filter((a) => a.animationName === "enter" && a.playState === "running" && a.effect.target.parentElement === feed).length;
+			}
+			tick();
+		}));
+		tick();
+	})()`})
+	p.call("Page.reload", map[string]any{})
+	p.until(`window.phases && document.querySelector("nav.tabs")`)
+}
+
+type feedPhase struct{ Typed, Entering int }
+
+func (p *page) phase(name string) (seen feedPhase) {
+	p.t.Helper()
+	time.Sleep(300 * time.Millisecond)
+	p.eval(fmt.Sprintf(`phases[%q] ?? {}`, name), &seen)
+	return seen
+}
+
+func (p *page) shownAtOnce(name string) {
+	p.t.Helper()
+	if seen := p.phase(name); seen.Typed > 0 || seen.Entering > 0 {
+		p.t.Errorf("%s: answers grew in %d frames and messages played the enter animation in %d", name, seen.Typed, seen.Entering)
+	}
+}
+
+var longAnswer = strings.TrimSpace(strings.Repeat("Words that make a longer answer. ", 40))
+
+func TestShownMessagesAppearAtOnce(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "first "+longAnswer)
+	e.waitFor("answer", id, turnEnded)
+	sendAndWait := func(word string) {
+		t.Helper()
+		e.mustKK("send", id, word+" "+longAnswer)
+		e.waitFor(word+" answer", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: "+word+" "+longAnswer) })
+	}
+	sendAndWait("second")
+
+	p := e.openPage(1400, 900)
+	p.watchFeeds()
+	answers := fmt.Sprintf(`document.getElementById("panel-%s")?.querySelectorAll(".msg.assistant")`, id)
+	work := `[...document.querySelectorAll("nav.tabs .dirs > *")].find((d) => d.textContent.startsWith("work"))`
+	view := func(name string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll("nav.views button")].find((b) => b.textContent === %q)`, name)
+	}
+	p.click(work)
+	p.click(fmt.Sprintf(`document.querySelector(".tile[data-chain='%s']")`, id))
+	p.until(answers + `?.length === 2`)
+	p.shownAtOnce("load")
+
+	p.eval(`phase = "directory tab"`, nil)
+	p.click(`document.querySelector('nav.tabs [title^="Every directory"]')`)
+	sendAndWait("third")
+	p.eval(work+".click()", nil)
+	p.until(answers + `?.length === 3`)
+	p.shownAtOnce("directory tab")
+
+	p.eval(`phase = "views"`, nil)
+	p.click(view("Sessions"))
+	sendAndWait("fourth")
+	p.eval(view("Agents")+".click()", nil)
+	p.until(answers + `?.length === 4`)
+	p.shownAtOnce("views")
+
+	p.call("Page.reload", map[string]any{})
+	p.until(answers + `?.length === 4`)
+	p.shownAtOnce("load")
+
+	time.Sleep(time.Second)
+	p.eval(`phase = "live"`, nil)
+	sendAndWait("fifth")
+	p.until(fmt.Sprintf(`%s?.[4]?.textContent.trim() === %q`, answers, "echo: fifth "+longAnswer))
+	if seen := p.phase("live"); seen.Typed == 0 || seen.Entering == 0 {
+		t.Errorf("a live answer grew in %d frames and played the enter animation in %d, want both", seen.Typed, seen.Entering)
+	}
+}
+
+func TestKonduktorPanelShowsMessagesAtOnce(t *testing.T) {
+	e := newEnv(t, "KK_COORDINATOR=1")
+	e.waitFor("konduktor start", coordinatorID, func(c convView) bool { return c.Status == statusIdle })
+	sendAndWait := func(word string) {
+		t.Helper()
+		e.mustKK("send", coordinatorID, word+" "+longAnswer)
+		e.waitFor(word+" answer", coordinatorID, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: "+word+" "+longAnswer) })
+	}
+	sendAndWait("first")
+	p := e.openPage(1400, 900)
+	p.watchFeeds()
+	answers := `document.querySelector(".side-panel .conversation")?.querySelectorAll(".msg.assistant")`
+	p.until(answers + `?.length === 1`)
+	p.shownAtOnce("load")
+
+	p.eval(`phase = "toggle"`, nil)
+	p.click(`document.querySelector(".konduktor-toggle")`)
+	sendAndWait("second")
+	p.eval(`document.querySelector(".konduktor-toggle").click()`, nil)
+	p.until(answers + `?.length === 2`)
+	p.shownAtOnce("toggle")
+}
