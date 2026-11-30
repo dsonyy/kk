@@ -100,6 +100,7 @@ func serve() error {
 	if err := openLog(store.dir); err != nil {
 		return err
 	}
+	adoptDefaultServer(store.list())
 	token, err := readToken(store.dir)
 	if err != nil {
 		return err

@@ -9,18 +9,18 @@ Needs Go, Node.js, tmux, curl and [just](https://just.systems), plus the agent C
 ```sh
 just install    # builds, installs ~/.local/bin/kk and starts kk as a user service
 kk url          # web address with the access token
-tmux attach -t kk
+tmux -L kk attach -t kk   # look at the agents
 ```
 
 `just install` uses a launchd agent on macOS and a systemd user unit on Linux. Both start kk at login and restart it after a crash. The services get the PATH of the shell that ran `just install`; run it again after moving a tool such as Go or Node.js.
 
-A second service watches the main branch of the checkout `just install` ran in. When main moves, it builds main in `~/.kk/build`, swaps the binary and restarts kk. A failed build leaves the running kk alone and goes to `~/.kk/redeploy.log`. Agents and konduktors run in tmux and keep running through every restart. An open page loads again when the restarted server brings a different web client, once text boxes hold no unsent text and no field is being edited.
+A second service watches the main branch of the checkout `just install` ran in. When main moves, it builds main in `~/.kk/build`, swaps the binary and restarts kk. A failed build leaves the running kk alone and goes to `~/.kk/redeploy.log`. Agents and konduktors run on kk's own tmux server, `tmux -L kk`, apart from your default one, and keep running through every restart. A kk from before kept its agents on the default server; the first start of a newer kk keeps them running there and names that server `kk` as well, until it ends. An open page loads again when the restarted server brings a different web client, once text boxes hold no unsent text and no field is being edited.
 
 Without the service: `just build && ./kk`.
 
 ## Use
 
-- New session: prompt, program, model and directory. Each session gets its own window in the tmux session `kk`.
+- New session: prompt, program, model and directory. Each session gets its own window in the tmux session `kk` on the tmux server `kk`.
 - Every session that stops waits either for konduktor or for you. It waits for you when you started it or acted on it last, or when konduktor escalated it with a reason. Otherwise konduktor handles it. "Your turn" has a filled square, "konduktor's turn" a hollow one.
 - A blinking tile needs you: a permission prompt, a trust dialog or a question. Answer in the reply box or with the screen keys. The same prompt on a session konduktor handles has an orange border and does not blink.
 - Each session has controls in its header: Interrupt stops the current turn, Kill ends the agent process and keeps the session for Resume, Reset starts the conversation over with a clean context. A control shows only when the session's program and state allow it.

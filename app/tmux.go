@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,11 +17,46 @@ import (
 
 const tmuxSession = "kk"
 
+// tmuxServer names the socket of kk's own tmux server, which keeps the agents apart from the user's default server.
+func tmuxServer() string { return cmp.Or(os.Getenv("KK_TMUX"), "kk") }
+
 func tmuxCmd(args ...string) *exec.Cmd {
-	if sock := os.Getenv("KK_TMUX"); sock != "" {
-		args = append([]string{"-L", sock}, args...)
+	return exec.Command("tmux", append([]string{"-L", tmuxServer()}, args...)...)
+}
+
+func socketPath(name string) string {
+	return filepath.Join(cmp.Or(os.Getenv("TMUX_TMPDIR"), "/tmp"), fmt.Sprintf("tmux-%d", os.Getuid()), name)
+}
+
+// adoptDefaultServer keeps running the agents that an earlier kk started in its session on the user's default tmux
+// server: kk's socket becomes a second name of that server, until the server ends and kk starts its own. The session is
+// kk's when a window that a conversation names runs the command kk started; tmux-resurrect restores windows with a
+// shell only.
+func adoptDefaultServer(convs []Conversation) {
+	if _, err := tmux("", "has-session"); err == nil {
+		return
 	}
-	return exec.Command("tmux", args...)
+	def := socketPath("default")
+	out, err := exec.Command("tmux", "-S", def, "list-panes", "-s", "-t", "="+tmuxSession+":", "-F", "#{window_id} #{pane_start_command}").Output()
+	if err != nil {
+		return
+	}
+	ours := map[string]bool{}
+	for _, c := range convs {
+		ours[c.Window] = c.Window != ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if id, cmd, _ := strings.Cut(line, " "); ours[id] && cmd != "" {
+			own := socketPath(tmuxServer())
+			os.Remove(own)
+			if err := os.Link(def, own); err != nil {
+				log.Printf("tmux: keeping the agents on the default server failed: %v", err)
+				return
+			}
+			log.Printf("tmux: the default server serves as %s until it ends", tmuxServer())
+			return
+		}
+	}
 }
 
 // tmuxReads are the commands that change nothing, which stay out of the log.

@@ -37,6 +37,12 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	// Every tmux server of the tests, kk's and the default one alike, lives apart from the user's.
+	sockets, err := os.MkdirTemp("/tmp", "kkt")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("TMUX_TMPDIR", sockets)
 	kkBin = filepath.Join(dir, "kk")
 	fakeBin = filepath.Join(dir, "fake")
 	os.Mkdir(fakeBin, 0o755)
@@ -50,6 +56,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	os.RemoveAll(dir)
+	os.RemoveAll(sockets)
 	os.Exit(code)
 }
 
