@@ -27,6 +27,7 @@ type Conversation struct {
 	Repo        string    `yaml:"repo,omitempty" json:"repo,omitempty"`
 	Prompt      string    `yaml:"prompt,omitempty" json:"prompt,omitempty"`
 	Title       string    `yaml:"title,omitempty" json:"title"`
+	Name        string    `yaml:"name,omitempty" json:"-"`
 	Created     time.Time `yaml:"created" json:"created"`
 	LastMessage time.Time `yaml:"last_message,omitempty" json:"last_message"`
 	Session     string    `yaml:"session,omitempty" json:"session,omitempty"`
@@ -71,6 +72,14 @@ type Conversation struct {
 	Scope string `yaml:"scope,omitempty" json:"scope,omitempty"`
 	// Integration is the inbox source the conversation checks for kk, such as gmail. kk starts its runs and limits its tools.
 	Integration string `yaml:"integration,omitempty" json:"integration,omitempty"`
+}
+
+// shownTitle is the title the user gave, which wins over the one the harness or kk keeps up to date.
+func (c Conversation) shownTitle() string {
+	if c.Name != "" {
+		return c.Name
+	}
+	return c.Title
 }
 
 const (

@@ -216,7 +216,7 @@ func (s *Server) flushNotices(now time.Time) {
 			if len(next) > 0 {
 				parts = append(parts, chainNote(next))
 			}
-			line := fmt.Sprintf("- %s %q (%s): %s", id, firstLine(c.Title, 80), c.Status, strings.Join(parts, "; "))
+			line := fmt.Sprintf("- %s %q (%s): %s", id, firstLine(c.shownTitle(), 80), c.Status, strings.Join(parts, "; "))
 			lines = append(lines, line+". Look: kk screen "+id)
 			told = append(told, id)
 		}

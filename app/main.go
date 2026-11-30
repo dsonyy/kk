@@ -36,6 +36,7 @@ const usage = `kk - konduktor, run and steer coding agents in tmux from the web
   kk group <id> <name>        move a conversation to a feature group
   kk star <id>                star a conversation
   kk unstar <id>              remove the star
+  kk title <id> [text]        name a conversation; without text it gets its automatic title back
   kk send <id> <text|->       type a message into the agent
   kk screen <id>              print the agent's tmux screen
   kk keys <id> <key>...       press keys in the agent's window
@@ -356,6 +357,11 @@ func runCLI(cmd string, args []string) error {
 			return err
 		}
 		return call(map[bool]string{true: "PUT", false: "DELETE"}[cmd == "star"], "/api/conversations/"+args[0]+"/star", nil, nil)
+	case "title":
+		if err := need(1); err != nil {
+			return err
+		}
+		return call("PUT", "/api/conversations/"+args[0]+"/title", map[string]string{"title": strings.Join(args[1:], " ")}, nil)
 	case "send":
 		if err := need(2); err != nil {
 			return err

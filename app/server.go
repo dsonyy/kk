@@ -144,6 +144,7 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/group", s.handleSetGroup)
 	api("PUT /api/conversations/{id}/star", s.handleStar)
 	api("DELETE /api/conversations/{id}/star", s.handleStar)
+	api("PUT /api/conversations/{id}/title", s.handleTitle)
 	api("PUT /api/conversations/{id}/schedule", s.handleSchedule)
 	api("DELETE /api/conversations/{id}/schedule", s.handleUnschedule)
 	api("POST /api/conversations/{id}/start", s.handleStart)
@@ -263,6 +264,7 @@ func (s *Server) conv(r *http.Request) (Conversation, error) {
 
 func (s *Server) view(c Conversation, events bool) convView {
 	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
+	v.Title = c.shownTitle()
 	if c.Schedule != nil {
 		v.NextRun = c.Schedule.next(time.Now())
 	}
@@ -524,7 +526,7 @@ func (s *Server) launch(c *Conversation, resume bool, prompt string) error {
 // of a new window, and renaming no window would rename the one the user is in.
 func nameWindow(c Conversation) {
 	if c.Window != "" {
-		tmux("", "rename-window", "-t", c.Window, firstLine(c.Title, 40))
+		tmux("", "rename-window", "-t", c.Window, firstLine(c.shownTitle(), 40))
 	}
 }
 
@@ -705,6 +707,37 @@ func (s *Server) handleStar(r *http.Request) (any, error) {
 			return false
 		}
 		c.Starred = on
+		return true
+	})
+	if changed {
+		s.publish(c.ID)
+	}
+	return s.view(c, false), nil
+}
+
+// handleTitle names a conversation for the user. An empty name brings back the title kk keeps up to date. A konduktor is
+// named after its directory, which the other konduktors know it by.
+func (s *Server) handleTitle(r *http.Request) (any, error) {
+	c, err := s.conv(r)
+	if err != nil {
+		return nil, err
+	}
+	if c.Role != "" {
+		return nil, fail(400, "a konduktor keeps the name of its directory")
+	}
+	var in struct {
+		Title string `json:"title"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(in.Title)
+	c, changed := s.store.update(c.ID, func(c *Conversation) bool {
+		if c.Name == name {
+			return false
+		}
+		c.Name = name
+		nameWindow(*c)
 		return true
 	})
 	if changed {

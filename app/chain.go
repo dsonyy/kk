@@ -159,7 +159,7 @@ func (s *Server) handleStart(r *http.Request) (any, error) {
 func chainNote(next []Conversation) string {
 	names := make([]string, len(next))
 	for i, c := range next {
-		names[i] = fmt.Sprintf("%s %q", c.ID, firstLine(c.Title, 80))
+		names[i] = fmt.Sprintf("%s %q", c.ID, firstLine(c.shownTitle(), 80))
 	}
 	return "queued after it: " + strings.Join(names, ", ")
 }
