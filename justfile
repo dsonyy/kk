@@ -16,11 +16,6 @@ build: web-deps
 test: build
     go test ./...
 
-# Build, install to ~/.local/bin and restart the kk user service
+# Build, install to ~/.local/bin and start kk as a user service that rebuilds and restarts it when main moves
 install: build
-    install -m 755 kk ~/.local/bin/kk.new && mv ~/.local/bin/kk.new ~/.local/bin/kk
-    mkdir -p ~/.config/systemd/user
-    cp kk.service ~/.config/systemd/user/kk.service
-    systemctl --user daemon-reload
-    systemctl --user enable kk.service
-    systemctl --user restart kk.service
+    deploy/install.sh

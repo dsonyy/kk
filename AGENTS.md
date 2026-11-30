@@ -26,6 +26,7 @@ Design and plan: `~/brain/projects/kk/`.
 - `app/rewind.go` - how each harness goes back to an earlier message. It drives the harness's own rewind in the terminal and checks the screen at each step.
 - `app/testdata/fakeagent` - fake `claude`, `codex` and `cursor-agent` for the end-to-end tests. Keep it in step with the real formats; `testdata/*.jsonl` are trimmed real transcripts.
 - `web/` - Vite, TypeScript and Preact, built into `web/dist` and embedded.
+- `deploy/` - `just install`: the launchd agents and systemd units that start kk and rebuild it when main moves, rendered by `install.sh`.
 
 ## UI conventions
 

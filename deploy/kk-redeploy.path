@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch the main branch of the kk checkout
+
+[Path]
+PathChanged=@GIT_DIR@/refs/heads/main
+PathChanged=@GIT_DIR@/packed-refs
+Unit=@NAME@-redeploy.service
+
+[Install]
+WantedBy=default.target

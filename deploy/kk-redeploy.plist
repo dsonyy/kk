@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>@NAME@.redeploy</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@REDEPLOY@</string>
+		<string>@GIT_DIR@</string>
+		<string>@BIN@</string>
+		<string>@NAME@</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>@PATH@</string>
+		<key>LANG</key>
+		<string>@LANG@</string>
+		<key>KK_HOME</key>
+		<string>@KK_HOME@</string>
+		<key>KK_TMUX</key>
+		<string>@KK_TMUX@</string>
+	</dict>
+	<key>WatchPaths</key>
+	<array>
+		<string>@GIT_DIR@/refs/heads/main</string>
+		<string>@GIT_DIR@/packed-refs</string>
+	</array>
+</dict>
+</plist>

@@ -7,10 +7,14 @@ konduktor runs coding agents on tmux and shows them on the web: Claude Code, Cod
 Needs Go, Node.js, tmux, curl and [just](https://just.systems), plus the agent CLIs you want to use.
 
 ```sh
-just install    # builds, installs ~/.local/bin/kk and starts the kk user service
+just install    # builds, installs ~/.local/bin/kk and starts kk as a user service
 kk url          # web address with the access token
 tmux attach -t kk
 ```
+
+`just install` uses a launchd agent on macOS and a systemd user unit on Linux. Both start kk at login and restart it after a crash. The services get the PATH of the shell that ran `just install`; run it again after moving a tool such as Go or Node.js.
+
+A second service watches the main branch of the checkout `just install` ran in. When main moves, it builds main in `~/.kk/build`, swaps the binary and restarts kk. A failed build leaves the running kk alone and goes to `~/.kk/redeploy.log`. Agents and konduktors run in tmux and keep running through every restart. An open page loads again when the restarted server brings a different web client, once text boxes hold no unsent text and no field is being edited.
 
 Without the service: `just build && ./kk`.
 

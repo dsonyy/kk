@@ -1,0 +1,7 @@
+[Unit]
+Description=Rebuild and restart kk when main moves
+
+[Service]
+Type=oneshot
+Environment="PATH=@PATH@" "LANG=@LANG@" "KK_HOME=@KK_HOME@" "KK_TMUX=@KK_TMUX@"
+ExecStart="@REDEPLOY@" "@GIT_DIR@" "@BIN@" "@NAME@"
