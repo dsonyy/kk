@@ -1,3 +1,4 @@
+import { idle } from "./carry";
 import type * as preact from "preact";
 import { createContext, render } from "preact";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -150,8 +151,7 @@ let serverBuild = "";
 function reloadIfStale() {
   const page = document.querySelector("meta[name=kk-build]")?.getAttribute("content");
   if (!page || !serverBuild || serverBuild === page || sessionStorage.getItem("kk.reloadedFor") === serverBuild) return;
-  if ([...document.querySelectorAll("textarea")].some((t) => t.value.trim())) return;
-  if (document.activeElement?.matches("input, textarea, select, [contenteditable]")) return;
+  if (!idle()) return;
   sessionStorage.setItem("kk.reloadedFor", serverBuild);
   location.reload();
 }

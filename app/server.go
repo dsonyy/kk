@@ -176,6 +176,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/attachments/{id}/{name}", s.handleAttachment)
 	mux.HandleFunc("GET /api/conversations/{id}/image", s.handleImage)
 	mux.HandleFunc("GET /api/conversations/{id}/pasted/{uuid}/{block}", s.handlePasted)
+	api("GET /api/browser-settings", func(*http.Request) (any, error) { return s.browserSettings(), nil })
+	api("PUT /api/browser-settings", s.handleSaveBrowserSettings)
 	api("GET /api/settings", s.handleSettings)
 	api("PUT /api/settings", s.handleSaveSettings)
 	api("GET /api/inbox", s.handleInbox)
@@ -198,7 +200,12 @@ func (s *Server) routes() *http.ServeMux {
 		if r.URL.Path == "/" {
 			w.Header().Set("Cache-Control", "no-cache")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Write(indexPage)
+			page := indexPage
+			if st := s.browserSettings(); len(st) > 0 {
+				data, _ := json.Marshal(st)
+				page = bytes.Replace(page, []byte("</head>"), []byte(`<script type="application/json" id="kk-browser">`+string(data)+`</script></head>`), 1)
+			}
+			w.Write(page)
 			return
 		}
 		files.ServeHTTP(w, r)
@@ -216,9 +223,9 @@ var indexPage, clientBuild = func() ([]byte, string) {
 }()
 
 // logged reports whether a successful request is an action for the log: reads, hooks, client errors and the inbox
-// polling log what happens on their own.
+// polling log what happens on their own, and the browser sends its settings on every change.
 func logged(r *http.Request) bool {
-	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/inbox/tick"
+	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/inbox/tick" && r.URL.Path != "/api/browser-settings"
 }
 
 // who names who made a request for the log.

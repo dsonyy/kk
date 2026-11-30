@@ -31,7 +31,7 @@ type page struct {
 	last int
 }
 
-func (e *env) openPage(width, height int) *page {
+func (e *env) openPage(width, height int, scripts ...string) *page {
 	t := e.t
 	t.Helper()
 	profile := t.TempDir()
@@ -77,6 +77,12 @@ func (e *env) openPage(width, height int) *page {
 	ws.SetReadLimit(-1)
 	p := &page{t: t, ctx: ctx, ws: ws}
 	p.resize(width, height)
+	if len(scripts) > 0 {
+		p.call("Page.enable", nil)
+	}
+	for _, script := range scripts {
+		p.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": script})
+	}
 	p.call("Page.navigate", map[string]any{"url": e.url})
 	p.until(`document.querySelector("nav.tabs")`)
 	return p
@@ -1841,4 +1847,45 @@ func TestMnemonicWithOptionWhileTyping(t *testing.T) {
 	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ß", "code": code, "modifiers": 1})
 	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "ß", "code": code, "modifiers": 1})
 	e.waitFor("the message sent with Option", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: from option") })
+}
+
+const inApp = `window.webkit = { messageHandlers: { kk: { postMessage() {} } } }`
+
+func TestAppTakesTheBrowserSettings(t *testing.T) {
+	e := newEnv(t)
+	app := e.openPage(1600, 900, inApp)
+	app.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ app: "1" })); localStorage.setItem("kk.sort", "created"); window.loaded = 1`, nil)
+	time.Sleep(6 * time.Second)
+	if _, mine := e.request("GET", "/api/browser-settings", nil); string(mine) != "{}\n" {
+		t.Fatalf("the app sent its own settings: %s", mine)
+	}
+
+	browser := e.openPage(1600, 900)
+	browser.click(`document.querySelector("nav.tabs .konduktor-toggle")`)
+	browser.until(`!document.querySelector(".side-panel").getClientRects().length`)
+	browser.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ browser: "2" })); localStorage.setItem("kk.sort", "title")`, nil)
+	browser.call("Page.reload", nil)
+
+	app.until(`window.loaded === undefined && document.querySelector("nav.tabs")`)
+	app.until(`!document.querySelector(".side-panel").getClientRects().length`)
+	var got struct{ Acknowledged, Sort, Taken string }
+	app.eval(`({ acknowledged: localStorage.getItem("kk.acknowledged"), sort: localStorage.getItem("kk.sort"), taken: localStorage.getItem("kk.fromBrowser") })`, &got)
+	if got.Acknowledged != `{"app":"1","browser":"2"}` || got.Sort != "title" || got.Taken == "" {
+		t.Fatalf("the app after taking the browser's settings: %+v", got)
+	}
+
+	browser.eval(`localStorage.setItem("kk.sort", "state")`, nil)
+	browser.call("Page.reload", nil)
+	time.Sleep(6 * time.Second)
+	app.call("Page.reload", nil)
+	app.until(`document.querySelector("nav.tabs") && performance.getEntriesByType("navigation")[0].type === "reload"`)
+	if app.eval(`localStorage.getItem("kk.sort")`, &got.Sort); got.Sort != "title" {
+		t.Fatalf("the app took the browser's settings a second time: sort %q", got.Sort)
+	}
+
+	fresh := e.openPage(1600, 900, inApp)
+	fresh.until(`!document.querySelector(".side-panel").getClientRects().length`)
+	if fresh.eval(`localStorage.getItem("kk.sort")`, &got.Sort); got.Sort != "state" {
+		t.Fatalf("a new app on its first load: sort %q", got.Sort)
+	}
 }
