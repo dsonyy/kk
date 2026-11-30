@@ -43,3 +43,4 @@ else
 fi
 
 ../desktop/install.sh "$name" "$bin" "$home"
+git -C "$build" update-ref refs/kk/app HEAD

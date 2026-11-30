@@ -31,6 +31,8 @@ type Settings struct {
 	CompactTokens       int      `yaml:"compact_tokens" json:"compact_tokens"`
 	// Inbox holds, per inbox source, the ways kk reads it and how often it checks.
 	Inbox map[string]InboxSettings `yaml:"inbox" json:"inbox"`
+	// Notifications tells the user when a session waits for them or a konduktor wrote to them.
+	Notifications bool `yaml:"notifications" json:"notifications"`
 
 	// CoordinatorPrompt and WorkerPrompt hold only the user's own text. Empty means the built-in default, so a better
 	// default reaches everyone who never edited it.
@@ -83,7 +85,7 @@ func inboxDefaults() map[string]InboxSettings {
 func loadSettings(dir string) Settings {
 	h, _ := os.UserHomeDir()
 	st := Settings{
-		Addr: "127.0.0.1:7420", Coordinator: true, Source: filepath.Join(h, "repos", "kk"), SkillDirs: []string{},
+		Addr: "127.0.0.1:7420", Coordinator: true, Notifications: true, Source: filepath.Join(h, "repos", "kk"), SkillDirs: []string{},
 		StartTimeoutSeconds: 20, CompactAfterMinutes: 55, CompactTokens: 50_000,
 		Inbox: inboxDefaults(),
 	}

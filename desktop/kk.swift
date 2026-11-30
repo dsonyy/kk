@@ -1,4 +1,5 @@
 import Cocoa
+import UserNotifications
 import WebKit
 
 let info = Bundle.main.infoDictionary!
@@ -35,18 +36,24 @@ func runKK(_ args: [String]) -> String? {
     return p.terminationStatus == 0 ? String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) : nil
 }
 
-class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var base: URL?
     var retry: Timer?
     var popups: [NSWindow] = []
+    var opening: String?
+
+    func applicationWillFinishLaunching(_ note: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.mainMenu = menu()
         let config = WKWebViewConfiguration()
+        config.preferences.inactiveSchedulingPolicy = .none
         config.userContentController.add(self, name: "kk")
         config.userContentController.addUserScript(WKUserScript(source: darkDocuments, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         web = WKWebView(frame: .zero, configuration: config)
@@ -63,7 +70,6 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelega
         if let n = saved, n.count == 4 { window.setFrame(NSRect(x: n[0], y: n[1], width: n[2], height: n[3]), display: false) }
         if saved?.count != 4 || !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) { window.center() }
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         connect()
     }
 
@@ -94,6 +100,41 @@ class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelega
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.body as? String == "retry" { connect() }
+        if let n = (message.body as? [String: Any])?["notify"] as? [String: String] { notify(n) }
+    }
+
+    func notify(_ n: [String: String]) {
+        let content = UNMutableNotificationContent()
+        content.title = n["title"] ?? ""
+        content.body = n["body"] ?? ""
+        content.sound = .default
+        content.userInfo = ["conversation": n["conversation"] ?? ""]
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            if granted { center.add(UNNotificationRequest(identifier: n["id"] ?? UUID().uuidString, content: content, trigger: nil)) }
+        }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        opening = response.notification.request.content.userInfo["conversation"] as? String
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+        if web?.isLoading == false { open() }
+        done()
+    }
+
+    func open() {
+        guard let id = opening, web.url?.host != nil, let arg = try? JSONSerialization.data(withJSONObject: id, options: .fragmentsAllowed) else { return }
+        opening = nil
+        web.evaluateJavaScript("dispatchEvent(new CustomEvent('kk:open', { detail: \(String(decoding: arg, as: UTF8.self)) }))")
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView == web { open() }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

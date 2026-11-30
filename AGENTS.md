@@ -26,7 +26,7 @@ Design and plan: `~/brain/projects/kk/`.
 - `app/rewind.go` - how each harness goes back to an earlier message. It drives the harness's own rewind in the terminal and checks the screen at each step.
 - `app/testdata/fakeagent` - fake `claude`, `codex` and `cursor-agent` for the end-to-end tests. Keep it in step with the real formats; `testdata/*.jsonl` are trimmed real transcripts.
 - `web/` - Vite, TypeScript and Preact, built into `web/dist` and embedded.
-- `desktop/` - the kk app for macOS (`kk.swift`) and Linux (`kk.py`), installed by `install.sh`, which `deploy/install.sh` runs. The icon's only source is `web/public/kk.svg`; every other size is generated at install.
+- `desktop/` - the kk app for macOS (`kk.swift`) and Linux (`kk.py`), installed by `install.sh`, which `deploy/install.sh` runs and the redeploy runs again when `desktop/` or the icon changed. It shows kk's notifications the system way; the app bundle must be signed as a whole for macOS to allow them. The icon's only source is `web/public/kk.svg`; every other size is generated at install.
 - `deploy/` - `just install`: the launchd agents and systemd units that start kk and rebuild it when main moves, rendered by `install.sh`.
 
 ## UI conventions
