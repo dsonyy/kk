@@ -233,7 +233,8 @@ func TestSettingsPrompts(t *testing.T) {
 		!slices.Equal(k.Placeholders, []string{"{{BIN}}", "{{HOME}}", "{{SOURCE}}"}) {
 		t.Fatalf("konduktor prompt: %+v", k)
 	}
-	if w := read("worker_prompt"); w.Value != "" || w.State != "Default" || w.Reset || !w.Mono {
+	// The page shows the default with its placeholders, which kk fills in only when it starts an agent.
+	if w := read("worker_prompt"); w.Value != workerPrompt || !strings.Contains(w.Value, "{{SOURCE}}/docs/agents.md") || w.State != "Default" || w.Reset || !w.Mono {
 		t.Fatalf("worker prompt: %+v", w)
 	}
 
@@ -262,6 +263,17 @@ func TestSettingsPrompts(t *testing.T) {
 	if st := saved(); st.CoordinatorPrompt != "" || st.WorkerPrompt != "Commit small." {
 		t.Fatalf("saved after reset: %q %q", st.CoordinatorPrompt, st.WorkerPrompt)
 	}
+
+	p.click(`[...document.querySelectorAll("[data-prompt=worker_prompt] button")].find((b) => b.ariaLabel === "Reset to default")`)
+	if w := read("worker_prompt"); w.Value != workerPrompt || w.State != "Default" || w.Reset {
+		t.Fatalf("worker prompt after reset: %+v", w)
+	}
+	save()
+	if st := saved(); st.WorkerPrompt != "" {
+		t.Fatalf("the worker prompt saved after reset: %q", st.WorkerPrompt)
+	}
+	p.eval(`document.querySelector("[data-prompt=worker_prompt]").scrollIntoView({ block: "center" })`, nil)
+	p.shot("settings-worker-prompt")
 }
 
 func TestSavedFilterSurvivesRebrand(t *testing.T) {

@@ -27,6 +27,7 @@ Design and plan: `~/brain/projects/kk/`.
 - `app/testdata/fakeagent` - fake `claude`, `codex` and `cursor-agent` for the end-to-end tests. Keep it in step with the real formats; `testdata/*.jsonl` are trimmed real transcripts.
 - `web/` - Vite, TypeScript and Preact, built into `web/dist` and embedded.
 - `desktop/` - the kk app for macOS (`kk.swift`) and Linux (`kk.py`), installed by `install.sh`, which `deploy/install.sh` runs and the redeploy runs again when `desktop/` or the icon changed. It shows kk's notifications the system way; the app bundle must be signed as a whole for macOS to allow them. The icon's only source is `web/public/kk.svg`; every other size is generated at install.
+- `docs/agents.md` - kk for an agent working inside it. The default worker prompt points there; keep it under 60 lines.
 - `deploy/` - `just install`: the launchd agents and systemd units that start kk and rebuild it when main moves, rendered by `install.sh`.
 
 ## UI conventions

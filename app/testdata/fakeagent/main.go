@@ -623,9 +623,14 @@ func handle(prompt string) {
 		}
 		cursorLine(map[string]any{"role": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "tool_use", "name": "Shell", "input": map[string]any{"command": "ls", "description": "List"}}}}})
 		hook("PostToolUse", map[string]any{"tool_name": "Shell"})
-		cursorLine(map[string]any{"role": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "echo: " + prompt}}}})
+		// The worker prompt kk puts before the first prompt is context, not what the user asks.
+		asked := prompt
+		if _, rest, ok := strings.Cut(prompt, "</kk_worker>\n\n"); ok && strings.HasPrefix(prompt, "<kk_worker>") {
+			asked = rest
+		}
+		cursorLine(map[string]any{"role": "assistant", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "echo: " + asked}}}})
 		cursorLine(map[string]any{"type": "turn_ended", "status": "success"})
-		fmt.Printf("cursor answer: %s\n", prompt)
+		fmt.Printf("cursor answer: %s\n", asked)
 		return
 	}
 	if prompt == resetCommand[mode] {

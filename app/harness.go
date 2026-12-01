@@ -240,9 +240,10 @@ func (s *Server) command(c *Conversation, resume bool) ([]string, error) {
 		}
 		if c.Prompt != "" {
 			prompt := c.Prompt
-			// Cursor CLI has no system prompt option, so the worker prompt goes before the first prompt.
+			// Cursor CLI has no system prompt option, so the worker prompt goes before the first prompt, in a tag the
+			// transcript parser leaves out.
 			if w := s.worker(c); w != "" {
-				prompt = w + "\n\n" + prompt
+				prompt = "<kk_worker>\n" + w + "\n</kk_worker>\n\n" + prompt
 			}
 			argv = append(argv, "--", prompt)
 		}
@@ -251,12 +252,13 @@ func (s *Server) command(c *Conversation, resume bool) ([]string, error) {
 	return nil, fmt.Errorf("unknown harness %q", c.Harness)
 }
 
-// worker is the worker prompt for c: every session kk starts for work gets it, konduktor and the inbox checks do not.
+// worker is the worker prompt for c with its placeholders filled: every session kk starts for work gets it, konduktor
+// and the inbox checks do not.
 func (s *Server) worker(c *Conversation) string {
 	if c.Role != "" || c.Integration != "" {
 		return ""
 	}
-	return strings.TrimSpace(cmp.Or(s.cfg().WorkerPrompt, workerPrompt))
+	return strings.TrimSpace(s.fill(cmp.Or(s.cfg().WorkerPrompt, workerPrompt)))
 }
 
 // cursorPlugin writes a Cursor plugin whose hooks report to kk. Cursor CLI 2026.11 fires only

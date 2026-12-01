@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,10 @@ func (e *env) starts(program string) [][]string {
 func TestKonduktorPrompt(t *testing.T) {
 	e := newEnv(t, "KK_COORDINATOR=1")
 	e.waitFor("konduktor start", coordinatorID, func(c convView) bool { return c.Status == statusIdle })
+	// A konduktor has its own prompt and never gets the worker prompt, the default included.
+	if first := strings.Join(e.starts("claude")[0], " "); strings.Contains(first, "--append-system-prompt ") || strings.Contains(first, "docs/agents.md") {
+		t.Fatalf("the konduktor got the worker prompt: %s", first)
+	}
 	file := filepath.Join(e.home, "konduktors", coordinatorID+".md")
 	// The section about the konduktors follows the editable base and overrides it where they differ.
 	read := func() string {
@@ -97,29 +102,67 @@ func TestKonduktorPrompt(t *testing.T) {
 
 func TestWorkerPrompt(t *testing.T) {
 	e := newEnv(t)
-	worker := "Work in small commits.\nSay \"done\" at the end."
-	e.putSettings(map[string]any{"worker_prompt": worker})
+	// given returns the worker prompt the last start of each harness got, and the id of its session.
+	given := func(text string) (ids, prompts []string) {
+		for _, h := range []string{"claude", "codex", "cursor"} {
+			id := e.mustKK("new", h, "-C", e.work, "hi "+h+" "+text)
+			e.waitFor("answer", id, turnEnded)
+			ids = append(ids, id)
+		}
+		claude := e.starts("claude")
+		p, _ := argOf(claude[len(claude)-1], "--append-system-prompt")
+		prompts = append(prompts, p)
+		codex := e.starts("codex")
+		p = ""
+		for _, a := range codex[len(codex)-1] {
+			if q, ok := strings.CutPrefix(a, "developer_instructions="); ok {
+				p, _ = strconv.Unquote(q)
+			}
+		}
+		prompts = append(prompts, p)
+		// kk also runs cursor-agent to list its models.
+		cursor := e.starts("cursor-agent")
+		p, _ = argOf(cursor[len(cursor)-1], "--")
+		p, _ = strings.CutPrefix(p, "<kk_worker>\n")
+		p, _ = strings.CutSuffix(p, "\n</kk_worker>\n\nhi cursor "+text)
+		return ids, append(prompts, p)
+	}
 
-	claude := e.mustKK("new", "claude", "-C", e.work, "hi claude")
-	codex := e.mustKK("new", "codex", "-C", e.work, "hi codex")
-	cursor := e.mustKK("new", "cursor", "-C", e.work, "hi cursor")
-	for _, id := range []string{claude, codex, cursor} {
-		e.waitFor("answer", id, turnEnded)
+	// The default points to the docs about kk with this kk's paths, and does not carry the docs themselves.
+	root := filepath.Dir(e.home)
+	def := strings.TrimSpace(strings.NewReplacer("{{BIN}}", kkBin, "{{HOME}}", e.home, "{{SOURCE}}", root).Replace(workerPrompt))
+	for _, part := range []string{kkBin + " help - ", root + "/docs/agents.md - ", root + "/AGENTS.md - ", "State is in " + e.home + ", read-only."} {
+		if !strings.Contains(def, part) || strings.Contains(def, "{{") {
+			t.Fatalf("the default worker prompt lacks %q:\n%s", part, def)
+		}
 	}
-	if p, _ := argOf(e.starts("claude")[0], "--append-system-prompt"); p != worker {
-		t.Fatalf("claude: %v", e.starts("claude")[0])
+	if _, err := os.Stat(filepath.Join("..", "docs", "agents.md")); err != nil {
+		t.Fatalf("the default worker prompt points to a missing file: %v", err)
 	}
-	quoted, _ := json.Marshal(worker)
-	if !slices.Contains(e.starts("codex")[0], "developer_instructions="+string(quoted)) {
-		t.Fatalf("codex: %v", e.starts("codex")[0])
+	if _, got := given("default"); !slices.Equal(got, []string{def, def, def}) {
+		t.Fatalf("worker prompts with the default:\n%q\nwant:\n%q", got, def)
 	}
-	// kk also runs cursor-agent to list its models.
-	starts := e.starts("cursor-agent")
-	if p, _ := argOf(starts[len(starts)-1], "--"); p != worker+"\n\nhi cursor" {
-		t.Fatalf("cursor: %q", p)
+
+	// The user's own text wins, with the same placeholders filled.
+	worker := "Work in small commits.\nSay \"done\" at the end. Docs in {{SOURCE}}."
+	if v := e.putSettings(map[string]any{"worker_prompt": worker}); v.Settings.WorkerPrompt != worker || v.Defaults["worker_prompt"] != workerPrompt {
+		t.Fatalf("settings view: %+v", v)
 	}
-	if c := e.conv(cursor); c.Title != "hi cursor" || c.Prompt != "hi cursor" {
+	filled := strings.ReplaceAll(worker, "{{SOURCE}}", root)
+	ids, got := given("mine")
+	if !slices.Equal(got, []string{filled, filled, filled}) {
+		t.Fatalf("worker prompts with the user's text: %q", got)
+	}
+	claude, cursor := ids[0], ids[2]
+	if c := e.conv(cursor); c.Title != "hi cursor mine" || c.Prompt != "hi cursor mine" {
 		t.Fatalf("the worker prompt went into the session's own prompt: %q %q", c.Title, c.Prompt)
+	}
+	// Cursor gets it inside its first message, which the conversation shows without it.
+	c := e.waitFor("answer", cursor, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: hi cursor mine") })
+	for _, ev := range c.Events {
+		if ev.Kind == kindUser && ev.Text != "hi cursor mine" {
+			t.Fatalf("cursor shows the worker prompt as the user's: %q", ev.Text)
+		}
 	}
 
 	// A resumed Claude Code session gets the system prompt again, since Claude Code does not keep it.
@@ -127,8 +170,17 @@ func TestWorkerPrompt(t *testing.T) {
 	e.waitFor("stop", claude, func(c convView) bool { return c.Status == statusExited })
 	e.mustKK("resume", claude)
 	e.waitFor("resume", claude, func(c convView) bool { return c.Status == statusIdle })
-	if p, _ := argOf(e.starts("claude")[1], "--append-system-prompt"); p != worker || !strings.Contains(strings.Join(e.starts("claude")[1], " "), "--resume") {
-		t.Fatalf("claude resume: %v", e.starts("claude")[1])
+	last := e.starts("claude")[2]
+	if p, _ := argOf(last, "--append-system-prompt"); p != filled || !slices.Contains(last, "--resume") {
+		t.Fatalf("claude resume: %v", last)
+	}
+
+	// Back to the default: an unchanged default is stored as nothing, so a better default reaches the user.
+	if v := e.putSettings(map[string]any{"worker_prompt": workerPrompt}); v.Settings.WorkerPrompt != "" {
+		t.Fatalf("the default was stored as the user's text: %q", v.Settings.WorkerPrompt)
+	}
+	if data, _ := os.ReadFile(settingsPath(e.home)); strings.Contains(string(data), "worker_prompt") {
+		t.Fatalf("settings.yaml keeps the default:\n%s", data)
 	}
 
 	// The worker prompt rides on every launch's command line, which tmux limits.
@@ -141,7 +193,7 @@ func TestWorkerPrompt(t *testing.T) {
 	e.refreshInbox("gmail")
 	argv := e.lastLaunch()
 	checkLimits(t, argv)
-	if strings.Contains(strings.Join(argv, " "), "small commits") {
+	if strings.Contains(strings.Join(argv, " "), "docs/agents.md") {
 		t.Fatalf("the inbox check got the worker prompt: %v", argv)
 	}
 }

@@ -89,22 +89,34 @@ When you acted on your own, say in one line what you did.
 The source code is in {{SOURCE}} (Go server in app/, web client in web/, read AGENTS.md there first). After a change: run the tests, then "just install", which rebuilds the binary and restarts the kk service. Agents and your own session keep running in tmux across restarts.
 `
 
-// workerPrompt is the built-in text every session kk starts for work gets besides its own prompt.
-const workerPrompt = ""
+// workerPrompt is the built-in text every session kk starts for work gets besides its own prompt. It only points to
+// the docs, so a session that never deals with kk spends no context on them.
+const workerPrompt = `You run in a session started by kk (konduktor), a web app that runs coding agents in tmux.
+Only when the user mentions kk, konduktor, sessions or other agents, read first:
+- {{BIN}} help - the CLI: list, read and message other sessions
+- {{SOURCE}}/docs/agents.md - how kk works, for an agent working inside it
+- {{SOURCE}}/AGENTS.md - the code, only when changing kk itself
+State is in {{HOME}}, read-only. Otherwise ignore kk.
+`
 
-// placeholders maps each placeholder of the konduktor prompt to its value.
+// placeholders maps each placeholder of the prompts to its value.
 func (s *Server) placeholders() map[string]string {
 	return map[string]string{"{{BIN}}": s.bin, "{{HOME}}": s.store.dir, "{{SOURCE}}": s.cfg().source()}
+}
+
+// fill replaces the placeholders in a prompt with their values.
+func (s *Server) fill(text string) string {
+	var pairs []string
+	for k, v := range s.placeholders() {
+		pairs = append(pairs, k, v)
+	}
+	return strings.NewReplacer(pairs...).Replace(text)
 }
 
 // coordinatorText is the base of every konduktor's system prompt: the text from Settings, or the default, with its
 // placeholders filled. writePrompts appends the generated section about the konduktors after it.
 func (s *Server) coordinatorText() string {
-	var pairs []string
-	for k, v := range s.placeholders() {
-		pairs = append(pairs, k, v)
-	}
-	return strings.NewReplacer(pairs...).Replace(cmp.Or(s.cfg().CoordinatorPrompt, coordinatorPrompt))
+	return s.fill(cmp.Or(s.cfg().CoordinatorPrompt, coordinatorPrompt))
 }
 
 // konduktorsPrompt follows the base prompt of every konduktor. It tells each one who it is and how the konduktors

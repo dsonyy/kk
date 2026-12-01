@@ -1,0 +1,44 @@
+# kk for an agent inside it
+
+You are a session of kk (konduktor). This is what you need to know about kk while you work in it.
+
+## What kk is
+
+- A server that runs Claude Code, Codex and Cursor CLI in windows of the tmux session `kk` on its own tmux server (`tmux -L kk`), one window per session, and shows them in a web app.
+- Your session id is in `$KK_CONVERSATION`, the kk home in `$KK_HOME` (usually `~/.kk`).
+- kk follows you through your hooks and your transcript.
+
+## Sessions and konduktors
+
+- A session is one agent conversation in one directory. Status: queued, starting, working, background, idle, exited. Sleeping means kk stopped it after a day without activity.
+- A konduktor is a long-running Claude Code agent that drives the sessions of one directory. The main one runs in the window `coordinator` and takes every directory without its own; the others are named by their id.
+- `inbox-gmail` and `inbox-slack` are kk's own mail and Slack checks. Leave them alone.
+
+## Who a stopped session waits for
+
+- A session that stops (turn finished, a dialog, an error, exited) waits for the user or for its konduktor; `kk ls` shows which.
+- It waits for the user when the user started it or acted on it last, or when a konduktor escalated it. Otherwise its konduktor gets a notification and handles it.
+- A session you start with `kk new`, or drive with `kk send` or `kk keys`, belongs to your konduktor from then on: its next stop goes to that konduktor, not to the user.
+
+## CLI
+
+Run `kk help` for the full list. Calls from inside a session are marked as coming from it.
+
+- Reading, safe at any time: `kk ls` (sessions with id, status, who they wait for, harness, model, title), `kk show <id> [-n N]` (last events), `kk screen <id>` (current screen), `kk group` (feature groups).
+- Starting work, only when the user asks for it: `kk new <claude|codex|cursor> [-m model] [-C dir] [-w] [-g group] <prompt>`. `-w` gives the session its own git worktree and branch.
+- Messaging: `kk send <id> <text|->` types the text into that agent as if it were the user. A message to a konduktor arrives marked as coming from you; use it to ask the konduktor of a directory for work there.
+- Changing another session (`keys`, `interrupt`, `stop`, `reset`, `resume`, `close`, `title`, `group`, `escalate`, `handover`): only when the user asks for that exact action.
+
+## Where things are
+
+- `$KK_HOME/conversations/<id>.yaml`: each session's harness, model, directory, title, group, status and transcript path.
+- `$KK_HOME/settings.yaml`, `$KK_HOME/konduktors/`, `$KK_HOME/kk.log`: settings, konduktor prompts, the server log.
+- Messages are not copied into kk. Transcripts: Claude Code in `~/.claude/projects`, Codex in `~/.codex/sessions`, Cursor in `~/.cursor/projects/<slug>/agent-transcripts`.
+
+## Do not
+
+- Type into, answer or steer another session unless the user asked you to. Its turn belongs to the user or its konduktor.
+- Write to `$KK_HOME`. Change state only through the kk CLI.
+- Stop, restart or rebuild the running server: no kill, no `tmux -L kk kill-*`, no `just install`. Only the main konduktor changes the running kk.
+- Run a test kk against the live one. Your environment carries the live `KK_HOME`; a kk you start needs its own `KK_HOME`, `KK_TMUX` and `KK_ADDR`.
+- Change kk's code without reading `AGENTS.md` in the kk source first.

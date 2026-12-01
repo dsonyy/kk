@@ -156,7 +156,7 @@ type settingsView struct {
 	Env map[string]string `json:"env"`
 	// Defaults holds the built-in prompts, which an empty prompt setting stands for.
 	Defaults map[string]string `json:"defaults"`
-	// Placeholders maps each placeholder of the konduktor prompt to what kk fills in.
+	// Placeholders maps each placeholder of the prompts to what kk fills in.
 	Placeholders map[string]string `json:"placeholders"`
 }
 

@@ -659,6 +659,9 @@ func codexBase(t *Tail, rollout string, end int) {
 
 var userQuery = regexp.MustCompile(`(?s)<user_query>\n?(.*?)\n?</user_query>`)
 
+// cursorWorker is the worker prompt kk puts before a Cursor session's first prompt, which is not the user's message.
+var cursorWorker = regexp.MustCompile(`(?s)^<kk_worker>.*?</kk_worker>\n*`)
+
 func parseCursor(t *Tail, raw []byte) {
 	var l struct {
 		Type    string `json:"type"`
@@ -687,6 +690,7 @@ func parseCursor(t *Tail, raw []byte) {
 			if m := userQuery.FindStringSubmatch(text); m != nil {
 				text = m[1]
 			}
+			text = cursorWorker.ReplaceAllString(text, "")
 			t.add(Event{Kind: kindUser, Text: text, Time: at})
 			t.Waiting = true
 		case b.Type == "text" && strings.TrimSpace(b.Text) != "":

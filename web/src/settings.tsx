@@ -164,7 +164,7 @@ export function SettingsView() {
             "worker_prompt",
             "Worker prompt",
             8,
-            "Given to every session kk starts for work, besides its own prompt: as a system prompt in Claude Code and Codex, before the first prompt in Cursor. New sessions get it at once, running Claude Code and Codex sessions after their next restart, running Cursor sessions not at all. The inbox checks never get it. At most 8000 bytes.",
+            "Given to every session kk starts for work, besides its own prompt: as a system prompt in Claude Code and Codex, before the first prompt in Cursor. New sessions get it at once, running Claude Code and Codex sessions after their next restart, running Cursor sessions not at all. The inbox checks never get it. kk fills in the placeholders listed under the konduktor prompt. Empty means the default. At most 8000 bytes.",
           )}
 
           <h1>Inbox</h1>
