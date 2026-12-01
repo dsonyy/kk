@@ -38,6 +38,27 @@ func (e *env) starts(program string) [][]string {
 	return out
 }
 
+func TestOnlyKonduktorCompacts(t *testing.T) {
+	e := newEnv(t, "KK_COORDINATOR=1")
+	e.waitFor("konduktor start", coordinatorID, func(c convView) bool { return c.Status == statusIdle })
+	want := coordinatorID + " compact-off=\n"
+	for _, h := range []string{"claude", "codex", "cursor"} {
+		id := e.mustKK("new", h, "-C", e.work, "hi "+h)
+		e.waitFor("answer", id, turnEnded)
+		want += id + " compact-off=1\n"
+	}
+	var got string
+	data, _ := os.ReadFile(filepath.Join(e.fake, "env.log"))
+	for _, line := range strings.SplitAfter(string(data), "\n") {
+		if !strings.HasPrefix(line, " ") {
+			got += line
+		}
+	}
+	if got != want {
+		t.Fatalf("automatic compaction per session:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestKonduktorPrompt(t *testing.T) {
 	e := newEnv(t, "KK_COORDINATOR=1")
 	e.waitFor("konduktor start", coordinatorID, func(c convView) bool { return c.Status == statusIdle })

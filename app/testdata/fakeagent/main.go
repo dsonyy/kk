@@ -278,6 +278,9 @@ func logArgs(args []string) {
 		f.Close()
 		wd, _ := os.Getwd()
 		os.WriteFile(filepath.Join(dir, "cwd.log"), []byte(wd+"\n"), 0o644)
+		e, _ := os.OpenFile(filepath.Join(dir, "env.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		fmt.Fprintf(e, "%s compact-off=%s\n", os.Getenv("KK_CONVERSATION"), os.Getenv("DISABLE_AUTO_COMPACT"))
+		e.Close()
 	}
 }
 

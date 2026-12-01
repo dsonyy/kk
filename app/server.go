@@ -522,6 +522,10 @@ func (s *Server) launch(c *Conversation, resume bool, prompt string) error {
 		return err
 	}
 	env := map[string]string{"KK_CONVERSATION": c.ID, "KK_HOME": s.store.dir}
+	if c.Role != coordinatorID {
+		// Only a konduktor's conversation is compacted; a compacted work session loses too much of its task.
+		env["DISABLE_AUTO_COMPACT"] = "1"
+	}
 	if c.Integration != "" {
 		// A claude.ai connector gets this long to connect; the agent waits for it with ToolSearch.
 		env["MCP_CONNECT_TIMEOUT_MS"] = "30000"
