@@ -20,14 +20,18 @@ for (let a = 0; a < 3; a++)
       }
 
 const FPS = 30;
-// The seconds of one hop and its height in pixels.
+// The seconds of one hop and its height in pixels: the solid leaves the floor at RISE px/s and falls back at GRAVITY px/s².
 const HOP = 19.04;
 const LIFT = 72;
+const RISE = (4 * LIFT) / HOP;
+const GRAVITY = (8 * LIFT) / HOP ** 2;
+// The solid wobbles like jelly all the time, five times a hop, so it is most squashed when it lands.
 const SQUASH = 0.44;
+const WOBBLE = (2 * Math.PI * 5) / HOP;
 // The seconds the solid takes to cross from wall to wall.
 const CROSS = 8.5;
 const SIZE = 54;
-// The still frame lands on the floor at the right wall: 25 hops take as long as 28 round trips.
+// The turn of the still frame, which rests on the floor at the right wall.
 const STILL = 25 * HOP - 0.01;
 const CAMERA = 7;
 const LIGHT = norm([-0.5, -0.8, -0.6]);
@@ -35,6 +39,22 @@ const LIGHT = norm([-0.5, -0.8, -0.6]);
 type Style = { light: V; dark: V; edge: V };
 type Tri = { p: number[][]; r: V[]; n: V; tone: number; front: boolean; depth: number };
 type Frame = { tris: Tri[]; cx: number; cy: number };
+// The solid's state: clock in seconds turns and wobbles it, at is its place between the walls from 0 to 1 and lift its
+// height above the floor. While it is held it follows the pointer, which holds it at (x, y) of the canvas.
+type Ball = { clock: number; at: number; dir: number; lift: number; rise: number; held: { x: number; y: number } | null; box: number[] };
+
+function step(ball: Ball, dt: number) {
+  ball.clock += dt;
+  if (ball.held) return;
+  ball.at += (ball.dir * dt) / CROSS;
+  if (ball.at > 1 || ball.at < 0) {
+    ball.dir = -ball.dir;
+    ball.at = ball.at > 1 ? 2 - ball.at : -ball.at;
+  }
+  ball.lift += ball.rise * dt - (GRAVITY * dt * dt) / 2;
+  ball.rise -= GRAVITY * dt;
+  if (ball.lift <= 0) [ball.lift, ball.rise] = [0, RISE];
+}
 
 function norm(v: V): V {
   const l = Math.hypot(...v);
@@ -56,7 +76,8 @@ function readStyle(canvas: HTMLCanvasElement): Style {
   return { light: rgb("--glenz-light"), dark: rgb("--glenz-dark"), edge: rgb("--glenz-edge") };
 }
 
-function frame(t: number, w: number, floor: number, edge = 0): Frame {
+function frame(ball: Ball, w: number, floor: number, ceiling: number, still: boolean, edge = 0): Frame {
+  const t = ball.clock;
   const [ax, ay, az] = [t * 0.105, t * 0.165 + 0.6, t * 0.065 + 0.3];
   const rot = ([x, y, z]: V): V => {
     [y, z] = [y * Math.cos(ax) - z * Math.sin(ax), y * Math.sin(ax) + z * Math.cos(ax)];
@@ -65,11 +86,7 @@ function frame(t: number, w: number, floor: number, edge = 0): Frame {
     return [x, y, z];
   };
 
-  // Each landing squashes the solid, and it wobbles like jelly while it rises again.
-  const hop = t % HOP;
-  const u = hop / HOP;
-  const lift = LIFT * 4 * u * (1 - u);
-  const sy = 1 - SQUASH * Math.exp(-hop / 1.28) * Math.cos(hop * 3.25);
+  const sy = still ? 1 : 1 - SQUASH * Math.cos(t * WOBBLE);
   const sx = 1 / Math.sqrt(sy);
 
   const tris = FACES.map(({ v, tone }) => {
@@ -83,17 +100,25 @@ function frame(t: number, w: number, floor: number, edge = 0): Frame {
     return { p, r, n, tone, front: n[2] < 0, depth: mid[2] };
   });
   tris.sort((a, b) => b.depth - a.depth);
-  const bottom = Math.max(...tris.flatMap((tr) => tr.p.map((p) => p[1])));
+  const ys = tris.flatMap((tr) => tr.p.map((p) => p[1]));
+  const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
   // The solid crosses at a steady speed and turns where its outline touches a wall. An edge stroked across the outline keeps
   // its outer half, edge px, inside too.
   const xs = tris.flatMap((tr) => tr.p.map((p) => p[0]));
   const [left, right] = [edge - Math.min(...xs), edge + Math.max(...xs)];
-  const cx = left + (w - left - right) * Math.abs(((t / CROSS) % 2) - 1);
-  return { tris, cx, cy: floor - 1 - bottom - lift };
+  // A held solid goes where the pointer takes it, kept between the walls, the floor and the top of the session list.
+  if (ball.held) {
+    ball.at = Math.min(1, Math.max(0, (ball.held.x - left) / (w - left - right)));
+    ball.lift = Math.max(0, Math.min(floor - 1 - bottom - ceiling - edge + top, floor - 1 - bottom - ball.held.y));
+  }
+  const cx = left + (w - left - right) * ball.at;
+  const cy = floor - 1 - bottom - ball.lift;
+  ball.box = [cx - left, cx + right, cy + top, cy + bottom];
+  return { tris, cx, cy };
 }
 
-// The floor is the top of the system load, the element after the canvas. The canvas fills the sidebar inside its border, so
-// its sides are the walls.
+// The floor is the top of the system load, the element after the canvas, and the ceiling the top of the session list, the
+// element before it. The canvas fills the sidebar inside its border, so its sides are the walls.
 function size(canvas: HTMLCanvasElement) {
   const dpr = window.devicePixelRatio || 1;
   const [w, h] = [canvas.clientWidth, canvas.clientHeight];
@@ -101,7 +126,7 @@ function size(canvas: HTMLCanvasElement) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
   }
-  return { w, h, dpr, floor: (canvas.nextElementSibling as HTMLElement).offsetTop };
+  return { w, h, dpr, floor: (canvas.nextElementSibling as HTMLElement).offsetTop, ceiling: (canvas.previousElementSibling as HTMLElement).offsetTop };
 }
 
 // The face colour: light faces stay clearly light and dark faces near black, so the checker of the faces shows at a glance. The
@@ -115,13 +140,13 @@ function shade(style: Style, tone: number, n: V): V {
 const fillAlpha = (tone: number, front: boolean) => (tone === 0 ? (front ? 0.84 : 0.3) : front ? 0.9 : 0.35);
 const edgeAlpha = (front: boolean) => (front ? 0.4 : 0.1);
 
-function draw2d(canvas: HTMLCanvasElement, style: Style, t: number) {
+function draw2d(canvas: HTMLCanvasElement, style: Style, ball: Ball, still: boolean) {
   const ctx = canvas.getContext("2d")!;
-  const { w, h, dpr, floor } = size(canvas);
+  const { w, h, dpr, floor, ceiling } = size(canvas);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   ctx.lineWidth = 0.75;
-  const { tris, cx, cy } = frame(t, w, floor, ctx.lineWidth / 2);
+  const { tris, cx, cy } = frame(ball, w, floor, ceiling, still, ctx.lineWidth / 2);
 
   ctx.lineJoin = "round";
   ctx.strokeStyle = `rgb(${style.edge.join(" ")})`;
@@ -293,9 +318,9 @@ function webgl(canvas: HTMLCanvasElement) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, map);
       gl.generateMipmap(gl.TEXTURE_2D);
     },
-    draw(t: number, box: DOMRect) {
-      const { w, h, dpr, floor } = size(canvas);
-      const { tris, cx, cy } = frame(t, w, floor);
+    draw(ball: Ball, still: boolean, box: DOMRect) {
+      const { w, h, dpr, floor, ceiling } = size(canvas);
+      const { tris, cx, cy } = frame(ball, w, floor, ceiling, still);
       let i = 0;
       const put = (...v: number[]) => {
         data.set(v, i);
@@ -316,25 +341,31 @@ function webgl(canvas: HTMLCanvasElement) {
 
 // It draws only while the canvas is shown and the page is visible, at most FPS times a second, and draws one still frame
 // under prefers-reduced-motion. With WebGL the faces also reflect a map of the page, which is drawn again when the canvas
-// is shown or resized, when the window is resized and when the page prop changes.
+// is shown or resized, when the window is resized and when the page prop changes. The canvas lets the pointer through, so
+// the sidebar catches a press on the solid, which picks it up until the pointer lets go; it then goes on from there.
 export function Glenz({ page }: { page: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const remap = useRef(() => {});
   useEffect(() => {
     const canvas = ref.current!;
+    const sidebar = canvas.parentElement!;
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const gl = webgl(canvas);
+    const ball: Ball = still
+      ? { clock: STILL, at: 1, dir: 1, lift: 0, rise: 0, held: null, box: [] }
+      : { clock: 0, at: 0, dir: 1, lift: 0, rise: RISE, held: null, box: [] };
     let style: Style;
     let box: DOMRect;
     let frame = 0;
     let last = 0;
-    const draw = (t: number) => (gl ? gl.draw(t, box) : draw2d(canvas, style, t));
+    const draw = () => (gl ? gl.draw(ball, still, box) : draw2d(canvas, style, ball, still));
     const tick = (now: number) => {
       frame = 0;
       if (document.hidden || !canvas.clientWidth) return;
       if (now - last >= 1000 / FPS - 2) {
+        step(ball, Math.min(now - last, 100) / 1000);
         last = now;
-        draw(now / 1000);
+        draw();
       }
       frame = requestAnimationFrame(tick);
     };
@@ -343,16 +374,63 @@ export function Glenz({ page }: { page: string }) {
       if (!gl || !shown()) return;
       gl.map(pageMap(canvas));
       box = canvas.getBoundingClientRect();
-      if (still) draw(STILL);
+      if (still) draw();
     };
     const start = () => {
       if (!shown()) return;
       style = readStyle(canvas);
       gl?.style(style);
       remap.current();
-      if (still) draw(STILL);
+      if (still) draw();
       else if (!frame) frame = requestAnimationFrame(tick);
     };
+
+    const point = (e: PointerEvent) => {
+      const r = canvas.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    const over = (e: PointerEvent) => {
+      const [x, y] = point(e);
+      const [l, r, t, b] = ball.box;
+      return !still && x >= l && x <= r && y >= t && y <= b;
+    };
+    let grip = [0, 0];
+    let moved = 0;
+    const down = (e: PointerEvent) => {
+      if (e.button !== 0 || !over(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const [x, y] = point(e);
+      const [l, r, , b] = ball.box;
+      grip = [x - (l + r) / 2, y - b];
+      moved = 0;
+      ball.held = { x, y: y - grip[1] };
+      sidebar.setPointerCapture(e.pointerId);
+      sidebar.classList.add("glenz-held");
+    };
+    const move = (e: PointerEvent) => {
+      if (!ball.held) return sidebar.classList.toggle("glenz-over", over(e));
+      const [x, y] = point(e);
+      moved += x - grip[0] - ball.held.x;
+      ball.held = { x: x - grip[0], y: y - grip[1] };
+    };
+    const up = (e: PointerEvent) => {
+      if (!ball.held) return;
+      e.stopPropagation();
+      ball.held = null;
+      ball.rise = 0;
+      if (moved) ball.dir = Math.sign(moved);
+      sidebar.classList.remove("glenz-held");
+      // The click after a drag would open the session under the solid.
+      const click = (c: Event) => c.stopPropagation();
+      window.addEventListener("click", click, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", click, { capture: true }));
+    };
+    sidebar.addEventListener("pointerdown", down, { capture: true });
+    sidebar.addEventListener("pointermove", move);
+    sidebar.addEventListener("pointerup", up);
+    sidebar.addEventListener("pointercancel", up);
+
     const resize = new ResizeObserver(start);
     resize.observe(canvas);
     window.addEventListener("resize", remap.current);
@@ -361,6 +439,10 @@ export function Glenz({ page }: { page: string }) {
       resize.disconnect();
       window.removeEventListener("resize", remap.current);
       document.removeEventListener("visibilitychange", start);
+      sidebar.removeEventListener("pointerdown", down, { capture: true });
+      sidebar.removeEventListener("pointermove", move);
+      sidebar.removeEventListener("pointerup", up);
+      sidebar.removeEventListener("pointercancel", up);
       cancelAnimationFrame(frame);
     };
   }, []);

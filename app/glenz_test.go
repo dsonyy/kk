@@ -155,7 +155,7 @@ func (b *browser) open(url string, width, height int, reducedMotion bool) {
 }
 
 // glenzProbe counts the frames the canvas draws, the animation frames the page asks for and the page maps it builds, one
-// text range each. For each frame it keeps the solid's outline as drawn, uncut by the canvas: its left, right and bottom,
+// text range each. For each frame it keeps the solid's outline as drawn, uncut by the canvas: its left, right, top and bottom,
 // and the time it was drawn in seconds.
 const glenzProbe = `window.draws = 0;
 window.frames = 0;
@@ -173,8 +173,8 @@ count(WebGL2RenderingContext.prototype, "drawArrays", "draws", glenz);
 count(Document.prototype, "createRange", "maps", () => true);
 count(window, "requestAnimationFrame", "frames", () => true);
 window.spans = [];
-const span = () => (window.spans.push({ l: Infinity, r: -Infinity, b: -Infinity, t: performance.now() / 1000 }), window.spans.at(-1));
-const point = (s, x, y) => Object.assign(s, { l: Math.min(s.l, x), r: Math.max(s.r, x), b: Math.max(s.b, y) });
+const span = () => (window.spans.push({ l: Infinity, r: -Infinity, top: Infinity, b: -Infinity, t: performance.now() / 1000 }), window.spans.at(-1));
+const point = (s, x, y) => Object.assign(s, { l: Math.min(s.l, x), r: Math.max(s.r, x), top: Math.min(s.top, y), b: Math.max(s.b, y) });
 const watch = (proto, name, f) => {
   const g = proto[name];
   proto[name] = function (...args) {
@@ -361,10 +361,10 @@ func checkGlenz(t *testing.T, flags ...string) bool {
 		t.Fatalf("the solid is not drawn or does not move: %d pixels drawn", lit)
 	}
 	// Over two hops the solid stays in a low band just above the system load: the floor plus 72 px of travel and the solid's
-	// own height. Nothing is drawn below the floor, as the solid casts no shadow.
+	// own height as the wobble stretches it. Nothing is drawn below the floor, as the solid casts no shadow.
 	high, low := b.checkBounces(size.Width, size.Height, size.Floor, 40*time.Second)
-	if low > size.Floor || high < size.Floor-280 || low-high < 200 {
-		t.Fatalf("the solid reaches from %.0f to %.0f px, want 200 px tall or more and within 280 px above the floor at %.0f", high, low, size.Floor)
+	if low > size.Floor || high < size.Floor-360 || low-high < 200 {
+		t.Fatalf("the solid reaches from %.0f to %.0f px, want 200 px tall or more and within 360 px above the floor at %.0f", high, low, size.Floor)
 	}
 	if n := b.counter("maps") - maps; n != 0 {
 		t.Fatalf("the page map was drawn %d times while nothing changed", n)
@@ -433,7 +433,53 @@ func checkGlenz(t *testing.T, flags ...string) bool {
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": tile.X, "y": tile.Y, "button": "left", "clickCount": 1})
 	}
 	b.waitFor("the session to open from a click through the overlay", `!!document.querySelector(".tile.on[data-chain='`+id+`']")`)
+	b.checkDrag()
 	return webgl
+}
+
+type outline struct{ L, R, Top, B float64 }
+
+func (b *browser) outline() outline {
+	b.t.Helper()
+	var o outline
+	b.eval(`window.spans.at(-1)`, &o)
+	return o
+}
+
+// checkDrag picks the solid up by its middle, pulls it far above the session list and lets go. It stops at the top of the
+// list in the middle of the sidebar, the press and the click after it reach nothing under the solid, and the solid falls
+// from there.
+func (b *browser) checkDrag() {
+	b.t.Helper()
+	var box struct{ Left, Top, Width, Groups float64 }
+	b.eval(`(() => { const r = document.querySelector("canvas.glenz").getBoundingClientRect();
+		return { left: r.left, top: r.top, width: r.width, groups: document.querySelector(".groups").getBoundingClientRect().top - r.top }; })()`, &box)
+	b.eval(`window.clicks = 0, document.addEventListener("click", () => window.clicks++), true`, new(bool))
+	o := b.outline()
+	x, y := box.Left+(o.L+o.R)/2, box.Top+(o.Top+o.B)/2
+	mouse := func(kind string, x, y float64, buttons int) {
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1})
+	}
+	mouse("mousePressed", x, y, 1)
+	to := box.Left + box.Width/2
+	for i := 1; i <= 10; i++ {
+		mouse("mouseMoved", x+(to-x)*float64(i)/10, y-float64(i)*100, 1)
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	held := b.outline()
+	mouse("mouseReleased", to, y-1000, 0)
+	if math.Abs(held.Top-box.Groups) > 2 || math.Abs((held.L+held.R)/2-box.Width/2) > 2 {
+		b.t.Fatalf("the held solid reaches from %.0f px down, centred at %.0f px, want at the top of the session list at %.0f and centred at %.0f",
+			held.Top, (held.L+held.R)/2, box.Groups, box.Width/2)
+	}
+	time.Sleep(3 * time.Second)
+	if n := b.counter("clicks"); n != 0 {
+		b.t.Fatalf("%d clicks reached the page from dragging the solid", n)
+	}
+	if now := b.outline(); now.B-held.B < 3 {
+		b.t.Fatalf("the solid did not fall after it was let go: from %.0f to %.0f px down", held.B, now.B)
+	}
 }
 
 // The machine's GPU draws with WebGL and reflects the page; without one the 2D canvas draws, as software WebGL is slower.
