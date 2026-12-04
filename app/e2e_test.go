@@ -172,7 +172,10 @@ func hasVar(vars []string, name string) bool {
 	return false
 }
 
-func (e *env) environ() []string { return append(os.Environ(), e.vars...) }
+// environ leaves out DISABLE_AUTO_COMPACT, which a kk work session sets and the tests check that kk sets by itself.
+func (e *env) environ() []string {
+	return append(slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "DISABLE_AUTO_COMPACT=") }), e.vars...)
+}
 
 func (e *env) start() {
 	e.t.Helper()
