@@ -150,7 +150,7 @@ func TestTmuxTab(t *testing.T) {
 	var seen strings.Builder
 	// The status bar lists the windows: the home shell and the agent. tmux 3.8 underlines the current one.
 	escapes := regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[()][0-9A-Z]|.)`)
-	for screen := ""; !strings.Contains(screen, "[kk] 0:home") || !strings.Contains(screen, "1:Title: hello"); screen = escapes.ReplaceAllString(seen.String(), "") {
+	for screen := ""; !strings.Contains(screen, "[sessions] 0:home") || !strings.Contains(screen, "1:Title: hello"); screen = escapes.ReplaceAllString(seen.String(), "") {
 		_, data, err := ws.Read(ctx)
 		if err != nil {
 			t.Fatalf("tmux tab output: %v\n%q", err, seen.String())

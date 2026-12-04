@@ -1842,6 +1842,49 @@ func TestTerminalReconnectsAfterRestart(t *testing.T) {
 	p.until(text + `.includes("fake claude started") && !` + text + `.includes("[disconnected]")`)
 }
 
+// The Tmux tab opens on a list of every session, which a status line cannot fit, and the label on its left opens it again.
+func TestTmuxTabListsEverySession(t *testing.T) {
+	e := newEnv(t)
+	var ids []string
+	for i := range 12 {
+		ids = append(ids, e.mustKK("new", "claude", "-C", e.work, fmt.Sprintf("s%d", i)))
+	}
+	for i, id := range ids {
+		e.waitFor("idle", id, turnEnded)
+		e.mustKK("title", id, fmt.Sprintf("Session %02d with a long title that the status line cuts", i))
+	}
+	e.mustKK("send", ids[11], "exit")
+	e.waitFor("exit", ids[11], func(c convView) bool { return c.Status == statusExited })
+	text := `(document.querySelector(".xterm")?.innerText ?? "")`
+	listed := text + `.includes("(exited) Session 11") && ` + text + `.includes("Session 00 with")`
+	p := e.openPage(1440, 900)
+	p.click(`[...document.querySelectorAll("nav.tabs a.global")].find((a) => a.textContent.trim() === "Tmux")`)
+	p.until(listed)
+	p.shot("tmux-list")
+	for range 6 {
+		p.press("ArrowDown", 40, "")
+	}
+	p.press("Enter", 13, "\r")
+	p.until(text + `.includes("echo: s5") && !` + text + `.includes("Session 00 with")`)
+	p.shot("tmux-picked")
+	var box struct{ X, Y, H float64 }
+	p.eval(`(() => { const r = document.querySelector(".xterm-screen").getBoundingClientRect(); return { x: r.x, y: r.y, h: r.height } })()`, &box)
+	for _, typ := range []string{"mousePressed", "mouseReleased"} {
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": typ, "x": box.X + 20, "y": box.Y + box.H - 6, "button": "left", "clickCount": 1})
+	}
+	p.until(listed)
+	p.call("Page.reload", nil)
+	p.click(`[...document.querySelectorAll("nav.tabs a.global")].find((a) => a.textContent.trim() === "Tmux")`)
+	p.until(listed)
+	p.shot("tmux-reloaded")
+	p.resize(700, 900)
+	e.stop()
+	p.until(text + `.includes("[disconnected]")`)
+	e.start()
+	p.until(listed + ` && !` + text + `.includes("[disconnected]")`)
+	p.shot("tmux-restarted-narrow")
+}
+
 // On macOS, Option turns a letter into another character, so a mnemonic pressed while typing comes from the key's code.
 func TestMnemonicWithOptionWhileTyping(t *testing.T) {
 	e := newEnv(t)

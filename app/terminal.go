@@ -26,13 +26,19 @@ func (s *Server) handleTerminal(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleTmux attaches a browser terminal to the whole kk session, with the status bar and the mouse to switch windows.
-// The status bar names the session kk instead of the viewer's own session.
+// The status bar fits only a few of many windows, so the viewer opens on a list of them all, and a click on the label
+// left of the status bar opens it again. The list leaves out the other viewers' sessions of the group.
 func (s *Server) handleTmux(w http.ResponseWriter, r *http.Request) {
 	if err := ensureSession(); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	attach(w, r, "the session", "set-option", "status", "on", ";", "set-option", "status-left", "[kk] ", ";", "set-option", "mouse", "on")
+	list := []string{"choose-tree", "-NZw", "-F", "#{?window_format,#{?pane_dead,(exited) ,}#{window_name},#{?pane_format,#{pane_current_command},kk}}",
+		"-f", "#{==:#{session_name},#{client_session}}"}
+	setup := []string{"set-option", "status", "on", ";", "set-option", "status-left", "[sessions] ", ";", "set-option", "status-left-length", "20", ";",
+		"set-option", "status-right", "", ";", "set-option", "mouse", "on", ";", "bind-key", "-n", "MouseDown1StatusLeft"}
+	setup = append(append(append(setup, list...), ";"), list...)
+	attach(w, r, "the session", setup...)
 }
 
 // attach runs a tmux client for a browser terminal and then the tmux commands in setup. Each viewer gets its own
