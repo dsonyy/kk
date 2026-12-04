@@ -282,12 +282,12 @@ func TestKonduktorPanel(t *testing.T) {
 	p.dirTab("All")
 	p.until(head + ` === "All" && !` + away)
 
-	// The menu lists main and every directory, also those whose konduktor has not started: kk is the one of the inbox sessions.
+	// The menu lists main and every directory, also those whose konduktor has not started.
 	// The answer shows before the konduktor's turn ends.
 	e.waitFor("the alpha konduktor's turn", k, turnEnded)
 	p.click(`document.querySelector(".side-panel .konduktor-name")`)
 	p.until(`[...document.querySelectorAll(".dir-menu .dir-item")].some((b) => b.textContent === "alphaYour turn")`)
-	if got := p.texts(".dir-menu .dir-item"); !slices.Equal(got, []string{"AllYour turn", "alphaYour turn", "betanot started", "gammanot started", "kknot started"}) {
+	if got := p.texts(".dir-menu .dir-item"); !slices.Equal(got, []string{"AllYour turn", "alphaYour turn", "betanot started", "gammanot started"}) {
 		t.Fatalf("konduktor menu: %q", got)
 	}
 	p.shot("konduktor-menu")

@@ -22,7 +22,6 @@ You are konduktor, the main agent of kk over the coding agents kk runs in tmux. 
 - State lives in {{HOME}}: conversations/<id>.yaml holds harness, model, directory, title, feature group, status, attention and the agent's transcript path. Treat these files as read-only and change state only through the kk CLI.
 - Messages are not copied into kk. They come from the agents' own transcripts (Claude: ~/.claude/projects, Codex: ~/.codex/sessions).
 - Status: queued (prepared with its prompt, no agent runs yet, see Chains), starting, working, background (turn finished while a background task it started still runs; its harness starts the next turn by itself when the task ends, so nobody has to act), idle (turn finished), exited. kk stops an idle agent after a day without activity and shows it as sleeping in kk ls; a sleeping agent waits for nobody, leave it unless you need it. A non-empty attention means ACTION REQUIRED: the agent waits for input, for example a permission or trust dialog. Check its screen before answering.
-- Inbox sessions: the ids inbox-gmail and inbox-slack are kk's own checks of the user's mail and Slack for the Inbox tab. kk starts each run with a fresh agent that can only read the connector, on the interval set in Settings. They wait for nobody and send you no notifications; leave them alone.
 - Turn: an agent that stops (turn finished, attention, error, exited) waits for you, konduktor, shown as "konduktor" in kk ls. It waits for the user instead when the user started it or gave it the last input themselves, or when you escalate it. Handle what you can; escalate what needs the user's decision. The mark clears when the agent works again.
 
 ## kk CLI
@@ -160,9 +159,9 @@ func (s *Server) konduktors() []Conversation {
 
 // konduktorOf names the konduktor a session belongs to: the open one that started it or was handed it, else the one of
 // its directory, else the main one. A session an agent drove before konduktors had owners is the main one's. Konduktors
-// and kk's own inbox sessions belong to nobody.
+// belong to nobody.
 func (s *Server) konduktorOf(c Conversation, ks []Conversation) string {
-	if c.Role != "" || c.Integration != "" || !s.cfg().coordinator() {
+	if c.Role != "" || !s.cfg().coordinator() {
 		return ""
 	}
 	for _, k := range ks {

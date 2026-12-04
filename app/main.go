@@ -49,7 +49,6 @@ const usage = `kk - konduktor, run and steer coding agents in tmux from the web
   kk handover <id> <konduktor id>
                               hand a session to another konduktor
   kk hook <event>             hook endpoint for agents (payload on stdin)
-  kk guard <tool,...>         hook that refuses an agent every tool not listed
 `
 
 func main() {
@@ -101,6 +100,7 @@ func serve() error {
 		return err
 	}
 	adoptDefaultServer(store.list())
+	dropInbox(store)
 	token, err := readToken(store.dir)
 	if err != nil {
 		return err
@@ -112,7 +112,7 @@ func serve() error {
 	s := &Server{
 		store: store, bin: bin, token: token, settings: loadSettings(store.dir),
 		tails: map[string]*Tail{}, subagents: map[string]*Tail{}, metas: map[string]metaFile{}, peeks: map[string]*peek{}, subs: map[chan string]bool{}, grouping: make(chan string, 4096), asked: map[string]int{},
-		controls: map[string]time.Time{}, raises: map[string]int{}, watches: map[string]*watch{}, alerted: map[string]alertState{}, claims: map[string]time.Time{}, notices: map[string]notice{}, handovers: map[string]string{}, roster: map[string][]string{}, answers: map[string]runAnswer{},
+		controls: map[string]time.Time{}, raises: map[string]int{}, watches: map[string]*watch{}, alerted: map[string]alertState{}, claims: map[string]time.Time{}, notices: map[string]notice{}, handovers: map[string]string{}, roster: map[string][]string{},
 	}
 	os.Remove(sockPath())
 	unixLn, err := net.Listen("unix", sockPath())
@@ -126,8 +126,6 @@ func serve() error {
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	s.inbox = openInbox(store.dir, func() map[string]InboxSettings { return s.cfg().Inbox }, s.runIntegration)
-	s.syncIntegrations()
 	mux := s.routes()
 	go watchStats()
 	go s.groupLoop()
@@ -151,9 +149,37 @@ func serve() error {
 	}()
 	<-sig
 	log.Print("kk stopping")
-	s.inbox.stop()
 	os.Remove(sockPath())
 	return nil
+}
+
+// dropInbox removes what the Inbox of earlier versions left behind: the sessions that checked Gmail and Slack, with
+// their windows and the transcript of their last run, which holds the mail and messages it read, and the Inbox's own
+// files. The inbox key in settings.yaml is ignored and goes with the next save of the settings.
+func dropInbox(store *Store) {
+	for _, id := range []string{"inbox-gmail", "inbox-slack"} {
+		c, ok := store.get(id)
+		if !ok {
+			continue
+		}
+		if c.Window != "" {
+			killWindow(c.Window)
+		}
+		if c.Session != "" && filepath.Base(c.Transcript) == c.Session+".jsonl" {
+			os.Remove(c.Transcript)
+			os.RemoveAll(strings.TrimSuffix(c.Transcript, ".jsonl"))
+		}
+		if err := store.remove(id); err != nil {
+			log.Printf("conversation %s of the removed inbox: %v", id, err)
+			continue
+		}
+		log.Printf("conversation %s of the removed inbox removed", id)
+	}
+	for _, name := range []string{"inbox.yaml", "inbox.yaml.tmp", "linear.key", "linear.key.tmp"} {
+		if os.Remove(filepath.Join(store.dir, name)) == nil {
+			log.Printf("%s of the removed inbox removed", name)
+		}
+	}
 }
 
 var client = &http.Client{Transport: &http.Transport{
@@ -414,8 +440,6 @@ func runCLI(cmd string, args []string) error {
 		return call("POST", "/api/conversations/"+args[0]+"/handover", map[string]string{"konduktor": args[1]}, nil)
 	case "hook":
 		return hook(args)
-	case "guard":
-		guard(args)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:

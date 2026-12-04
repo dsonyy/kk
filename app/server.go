@@ -27,7 +27,6 @@ import (
 
 type Server struct {
 	store *Store
-	inbox *Inbox
 	bin   string
 	token string
 
@@ -68,8 +67,6 @@ type Server struct {
 	starting sync.Mutex
 	// roster holds, per konduktor, the lines about other konduktors that started or closed, until it hears of them.
 	roster map[string][]string
-	// answers holds the answer of the current run of each integration, by conversation.
-	answers map[string]runAnswer
 }
 
 type convView struct {
@@ -83,7 +80,7 @@ type convView struct {
 	Queued []Event `json:"queued"`
 	// WaitingFor is who has to act on an agent that stopped: "user" or "conductor". Empty while the agent works.
 	WaitingFor string `json:"waiting_for"`
-	// Konduktor is the konduktor the session belongs to. Empty for konduktors, kk's own inbox sessions and with konduktors off.
+	// Konduktor is the konduktor the session belongs to. Empty for konduktors and with konduktors off.
 	Konduktor string `json:"konduktor,omitempty"`
 	// InWorktree says the agent works in a git worktree, apart from the main checkout.
 	InWorktree bool `json:"in_worktree"`
@@ -185,14 +182,6 @@ func (s *Server) routes() *http.ServeMux {
 	api("PUT /api/browser-settings", s.handleSaveBrowserSettings)
 	api("GET /api/settings", s.handleSettings)
 	api("PUT /api/settings", s.handleSaveSettings)
-	api("GET /api/inbox", s.handleInbox)
-	api("POST /api/inbox/refresh", s.handleInboxRefresh)
-	api("POST /api/inbox/tick", func(*http.Request) (any, error) { s.inbox.tick(time.Now()); return s.inbox.view(), nil })
-	api("POST /api/inbox/status", s.handleInboxStatus)
-	api("GET /api/inbox/linear-key", func(*http.Request) (any, error) {
-		return map[string]bool{"set": linearSource{s.store.dir}.key() != ""}, nil
-	})
-	api("PUT /api/inbox/linear-key", s.handleLinearKey)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	api("POST /api/notifications/{id}/claim", s.handleClaim)
 	mux.HandleFunc("GET /api/conversations/{id}/terminal", s.handleTerminal)
@@ -228,11 +217,11 @@ var indexPage, clientBuild = func() ([]byte, string) {
 	return bytes.Replace(page, []byte("<head>"), []byte(`<head><meta name="kk-build" content="`+id+`">`), 1), id
 }()
 
-// logged reports whether a successful request is an action for the log: reads, hooks, client errors and the inbox
-// polling log what happens on their own, the browser sends its settings on every change, and the claims on notifications
-// are logged as the notification.
+// logged reports whether a successful request is an action for the log: reads, hooks and client errors log what happens
+// on their own, the browser sends its settings on every change, and the claims on notifications are logged as the
+// notification.
 func logged(r *http.Request) bool {
-	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/inbox/tick" && r.URL.Path != "/api/browser-settings" && !strings.HasPrefix(r.URL.Path, "/api/notifications/")
+	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/browser-settings" && !strings.HasPrefix(r.URL.Path, "/api/notifications/")
 }
 
 // who names who made a request for the log.
@@ -410,9 +399,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 		if in.Worktree {
 			return nil, fail(400, "an earlier session resumes in its own directory, not in a new worktree")
 		}
-		if s.integrationSessions()[in.Session] {
-			return nil, fail(400, "session %s checks the inbox for kk and resumes only from its own panel", in.Session)
-		}
 		for _, c := range s.store.list() {
 			if c.Harness == in.Harness && c.Session == in.Session && !c.Closed {
 				return s.view(c, false), nil
@@ -525,10 +511,6 @@ func (s *Server) launch(c *Conversation, resume bool, prompt string) error {
 	if c.Role != coordinatorID {
 		// Only a konduktor's conversation is compacted; a compacted work session loses too much of its task.
 		env["DISABLE_AUTO_COMPACT"] = "1"
-	}
-	if c.Integration != "" {
-		// A claude.ai connector gets this long to connect; the agent waits for it with ToolSearch.
-		env["MCP_CONNECT_TIMEOUT_MS"] = "30000"
 	}
 	id := c.ID
 	s.opened.Store(id, time.Time{})
@@ -795,7 +777,7 @@ func (s *Server) handleHandover(r *http.Request) (any, error) {
 	if err := decode(r, &in); err != nil {
 		return nil, err
 	}
-	if c.Role != "" || c.Integration != "" {
+	if c.Role != "" {
 		return nil, fail(400, "only a session can be handed over")
 	}
 	k, ok := s.store.get(in.Konduktor)
@@ -864,9 +846,6 @@ func (s *Server) handleResume(r *http.Request) (any, error) {
 	if s.alive(c) {
 		return nil, fail(409, "the agent is already running")
 	}
-	if c.Integration != "" && c.Closed {
-		return nil, fail(409, "switch %s on in Settings, its next check opens the session", c.Integration)
-	}
 	if c.Status == statusQueued {
 		if !c.Closed {
 			return nil, fail(409, "the session is queued, start it instead")
@@ -911,9 +890,6 @@ func (s *Server) handleClose(r *http.Request) (any, error) {
 	}
 	if c.ID == coordinatorID {
 		return nil, fail(400, "the main konduktor cannot be closed")
-	}
-	if c.Integration != "" {
-		return nil, fail(400, "switch %s off in Settings to stop its checks", c.Integration)
 	}
 	s.controlled(c.ID)
 	if c.Window != "" {
@@ -1025,7 +1001,6 @@ func (s *Server) handleHook(r *http.Request) (any, error) {
 		TranscriptPath   string `json:"transcript_path"`
 		Message          string `json:"message"`
 		NotificationType string `json:"notification_type"`
-		LastMessage      string `json:"last_assistant_message"`
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 16<<20))
 	json.Unmarshal(body, &p)
@@ -1037,7 +1012,6 @@ func (s *Server) handleHook(r *http.Request) (any, error) {
 		s.tick()
 		if cur, ok := s.store.get(id); ok && (p.TranscriptPath == "" || p.TranscriptPath == cur.Transcript) {
 			open, _ = s.background(cur)
-			s.keepAnswer(cur, p.SessionID, p.LastMessage)
 		}
 	}
 	raised := false
@@ -1182,9 +1156,8 @@ func (s *Server) tick() {
 				c.Attention, changed = fmt.Sprintf("The agent has not started its session after %s and may be waiting for input", startTimeout), true
 			}
 			if t := events; t != nil {
-				// An integration keeps its name: a title made up from its transcript can repeat the mail it read. A konduktor
-				// keeps the name of its directory.
-				if t.Title != "" && t.Title != c.Title && c.Integration == "" && c.Role == "" {
+				// A konduktor keeps the name of its directory.
+				if t.Title != "" && t.Title != c.Title && c.Role == "" {
 					c.Title, changed = t.Title, true
 					nameWindow(*c)
 				}

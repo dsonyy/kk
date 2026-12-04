@@ -68,8 +68,7 @@ func shorten(s string, max int) string { return firstLine(strings.Join(strings.F
 // observe compares c with what the notifier last knew and queues the events the konduktor should hear about.
 // The first tick only takes note: a restart is no news.
 func (s *Server) observe(c Conversation, transcript bool, chain bool, now time.Time) {
-	// The integrations are kk's own; their runs are no news to the konduktor.
-	if c.Role == coordinatorID || c.Integration != "" {
+	if c.Role == coordinatorID {
 		return
 	}
 	w := s.watches[c.ID]

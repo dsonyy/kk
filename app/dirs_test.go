@@ -81,7 +81,7 @@ func TestDirectoryTabs(t *testing.T) {
 	if got := p.texts("nav.tabs .dirs .tab"); !slices.Equal(got, []string{"All", "alpha", "beta"}) {
 		t.Fatalf("directory tabs: %q", got)
 	}
-	if got := p.texts("nav.tabs .tab.global"); !slices.Equal(got, []string{"Inbox", "Stats", "Logs", "Tmux", "Settings"}) {
+	if got := p.texts("nav.tabs .tab.global"); !slices.Equal(got, []string{"Stats", "Logs", "Tmux", "Settings"}) {
 		t.Fatalf("global tabs: %q", got)
 	}
 	// All shows every open session, grouped by directory, and the directory filter.
@@ -275,11 +275,7 @@ func TestHideDirectoryTab(t *testing.T) {
 	// Closing another tab stays where the user is; the tab itself is not picked.
 	p.click(tabOf("beta") + `.querySelector(".tab-close")`)
 	p.until(`!(` + tabOf("beta") + `)`)
-	// The inbox sessions may bring a tab of their own, so only alpha and beta are checked.
-	shown := func() bool {
-		got := p.texts("nav.tabs .dirs .tab")
-		return slices.Contains(got, "alpha") || slices.Contains(got, "beta")
-	}
+	shown := func() bool { return !slices.Equal(p.texts("nav.tabs .dirs .tab"), []string{"All"}) }
 	if shown() {
 		t.Fatalf("tabs after hiding: %q", p.texts("nav.tabs .dirs .tab"))
 	}
@@ -329,10 +325,7 @@ func TestDirectoryTabFromMoreStays(t *testing.T) {
 	tabOf := func(name string) string {
 		return fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .dirs .tab")].find((a) => a.textContent === %q)`, name)
 	}
-	// The inbox sessions may bring a tab of their own, so only the test directories are checked.
-	tabs := func() []string {
-		return slices.DeleteFunc(p.texts("nav.tabs .dirs .tab"), func(s string) bool { return !slices.Contains([]string{"All", "alpha", "beta", "gamma"}, s) })
-	}
+	tabs := func() []string { return p.texts("nav.tabs .dirs .tab") }
 	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length >= 3`)
 
 	// gamma has only closed sessions; picking it in More gives it a tab that stays while the user moves around.

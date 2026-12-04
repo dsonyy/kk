@@ -70,8 +70,6 @@ type Conversation struct {
 	Owner string `yaml:"owner,omitempty" json:"-"`
 	// Scope is the directory a konduktor other than the main one is responsible for.
 	Scope string `yaml:"scope,omitempty" json:"scope,omitempty"`
-	// Integration is the inbox source the conversation checks for kk, such as gmail. kk starts its runs and limits its tools.
-	Integration string `yaml:"integration,omitempty" json:"integration,omitempty"`
 }
 
 // shownTitle is the title the user gave, which wins over the one the harness or kk keeps up to date.
@@ -101,11 +99,7 @@ const (
 )
 
 // Waiting reports whether the agent has stopped and someone has to act: its turn ended, it needs input, or it exited.
-// An integration waits only when a run failed or needs input.
 func (c *Conversation) Waiting() bool {
-	if c.Integration != "" {
-		return !c.Closed && c.Attention != ""
-	}
 	return !c.Closed && !c.Sleeping && (c.Attention != "" || c.Status == statusIdle || c.Status == statusExited)
 }
 
@@ -115,14 +109,14 @@ func (c *Conversation) WaitingFor(konduktor bool) string {
 	switch {
 	case !c.Waiting():
 		return ""
-	case c.Role != "" || c.Integration != "" || c.Escalation != "" || !c.ByAgent || !konduktor:
+	case c.Role != "" || c.Escalation != "" || !c.ByAgent || !konduktor:
 		return waitingUser
 	}
 	return waitingKonduktor
 }
 
 func (c *Conversation) Unread() bool {
-	return c.Integration == "" && !c.Closed && !c.TurnEnded.IsZero() && c.TurnEnded.After(c.Seen)
+	return !c.Closed && !c.TurnEnded.IsZero() && c.TurnEnded.After(c.Seen)
 }
 
 // RunDone reports whether a scheduled run has finished and the user has not seen it yet, also after the agent fell asleep.
@@ -248,6 +242,13 @@ func (s *Store) update(id string, fn func(c *Conversation) bool) (Conversation, 
 	return c, true
 }
 
+func (s *Store) remove(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.convs, id)
+	return os.Remove(filepath.Join(s.dir, "conversations", id+".yaml"))
+}
+
 func (s *Store) save(c *Conversation) error {
 	if !c.Waiting() {
 		c.Escalation = ""
@@ -312,7 +313,7 @@ func (s *Store) recentDirs() []string {
 	var dirs []string
 	for _, c := range s.list() {
 		dir := c.Project()
-		if c.Role == "" && c.Integration == "" && !seen[dir] {
+		if c.Role == "" && !seen[dir] {
 			seen[dir] = true
 			dirs = append(dirs, dir)
 		}

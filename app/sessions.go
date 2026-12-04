@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -162,6 +161,5 @@ func (s *Server) handleSessions(r *http.Request) (any, error) {
 		return nil, fail(400, "unknown harness %q", harness)
 	}
 	dir, _ := expandDir(r.URL.Query().Get("dir"))
-	own := s.integrationSessions()
-	return slices.DeleteFunc(pastSessions(harness, dir), func(p PastSession) bool { return own[p.ID] }), nil
+	return pastSessions(harness, dir), nil
 }

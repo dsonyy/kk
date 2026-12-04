@@ -51,7 +51,7 @@ func TestMain(m *testing.M) {
 			panic(string(out))
 		}
 	}
-	for _, name := range []string{"claude", "codex", "cursor-agent", "gh"} {
+	for _, name := range []string{"claude", "codex", "cursor-agent"} {
 		os.Symlink(filepath.Join(fakeBin, "fakeagent"), filepath.Join(fakeBin, name))
 	}
 	code := m.Run()

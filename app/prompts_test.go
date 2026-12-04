@@ -209,12 +209,12 @@ func TestWorkerPrompt(t *testing.T) {
 	if resp, out := e.request("PUT", "/api/settings", bytes.NewReader(big)); resp.StatusCode != 400 || !strings.Contains(string(out), "at most") {
 		t.Fatalf("an oversize worker prompt was saved: %d %s", resp.StatusCode, out)
 	}
+}
 
-	writeFile(t, filepath.Join(e.fake, "gmail.out"), gmailAnswer)
-	e.refreshInbox("gmail")
-	argv := e.lastLaunch()
-	checkLimits(t, argv)
-	if strings.Contains(strings.Join(argv, " "), "docs/agents.md") {
-		t.Fatalf("the inbox check got the worker prompt: %v", argv)
+func argOf(argv []string, name string) (string, bool) {
+	i := slices.Index(argv, name)
+	if i < 0 || i+1 >= len(argv) {
+		return "", false
 	}
+	return argv[i+1], true
 }

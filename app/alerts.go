@@ -38,9 +38,6 @@ const claimFor = time.Minute
 // alertUser tells the clients when c starts to wait for the user or a konduktor wrote to them. The first tick only takes
 // note, so a restart repeats nothing.
 func (s *Server) alertUser(c Conversation, now time.Time) {
-	if c.Integration != "" {
-		return
-	}
 	s.mu.Lock()
 	raises := s.raises[c.ID]
 	quiet := now.Sub(s.controls[c.ID]) < controlQuiet

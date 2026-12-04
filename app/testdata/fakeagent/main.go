@@ -45,14 +45,6 @@ var (
 	model string
 	// total is the running token count of a codex thread, which codex carries over a resume and a revert.
 	total counts
-	// connector is the inbox source of kk's integration session, from the connector tools it may use.
-	connector string
-	// allowed are the tools of --allowedTools, and builtins those of --tools.
-	allowed  []string
-	builtins []string
-	// reads are the connector's tools among the allowed ones.
-	reads []string
-	argv    []string
 )
 
 type counts struct {
@@ -75,15 +67,10 @@ type turn struct {
 func main() {
 	mode = filepath.Base(os.Args[0])
 	args := os.Args[1:]
-	if mode == "gh" {
-		fakeGH(args)
-		return
-	}
 	if mode == "claude" && len(args) > 0 && args[0] == "-p" {
 		printGroup(args[len(args)-1])
 		return
 	}
-	argv = args
 	logArgs(args)
 	prompt, resume := parseArgs(args)
 	// Real agents read the terminal raw, so Escape and Ctrl-C arrive as bytes instead of being held or turned into a signal.
@@ -243,34 +230,6 @@ func printGroup(prompt string) {
 	fmt.Println(strings.Join(words[:min(2, len(words))], " "))
 }
 
-// fakeGH answers gh with the files in FAKE_HOME/gh, named after the query, and an empty list when there is none.
-func fakeGH(args []string) {
-	dir := filepath.Join(os.Getenv("FAKE_HOME"), "gh")
-	if _, err := os.Stat(filepath.Join(dir, "logged-out")); err == nil {
-		fmt.Fprintln(os.Stderr, "To get started with GitHub CLI, please run:  gh auth login")
-		os.Exit(4)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "fail")); err == nil {
-		fmt.Fprintln(os.Stderr, "HTTP 502: Bad Gateway")
-		os.Exit(1)
-	}
-	line := strings.Join(args, " ")
-	name := "notifications"
-	switch {
-	case strings.HasPrefix(line, "search prs"):
-		name = "review"
-	case strings.Contains(line, "--assignee"):
-		name = "assigned"
-	case strings.Contains(line, "--mentions"):
-		name = "mentions"
-	}
-	data, err := os.ReadFile(filepath.Join(dir, name+".json"))
-	if err != nil {
-		data = []byte("[]")
-	}
-	os.Stdout.Write(data)
-}
-
 func logArgs(args []string) {
 	if dir := os.Getenv("FAKE_HOME"); dir != "" {
 		f, _ := os.OpenFile(filepath.Join(dir, "argv.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
@@ -300,10 +259,7 @@ func parseArgs(args []string) (prompt string, resume bool) {
 				} `json:"hooks"`
 			}
 			// The value is a file or the settings themselves.
-			data := []byte(next())
-			if !strings.HasPrefix(string(data), "{") {
-				data, _ = os.ReadFile(string(data))
-			}
+			data, _ := os.ReadFile(next())
 			json.Unmarshal(data, &s)
 			for e, groups := range s.Hooks {
 				for _, g := range groups {
@@ -312,17 +268,6 @@ func parseArgs(args []string) (prompt string, resume bool) {
 					}
 				}
 			}
-		case a == "--allowedTools":
-			allowed = strings.Split(next(), ",")
-			for source, prefix := range map[string]string{"gmail": "mcp__claude_ai_Gmail__", "slack": "mcp__claude_ai_Slack__"} {
-				for _, t := range allowed {
-					if strings.HasPrefix(t, prefix) {
-						connector, reads = source, append(reads, t)
-					}
-				}
-			}
-		case a == "--tools":
-			builtins = strings.Split(next(), ",")
 		case a == "--plugin-dir":
 			var p struct {
 				Hooks map[string][]struct{ Command string } `json:"hooks"`
@@ -570,8 +515,7 @@ func backtrack() {
 	}
 }
 
-// hook runs the commands of a hook event and tells whether one refused it with exit code 2, and why.
-func hook(event string, extra map[string]any) (bool, string) {
+func hook(event string, extra map[string]any) {
 	payload := map[string]any{"session_id": session, "transcript_path": transcript, "hook_event_name": event}
 	if mode == "cursor-agent" && event == "SessionStart" {
 		payload["transcript_path"] = nil
@@ -583,15 +527,10 @@ func hook(event string, extra map[string]any) (bool, string) {
 	for _, cmd := range hooks[event] {
 		c := exec.Command("sh", "-c", cmd)
 		c.Stdin = strings.NewReader(string(data))
-		out, err := c.CombinedOutput()
-		if c.ProcessState != nil && c.ProcessState.ExitCode() == 2 {
-			return true, strings.TrimSpace(string(out))
-		}
-		if err != nil || len(out) > 0 {
+		if out, err := c.CombinedOutput(); err != nil || len(out) > 0 {
 			fmt.Printf("hook %s: %v %s\n", event, err, out)
 		}
 	}
-	return false, ""
 }
 
 func write(v map[string]any) {
@@ -608,10 +547,6 @@ func write(v map[string]any) {
 
 func handle(prompt string) {
 	fmt.Printf("you: %s\n", prompt)
-	if connector != "" {
-		integrationTurn(prompt)
-		return
-	}
 	if mode == "cursor-agent" {
 		if prompt == "exit" {
 			os.Exit(0)
@@ -1120,87 +1055,4 @@ func uuid() string {
 	b := make([]byte, 16)
 	rand.Read(b)
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
-
-// integrationTurn answers a turn of kk's inbox session like a model that has only its connector's tools. A prompt
-// "use <tool>" calls that tool; any other prompt collects the inbox: it keeps the arguments in FAKE_HOME/<source>-args.json,
-// reads with the first allowed connector tool and answers with FAKE_HOME/<source>.once, which it then removes, or else
-// with FAKE_HOME/<source>.out. FAKE_HOME/<source>-connector "none"
-// leaves the connector out, and FAKE_HOME/<source>-error ends the turn on an API error. Tools that ran are listed in
-// FAKE_HOME/<source>-tools.log.
-//
-// Like Claude Code 2.1, the agent takes its first prompt while the claude.ai connectors are still connecting: it has
-// no connector tools then, unless it may wait for them with ToolSearch. Claude Code sends ToolSearch to the model only
-// while some tool is deferred, so with no deferred built-in in --tools the model writes the call as text. And it fires
-// the Stop hook before the answer reaches the transcript.
-func integrationTurn(prompt string) {
-	home := os.Getenv("FAKE_HOME")
-	hook("UserPromptSubmit", map[string]any{"prompt": prompt})
-	userLine(prompt)
-	// Claude Code names the session after what it read, which kk must not take over.
-	write(map[string]any{"type": "ai-title", "aiTitle": "Mail from Gus about a contract"})
-	if tool, ok := strings.CutPrefix(prompt, "use "); ok {
-		useTool(tool)
-		reply("done")
-		return
-	}
-	data, _ := json.Marshal(argv)
-	os.WriteFile(filepath.Join(home, connector+"-args.json"), data, 0o644)
-	if _, err := os.Stat(filepath.Join(home, connector+"-error")); err == nil {
-		write(map[string]any{"type": "assistant", "isApiErrorMessage": true, "apiError": "overloaded", "error": "server_error", "message": map[string]any{"role": "assistant", "model": "<synthetic>", "content": []any{map[string]any{"type": "text", "text": "API Error: 529 Overloaded"}}}})
-		return
-	}
-	if !slices.Contains(builtins, "ToolSearch") {
-		reply(`{"connector":"missing"}`)
-		return
-	}
-	if !slices.ContainsFunc(builtins, func(t string) bool { return deferredBuiltins[t] }) {
-		reply(fmt.Sprintf(`<invoke name="ToolSearch"><parameter name="query">select:%s</parameter></invoke>`, strings.Join(reads, ",")))
-		return
-	}
-	useTool("ToolSearch")
-	if b, _ := os.ReadFile(filepath.Join(home, connector+"-connector")); strings.TrimSpace(string(b)) == "none" {
-		reply(`{"connector":"missing"}`)
-		return
-	}
-	useTool(reads[0])
-	out, err := os.ReadFile(filepath.Join(home, connector+".once"))
-	if err == nil {
-		os.Remove(filepath.Join(home, connector+".once"))
-	} else {
-		out, err = os.ReadFile(filepath.Join(home, connector+".out"))
-	}
-	if err != nil {
-		out = []byte(`{"items":[]}`)
-	}
-	fmt.Println("agent: answered")
-	reply(string(out))
-}
-
-// deferredBuiltins are built-in tools that Claude Code 2.1.332 defers behind ToolSearch.
-var deferredBuiltins = map[string]bool{"CronList": true, "TaskStop": true, "NotebookEdit": true}
-
-// reply ends an integration turn the way Claude Code 2.1 does: the Stop hook reports the answer before the transcript
-// holds it.
-func reply(text string) {
-	hook("Stop", map[string]any{"last_assistant_message": text})
-	time.Sleep(300 * time.Millisecond)
-	answer(text, 1000)
-}
-
-// useTool calls a tool the way Claude Code does: a PreToolUse hook that exits with 2 refuses it, and then it does not run.
-func useTool(name string) {
-	id := "toolu_" + uuid()[:8]
-	write(map[string]any{"type": "assistant", "message": map[string]any{"role": "assistant", "content": []any{
-		map[string]any{"type": "tool_use", "id": id, "name": name, "input": map[string]any{}},
-	}}})
-	if refused, why := hook("PreToolUse", map[string]any{"tool_name": name}); refused {
-		write(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "is_error": true, "content": "PreToolUse hook error: " + why}}}})
-		return
-	}
-	f, _ := os.OpenFile(filepath.Join(os.Getenv("FAKE_HOME"), connector+"-tools.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	fmt.Fprintln(f, name)
-	f.Close()
-	write(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": id, "content": "ok"}}}})
-	hook("PostToolUse", map[string]any{"tool_name": name})
 }

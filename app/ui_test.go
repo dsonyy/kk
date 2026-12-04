@@ -1306,7 +1306,7 @@ func TestStarredSessions(t *testing.T) {
 	shown := func(view string, ids ...string) {
 		t.Helper()
 		want := strings.Join(slices.Sorted(slices.Values(ids)), ",")
-		list := fmt.Sprintf(`[...document.querySelectorAll("%s .tile")].map((t) => t.dataset.chain).filter((id) => !id.startsWith("inbox-")).sort().join()`, view)
+		list := fmt.Sprintf(`[...document.querySelectorAll("%s .tile")].map((t) => t.dataset.chain).sort().join()`, view)
 		for end := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 			var got string
 			p.eval(list, &got)

@@ -14,7 +14,6 @@ import { fitTables } from "./tables";
 import { Board, CardTitle, Star } from "./board";
 import { arrange, ChainLinks, ChainRefs, type Chains } from "./chain";
 import { AgentsFold, AgentTile, agentState, useUnfolded } from "./subagents";
-import { Inbox } from "./inbox";
 import { byActivity, byName, compare, Filters, matches, shortName, useFilter, useSort, acknowledge, blinks } from "./filter";
 import { Attachments, PromptInput, useAttachments, useSkills, withPaths } from "./prompt";
 import { UserMessage, useRewind } from "./rewind";
@@ -31,7 +30,7 @@ import "./app.css";
 const COORDINATOR = "coordinator";
 // A directory shows its sessions in the views of the second level; the global tabs are the same in every directory.
 const views = ["Agents", "Sessions"] as const;
-const globals = ["Inbox", "Stats", "Logs", "Tmux", "Settings"] as const;
+const globals = ["Stats", "Logs", "Tmux", "Settings"] as const;
 type Tab = (typeof views)[number] | (typeof globals)[number];
 const isView = (t: Tab) => (views as readonly string[]).includes(t);
 
@@ -193,14 +192,7 @@ function App() {
   const unfold = (key: string, on: boolean) => setUnfolded(on ? [...unfolded, key] : unfolded.filter((k) => k !== key));
   const allClosed = (inGroup: (c: Conversation) => boolean) => sessions.filter(inGroup).every((c) => c.closed);
   const [details, setDetails] = useState<Record<string, Conversation>>({});
-  // The prompt a new session starts with; undefined while the dialog is closed.
-  const [creating, setCreating] = useState<string>();
-  // Called once the session from the dialog exists, for the Inbox item it was started from.
-  const created = useRef<(() => void) | undefined>(undefined);
-  const create = (prompt: string, then?: () => void) => {
-    created.current = then;
-    setCreating(prompt);
-  };
+  const [creating, setCreating] = useState(false);
   const loaded = useRef(new Set<string>());
   const onAlert = useRef((_: Alert) => {});
   const onOpen = useRef((_: string) => {});
@@ -273,7 +265,7 @@ function App() {
     if (first === undefined) return;
     localStorage.setItem("kk.panels", JSON.stringify({ ...storedPanels(), ...byDir }));
     go({ dir: first, panels: byDir[first] });
-  }, [sessions]);
+  }, [sessions, place]);
 
   useEffect(() => {
     loadList();
@@ -311,18 +303,6 @@ function App() {
     return () => {
       source.close();
       window.removeEventListener("hashchange", onHash);
-    };
-  }, []);
-
-  // The inbox checks its sources only while this page has focus, and catches up on the overdue ones when focus comes back.
-  useEffect(() => {
-    const tick = () => document.hasFocus() && act(async () => window.dispatchEvent(new CustomEvent("kk:inbox", { detail: await api("POST", "/api/inbox/tick", {}) })));
-    tick();
-    const timer = setInterval(tick, 30000);
-    window.addEventListener("focus", tick);
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("focus", tick);
     };
   }, []);
 
@@ -524,7 +504,6 @@ function App() {
           )}
           <div class="view-body">
             {tab === "Settings" && <SettingsView />}
-            {tab === "Inbox" && <Inbox onStart={create} />}
             {tab === "Stats" && <Stats />}
             {tab === "Logs" && <Logs />}
             {tab === "Tmux" && (
@@ -536,7 +515,7 @@ function App() {
               <div class="sessions">
                 <Scope>
                   <div class="sessions-head">
-                    <Button label="New session" icon="plus" class="small primary" onClick={() => create("")} />
+                    <Button label="New session" icon="plus" class="small primary" onClick={() => setCreating(true)} />
                     {filters()}
                   </div>
                 </Scope>
@@ -555,7 +534,7 @@ function App() {
             <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents"}>
               <Scope>
                 <div class="sidebar-head">
-                  <Button label="New session" icon="plus" class="primary" onClick={() => create("")} />
+                  <Button label="New session" icon="plus" class="primary" onClick={() => setCreating(true)} />
                   {filters()}
                 </div>
               </Scope>
@@ -648,15 +627,13 @@ function App() {
           )}
         </CoordinatorPanel>
       </div>
-      {creating !== undefined && (
+      {creating && (
         <NewSession
-          initial={creating}
           dir={dir}
-          onClose={() => setCreating(undefined)}
+          onClose={() => setCreating(false)}
           onCreated={(c) => {
-            created.current?.();
             loadList();
-            setCreating(undefined);
+            setCreating(false);
             show(c.id, c.project);
           }}
         />
@@ -788,12 +765,11 @@ function stateLabel(c: Conversation) {
   }
   if (c.attention) return "Action required";
   if (c.waiting_for === "user") return c.status === "exited" ? "Exited · your turn" : "Your turn";
-  if (c.integration && c.status === "idle") return "Idle";
   return { starting: "Starting", working: "Working", background: "Background working", idle: "Your turn", exited: "Exited", queued: "Queued" }[c.status];
 }
 
 function Dot({ c }: { c: Conversation }) {
-  return <i class={`dot ${c.attention ? "attention" : c.sleeping ? "sleeping" : c.status} ${c.waiting_for} ${c.integration ? "integration" : ""}`} />;
+  return <i class={`dot ${c.attention ? "attention" : c.sleeping ? "sleeping" : c.status} ${c.waiting_for}`} />;
 }
 
 function attention(c: Conversation) {
@@ -1241,12 +1217,12 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
                 />
               </div>
             )}
-            {(exited || c.closed) && !(c.integration && c.closed) && !sub && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
+            {(exited || c.closed) && !sub && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
             {!sub && <Controls c={c} reload={reload} />}
-            {!side && !c.closed && !queued && !c.integration && !sub && (
+            {!side && !c.closed && !queued && !sub && (
               <Button label="Schedule" icon="clock" class={c.schedule ? "small on" : "small"} title="Resume the session with a prompt on set days and times" onClick={() => setScheduling(true)} />
             )}
-            {(!side || c.id !== COORDINATOR) && !c.closed && !c.integration && !sub && (
+            {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
               <Button
                 label={confirmClose ? "Confirm close" : "Close"}
                 icon="close"
@@ -1312,7 +1288,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
           <div class="feed-inner" ref={inner}>
             {queued && <Queued c={c} before={before} onShow={onShow} reload={reload} />}
             {c.events.length === 0 && !c.attention && !busy && !queued && <div class="empty">No messages yet.</div>}
-            <Feed c={c} live={live.current} rewind={sub ? undefined : rewind} retry={c.status === "idle" && !sending.length && !c.integration && !sub ? () => send(RETRY, []) : undefined} />
+            <Feed c={c} live={live.current} rewind={sub ? undefined : rewind} retry={c.status === "idle" && !sending.length && !sub ? () => send(RETRY, []) : undefined} />
             {c.queued.map((e, i) => (
               <div class="msg user queued" key={`q${i}`} title="The agent reads this message at its next step">
                 {e.text && <Markdown text={e.text} />}
@@ -1557,13 +1533,6 @@ function Composer({ c, exited, onResume, onSend, insert }: ComposerProps) {
       attachments.setItems((cur) => [...files, ...cur]);
     }
   };
-  if (c.integration && c.closed) {
-    return (
-      <div class="composer">
-        <span class="muted">This source is switched off in Settings. Once it is on again, its next check reopens the session.</span>
-      </div>
-    );
-  }
   if (exited) {
     return (
       <div class="composer">
@@ -1582,7 +1551,7 @@ function Composer({ c, exited, onResume, onSend, insert }: ComposerProps) {
         onValue={setText}
         skills={skills}
         attachments={attachments}
-        placeholder={c.role === COORDINATOR ? "Message konduktor" : c.integration ? "Message the agent, it can only read" : "Reply to the agent, / for skills"}
+        placeholder={c.role === COORDINATOR ? "Message konduktor" : "Reply to the agent, / for skills"}
         onEnter={(e) => {
           if (!e.shiftKey && !e.isComposing) {
             e.preventDefault();
@@ -1590,7 +1559,7 @@ function Composer({ c, exited, onResume, onSend, insert }: ComposerProps) {
           }
         }}
       />
-      {!c.integration && <Button label="Attach" icon="file" title="Attach files, or paste or drop them" onClick={attachments.pick} />}
+      <Button label="Attach" icon="file" title="Attach files, or paste or drop them" onClick={attachments.pick} />
       <Button label="Send" icon="send" class="primary" disabled={attachments.uploading} onClick={send} />
     </div>
   );
@@ -1763,10 +1732,10 @@ function span(from: string, to: string): string {
   return `${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
 
-function NewSession({ initial, dir: here, onClose, onCreated }: { initial: string; dir: string; onClose: () => void; onCreated: (c: Conversation) => void }) {
+function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: () => void; onCreated: (c: Conversation) => void }) {
   const [harnesses, setHarnesses] = useState<Harness[]>([]);
   const [dirs, setDirs] = useState<string[]>([]);
-  const [prompt, setPrompt] = useState(initial);
+  const [prompt, setPrompt] = useState("");
   const [harness, setHarness] = useState(localStorage.getItem("kk.harness") || "claude");
   const [models, setModels] = useState<Record<string, string>>(() => JSON.parse(localStorage.getItem("kk.models") || "{}"));
   // The directory shown, or in All the one used last.

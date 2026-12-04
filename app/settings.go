@@ -1,9 +1,7 @@
 package main
 
 import (
-	"cmp"
 	"log"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -29,8 +27,6 @@ type Settings struct {
 	StartTimeoutSeconds int      `yaml:"start_timeout_seconds" json:"start_timeout_seconds"`
 	CompactAfterMinutes int      `yaml:"compact_after_minutes" json:"compact_after_minutes"`
 	CompactTokens       int      `yaml:"compact_tokens" json:"compact_tokens"`
-	// Inbox holds, per inbox source, the ways kk reads it and how often it checks.
-	Inbox map[string]InboxSettings `yaml:"inbox" json:"inbox"`
 	// Notifications tells the user when a session waits for them or a konduktor wrote to them.
 	Notifications bool `yaml:"notifications" json:"notifications"`
 
@@ -40,26 +36,6 @@ type Settings struct {
 	WorkerPrompt      string `yaml:"worker_prompt,omitempty" json:"worker_prompt"`
 }
 
-// InboxSettings switches each way of integrating a source on or off. The work_minutes and off_minutes of an earlier
-// version are ignored, and its enabled key carries over to the methods once.
-type InboxSettings struct {
-	IntervalMinutes int             `yaml:"interval_minutes" json:"interval_minutes"`
-	Methods         map[string]bool `yaml:"methods" json:"methods"`
-	Enabled         *bool           `yaml:"enabled,omitempty" json:"-"`
-}
-
-func (c InboxSettings) enabled() bool {
-	for _, on := range c.Methods {
-		if on {
-			return true
-		}
-	}
-	return false
-}
-
-// inboxMethods lists the ways of integrating each source.
-var inboxMethods = map[string][]string{"github": {"gh"}, "linear": {"api_key"}, "slack": {"connector"}, "gmail": {"connector"}}
-
 // settingsEnv maps a setting to the environment variable that overrides it.
 var settingsEnv = map[string]string{
 	"addr": "KK_ADDR", "coordinator": "KK_NO_COORDINATOR", "source": "KK_SOURCE",
@@ -68,45 +44,14 @@ var settingsEnv = map[string]string{
 
 func settingsPath(dir string) string { return filepath.Join(dir, "settings.yaml") }
 
-const inboxInterval = 15
-
-func inboxDefaults() map[string]InboxSettings {
-	out := map[string]InboxSettings{}
-	for name, methods := range inboxMethods {
-		on := map[string]bool{}
-		for _, m := range methods {
-			on[m] = true
-		}
-		out[name] = InboxSettings{IntervalMinutes: inboxInterval, Methods: on}
-	}
-	return out
-}
-
 func loadSettings(dir string) Settings {
 	h, _ := os.UserHomeDir()
 	st := Settings{
 		Addr: "127.0.0.1:7420", Coordinator: true, Notifications: true, Source: filepath.Join(h, "repos", "kk"), SkillDirs: []string{},
 		StartTimeoutSeconds: 20, CompactAfterMinutes: 55, CompactTokens: 50_000,
-		Inbox: inboxDefaults(),
 	}
 	if data, err := os.ReadFile(settingsPath(dir)); err == nil {
 		yaml.Unmarshal(data, &st)
-	}
-	// A source saved without an interval loads with it at zero, which would check on every tick.
-	for name, in := range st.Inbox {
-		d, ok := inboxDefaults()[name]
-		if !ok {
-			continue
-		}
-		in.IntervalMinutes = cmp.Or(max(in.IntervalMinutes, 0), d.IntervalMinutes)
-		if in.Methods == nil {
-			in.Methods = d.Methods
-			for m := range in.Methods {
-				in.Methods[m] = in.Enabled == nil || *in.Enabled
-			}
-		}
-		in.Enabled = nil
-		st.Inbox[name] = in
 	}
 	return st
 }
@@ -202,7 +147,6 @@ func changedSettings(a, b Settings) []string {
 func (s *Server) handleSaveSettings(r *http.Request) (any, error) {
 	old := s.cfg()
 	st := s.cfg()
-	st.Inbox = maps.Clone(st.Inbox)
 	if err := decode(r, &st); err != nil {
 		return nil, err
 	}
@@ -216,17 +160,6 @@ func (s *Server) handleSaveSettings(r *http.Request) (any, error) {
 	}
 	if st.StartTimeoutSeconds < 1 || st.CompactAfterMinutes < 1 || st.CompactTokens < 1 {
 		return nil, fail(400, "timeouts and the token limit must be positive")
-	}
-	for name, in := range st.Inbox {
-		methods, ok := inboxMethods[name]
-		if !ok || in.IntervalMinutes < 1 {
-			return nil, fail(400, "inbox source %q needs a known name and an interval of at least a minute", name)
-		}
-		for m := range in.Methods {
-			if !slices.Contains(methods, m) {
-				return nil, fail(400, "inbox source %q has no method %q", name, m)
-			}
-		}
 	}
 	claude, _ := findHarness("claude")
 	if !slices.Contains(claude.Models, st.CoordinatorModel) {
@@ -264,7 +197,6 @@ func (s *Server) handleSaveSettings(r *http.Request) (any, error) {
 	if keys := changedSettings(old, st); len(keys) > 0 {
 		log.Printf("settings changed: %s", strings.Join(keys, ", "))
 	}
-	s.syncIntegrations()
 	if st.coordinator() {
 		if err := s.ensureKonduktors(); err != nil {
 			return nil, err

@@ -18,8 +18,6 @@ export type Attachment = { name: string; url: string; path?: string; image?: boo
 export type Conversation = {
   id: string;
   role?: string;
-  // The inbox source the session checks for kk, such as gmail. kk starts its runs and limits its tools.
-  integration?: string;
   harness: string;
   model?: string;
   dir: string;
@@ -44,7 +42,7 @@ export type Conversation = {
   attention?: string;
   // Who has to act on an agent that stopped; empty while it works.
   waiting_for: "" | "user" | "conductor";
-  // The konduktor the session belongs to; empty for konduktors and kk's own inbox sessions.
+  // The konduktor the session belongs to; empty for konduktors.
   konduktor?: string;
   // The directory a konduktor other than the main one is responsible for.
   scope?: string;
@@ -114,7 +112,6 @@ export type Settings = {
   start_timeout_seconds: number;
   compact_after_minutes: number;
   compact_tokens: number;
-  inbox: Record<string, { interval_minutes: number; methods: Record<string, boolean> }>;
   notifications: boolean;
 };
 

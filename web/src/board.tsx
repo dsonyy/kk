@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { act, api, harnessLabel, type Conversation } from "./api";
 import { arrange, ChainLinks, ChainRefs } from "./chain";
 import { byActivity, byName, compare, groupTime, time, blinks, type Sort } from "./filter";
-import { placedAt, TitleIcon } from "./schedule";
+import { placedAt, ScheduleIcon } from "./schedule";
 import { AgentsFold, AgentTile, useUnfolded } from "./subagents";
 
 type Column = { project: string; group: string; sessions: Conversation[] };
@@ -33,7 +33,7 @@ function columns(list: Conversation[], sort: Sort): Column[] {
 export function CardTitle({ c }: { c: Conversation }) {
   return (
     <div class="tile-top">
-      <TitleIcon c={c} />
+      <ScheduleIcon c={c} />
       <div class="title">{c.title || "Untitled"}</div>
       {c.in_worktree && <i class="icon icon-worktree" role="img" aria-label="Git worktree" title={`Works in a git worktree: ${c.dir}`} />}
       <Star c={c} />
@@ -65,7 +65,7 @@ export function Star({ c }: { c: Conversation }) {
   );
 }
 
-export const dayKey = (t: string | number) => new Date(t).toLocaleDateString("en-CA");
+const dayKey = (t: string | number) => new Date(t).toLocaleDateString("en-CA");
 
 export function dayLabel(key: string): string {
   const today = new Date();
@@ -146,7 +146,7 @@ export function Board({ list, all, sort, empty, projects, folded, onFold, onOpen
                               <div class="meta">
                                 <span>{harnessLabel(c.harness)}</span>
                                 <span class="state">
-                                  <i class={`dot ${cls} ${c.integration ? "integration" : ""}`} />
+                                  <i class={`dot ${cls}`} />
                                   {label}
                                 </span>
                               </div>
