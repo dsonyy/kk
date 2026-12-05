@@ -415,7 +415,6 @@ function App() {
   }, [focus]);
   // A session opens in its own directory, unless All is shown or the directory is given.
   const show = (id: string, to?: string) => {
-    acknowledge(sessions.find((c) => c.id === id));
     const cur = placeRef.current;
     const project = sessions.find((c) => c.id === id.split(":")[0])?.project;
     const target = to ?? (cur.dir && project ? project : cur.dir);
@@ -1179,7 +1178,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
   };
   const Tag = side ? "div" : "main";
   return (
-    <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onPointerDown={onAcknowledge} onFocusIn={onAcknowledge} data-scope={side ? "coordinator" : `conversation-${c.id}`}>
+    <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`}>
       <Scope>
         <header class="conv-head">
           {onPin && (

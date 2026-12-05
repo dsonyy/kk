@@ -27,6 +27,7 @@
   --glenz-edge: #fff;
   --schedule: #4fc6d9;
   --schedule-bg: #062a30;
+  --turn-bg: #333;
   --user-bg: #e4e4e4;
   --user-line: #707070;
   --user-text: #161616;
@@ -277,8 +278,10 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .tile.yours.on { outline-offset: -4px; }
 /* The fade in stays in the list, so the message does not fade in again when the blink stops. */
 .feed.yours .feed-inner > :nth-last-child(1 of .msg) { outline-offset: 6px; animation: enter .18s ease-out, turn 2s ease-in-out infinite; }
-@keyframes turn { 50% { outline-color: var(--text-strong); } }
-@media (prefers-reduced-motion: reduce) { .tile.yours:not(.attention, .called), .feed.yours .feed-inner > :nth-last-child(1 of .msg) { animation: none; outline-color: var(--text-strong); } }
+/* A message has no padding of its own, so the glow spreads past it up to the outline. */
+.feed.yours .feed-inner > :nth-last-child(1 of .msg) { --turn-spread: 6px; }
+@keyframes turn { 50% { outline-color: var(--text-strong); background-color: var(--turn-bg); box-shadow: 0 0 0 var(--turn-spread) var(--turn-bg); } }
+@media (prefers-reduced-motion: reduce) { .tile.yours:not(.attention, .called), .feed.yours .feed-inner > :nth-last-child(1 of .msg) { animation: none; outline-color: var(--text-strong); background-color: var(--turn-bg); box-shadow: 0 0 0 var(--turn-spread) var(--turn-bg); } }
 @media (prefers-reduced-motion: reduce) { .tile.working, .tile.attention, .tile.called, .group.attention > summary, .group.called > summary { animation: none; } .tile.attention, .group.attention > summary { background-color: var(--warn-bg); } .tile.called, .group.called > summary { background-color: var(--schedule-bg); } }
 
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }

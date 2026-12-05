@@ -99,7 +99,7 @@ func TestYourTurnBlinks(t *testing.T) {
 	}
 	p.call("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{}})
 
-	// Opening a waiting session acknowledges its wait until a new turn ends, also across a reload.
+	// Typing into a waiting session acknowledges its wait until a new turn ends, also across a reload. A click does not.
 	unframed := func(els ...string) {
 		t.Helper()
 		still(els...)
@@ -120,6 +120,18 @@ func TestYourTurnBlinks(t *testing.T) {
 	}
 	p.eval(`window.entering = `+entering(last(mine)), nil)
 	p.tap(card(".sidebar", mine))
+	p.tap(fmt.Sprintf(`document.querySelector("#panel-%s textarea")`, mine))
+	var waits bool
+	p.eval(card(".sidebar", mine)+`.classList.contains("yours")`, &waits)
+	if !waits {
+		t.Fatal("a click acknowledged the wait")
+	}
+	typeIn := func() {
+		t.Helper()
+		p.eval(fmt.Sprintf(`document.querySelector("#panel-%s textarea").focus()`, mine), nil)
+		p.call("Input.insertText", map[string]any{"text": "x"})
+	}
+	typeIn()
 	p.until(`!` + card(".sidebar", mine) + `.classList.contains("yours")`)
 	unframed(card(".sidebar", mine), last(mine))
 	var faded bool
@@ -146,7 +158,7 @@ func TestYourTurnBlinks(t *testing.T) {
 	at(1000)
 	p.shot("turn blinks again")
 	run()
-	p.tap(fmt.Sprintf(`document.querySelector("#panel-%s textarea")`, mine))
+	typeIn()
 	p.until(`!` + card(".sidebar", mine) + `.classList.contains("yours")`)
 	unframed(card(".sidebar", mine), last(mine))
 	again("hello once more")

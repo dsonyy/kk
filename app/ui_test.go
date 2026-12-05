@@ -1944,3 +1944,28 @@ func TestAppTakesTheBrowserSettings(t *testing.T) {
 		t.Fatalf("a new app on its first load: sort %q", got.Sort)
 	}
 }
+
+// A session waiting for the user glows, card and last message alike, until the user types in its reply box; a click is not enough.
+func TestYourTurnGlowsUntilTyping(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("answer", id, turnEnded)
+	p := e.openPage(1400, 900)
+	tile := fmt.Sprintf(`document.querySelector(".tile[data-chain='%s']")`, id)
+	p.click(tile)
+	panel := fmt.Sprintf(`document.getElementById("panel-%s")`, id)
+	last := panel + `.querySelector(".feed.yours .feed-inner > :nth-last-child(1 of .msg)")`
+	p.until(last)
+	p.until(last + `.getAnimations().some((a) => a.animationName === "turn") && ` + tile + `.getAnimations().some((a) => a.animationName === "turn")`)
+	p.click(panel + `.querySelector(".feed")`)
+	p.click(panel + `.querySelector(".composer textarea")`)
+	time.Sleep(300 * time.Millisecond)
+	var glows bool
+	p.eval(tile+`.classList.contains("yours") && !!`+last, &glows)
+	if !glows {
+		t.Fatal("a click marked the session as read")
+	}
+	p.eval(panel+`.querySelector(".composer textarea").focus()`, nil)
+	p.call("Input.insertText", map[string]any{"text": "o"})
+	p.until(`!` + tile + `.classList.contains("yours") && !` + panel + `.querySelector(".feed.yours")`)
+}
