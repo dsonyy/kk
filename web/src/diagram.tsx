@@ -17,7 +17,14 @@ function setup() {
   const v = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
   const [bg, surface, surface2, line, strong, text, dim, bright] = ["read-bg", "surface", "surface-2", "line", "line-strong", "read-text", "text-dim", "read-strong"].map(v);
   const font = v("font-ui");
-  const pie = Object.fromEntries([...Array(12)].map((_, i) => [`pie${i + 1}`, v(`series-${i % 4}`)]));
+  const roots = [...document.styleSheets].flatMap((s) => [...s.cssRules]).filter((r) => r instanceof CSSStyleRule && r.selectorText === ":root");
+  const names = roots.flatMap((r) => [...(r as CSSStyleRule).style]).filter((n) => n.startsWith("--"));
+  colors = new Set(names.map((n) => rgba(v(n.slice(2)))?.hex).filter((c) => c !== undefined));
+  const read = (names: string[]) => names.map((n) => rgba(v(n))!);
+  greys = { paper: read(PAPER), ink: read(INK), any: read([...PAPER, ...INK]) };
+  const series = [0, 1, 2, 3].map((i) => v(`series-${i}`));
+  // cycle gives count numbered colours of a theme the colours of the list in turn.
+  const cycle = (name: string, from: number, count: number, list: string[]) => Object.fromEntries([...Array(count)].map((_, i) => [`${name}${i + from}`, list[i % list.length]]));
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
@@ -72,7 +79,46 @@ function setup() {
       sequenceNumberColor: bg,
       attributeBackgroundColorOdd: surface,
       attributeBackgroundColorEven: surface2,
-      ...pie,
+      ...cycle("pie", 1, 12, series),
+      ...cycle("venn", 1, 8, series),
+      ...cycle("git", 0, 8, series),
+      ...cycle("gitBranchLabel", 0, 8, [v("invert-text"), v("invert-text"), bright, bright]),
+      ...cycle("gitInv", 0, 8, [bg]),
+      ...cycle("cScale", 0, 12, [surface2, strong, line, surface]),
+      ...cycle("cScalePeer", 0, 12, [dim]),
+      ...cycle("cScaleInv", 0, 12, [bright]),
+      ...cycle("cScaleLabel", 0, 12, [bright]),
+      ...cycle("surface", 0, 5, [surface, surface2]),
+      ...cycle("surfacePeer", 0, 5, [strong]),
+      ...cycle("fillType", 0, 8, [surface2, surface]),
+      quadrant1Fill: surface2,
+      quadrant2Fill: surface,
+      quadrant3Fill: surface2,
+      quadrant4Fill: surface,
+      quadrant1TextFill: bright,
+      quadrant2TextFill: bright,
+      quadrant3TextFill: bright,
+      quadrant4TextFill: bright,
+      quadrantPointFill: bright,
+      quadrantPointTextFill: text,
+      quadrantXAxisTextFill: text,
+      quadrantYAxisTextFill: text,
+      quadrantTitleFill: bright,
+      quadrantInternalBorderStrokeFill: line,
+      quadrantExternalBorderStrokeFill: strong,
+      commitLabelColor: text,
+      commitLabelBackground: surface,
+      tagLabelColor: bright,
+      tagLabelBackground: surface2,
+      tagBorder: strong,
+      relationLabelBackground: surface,
+      archEdgeColor: dim,
+      archEdgeArrowColor: dim,
+      archGroupBorderColor: line,
+      wardleyEvolutionColor: dim,
+      faceColor: series[0],
+      xyChart: { backgroundColor: bg, plotColorPalette: series.join(",") },
+      radar: { graticuleColor: line },
       pieStrokeColor: bg,
       pieOuterStrokeColor: strong,
       pieSectionTextColor: bright,
@@ -94,10 +140,67 @@ function setup() {
       doneTaskBorderColor: strong,
       critBkgColor: v("err-bg"),
       critBorderColor: v("err-line"),
-      todayLineColor: v("warn-line"),
+      todayLineColor: bright,
       excludeBkgColor: bg,
     },
   });
+}
+
+const paint = document.createElement("canvas").getContext("2d")!;
+
+// rgba reads any CSS colour, or gives nothing for a word that is no colour.
+function rgba(color: string) {
+  const read = (base: string) => ((paint.fillStyle = base), (paint.fillStyle = color), paint.fillStyle);
+  const got = read("#000");
+  if (got !== read("#fff")) return;
+  const [r, g, b, a = 1] = got.startsWith("#") ? [1, 3, 5].map((i) => parseInt(got.slice(i, i + 2), 16)) : got.match(/[\d.]+/g)!.map(Number);
+  return { hex: `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`, a, light: 0.299 * r + 0.587 * g + 0.114 * b };
+}
+
+// A foreign colour that fills a shape becomes the app's dark grey of the nearest lightness, so a diagram's own colours
+// keep their weight under the theme's light text, and one that paints text becomes the theme's text colour.
+const PAPER = ["bg", "read-bg", "surface", "surface-2", "line", "line-strong", "series-2", "series-3"];
+const INK = ["read-strong"];
+type Role = "paper" | "ink" | "any";
+type Color = NonNullable<ReturnType<typeof rgba>>;
+let colors = new Set<string>();
+let greys: Record<Role, Color[]> = { paper: [], ink: [], any: [] };
+
+function ownColor(color: string, role: Role) {
+  const c = rgba(color);
+  if (!c || !c.a || colors.has(c.hex)) return color;
+  const grey = greys[role].reduce((a, b) => (Math.abs(b.light - c.light) < Math.abs(a.light - c.light) ? b : a)).hex;
+  return c.a < 1 ? `${grey}${Math.round(c.a * 255).toString(16).padStart(2, "0")}` : grey;
+}
+
+const COLOR_PROPS = "fill|stroke|color|stop-color|flood-color|lighting-color|background|background-color|border|border-color|outline-color";
+const TEXT = /text|label|tspan|title/i;
+const roleOf = (prop: string, text: boolean): Role => (prop === "color" ? "ink" : /^(fill|background)/.test(prop) ? (text ? "ink" : "paper") : "any");
+const declarations = new RegExp(`(^|[;{\\s])(${COLOR_PROPS})(\\s*:)([^;}]+)`, "gi");
+const ownColors = (css: string, text: boolean) =>
+  css.replace(declarations, (_, before, prop: string, colon, value: string) =>
+    before + prop + colon + value.replace(/#[0-9a-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-z]+\b/gi, (c) => ownColor(c, roleOf(prop.toLowerCase(), text))),
+  );
+
+// finish keeps only the app's colours in a rendered diagram, from the theme or from the diagram's own styles, and
+// drops the ticks of a time axis that repeat the label before them.
+function finish(svg: string) {
+  const box = document.createElement("div");
+  box.append(DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true }, RETURN_DOM_FRAGMENT: true }));
+  for (const style of box.querySelectorAll("style")) style.textContent = style.textContent!.replace(/([^{}]+)\{([^{}]*)\}/g, (_, rule, body) => `${rule}{${ownColors(body, TEXT.test(rule))}}`);
+  for (const el of box.querySelectorAll("*")) {
+    const text = /^(text|tspan)$/i.test(el.tagName);
+    for (const attr of [...el.attributes])
+      if (attr.name === "style") attr.value = ownColors(attr.value, text);
+      else if (new RegExp(`^(${COLOR_PROPS})$`).test(attr.name)) attr.value = ownColor(attr.value, roleOf(attr.name, text));
+  }
+  for (const axis of box.querySelectorAll(".grid")) {
+    let last: string | null = null;
+    for (const tick of axis.querySelectorAll(":scope > .tick"))
+      if (tick.textContent === last) tick.remove();
+      else last = tick.textContent;
+  }
+  return box.innerHTML;
 }
 
 const svgs = new Map<string, Promise<string | undefined>>();
@@ -109,7 +212,7 @@ export function svgOf(source: string) {
     if (!svgs.size) setup();
     svg = mermaid
       .parse(source, { suppressErrors: true })
-      .then(async (ok) => (ok ? DOMPurify.sanitize((await mermaid.render(ID, source)).svg, { USE_PROFILES: { svg: true, svgFilters: true } }) : undefined))
+      .then(async (ok) => (ok ? finish((await mermaid.render(ID, source)).svg) : undefined))
       .catch(() => undefined);
     svgs.set(source, svg);
   }
@@ -299,15 +402,7 @@ function Viewer({ list, first, onClose }: { list: string[]; first: number; onClo
           </span>
           <Button label="Close" icon="close" autofocus onClick={() => dialog.current!.close()} />
         </div>
-        {shown?.svg ? (
-          <Stage key={at} svg={shown.svg} z={z} free />
-        ) : (
-          shown && (
-            <pre class="diagram-source">
-              <code>{list[at]}</code>
-            </pre>
-          )
-        )}
+        {shown?.svg && <Stage key={at} svg={shown.svg} z={z} free />}
       </Scope>
     </dialog>
   );
@@ -318,8 +413,7 @@ const name = (source: string) => source.match(/^\s*(?:pie\s+)?title:?\s+(.+)$/m)
 function Thumb({ source }: { source: string }) {
   const shown = useSvg(source);
   const html = useMemo(() => shown?.svg && own(shown.svg), [shown]);
-  if (!shown) return null;
-  return html ? <span class="thumb-svg" dangerouslySetInnerHTML={{ __html: html }} /> : <pre>{source}</pre>;
+  return html ? <span class="thumb-svg" dangerouslySetInnerHTML={{ __html: html }} /> : null;
 }
 
 // DiagramList shows every diagram of a conversation as a thumbnail that opens in the viewer.

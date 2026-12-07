@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -138,31 +139,26 @@ func TestDiagrams(t *testing.T) {
 	p.press("Escape", 27, "")
 	p.until(`!document.querySelector("dialog.diagram-viewer")`)
 
-	// One button lists every diagram of the session once, newest first, the broken one as its source.
+	// One button lists and counts every diagram of the session that renders, once, newest first.
 	mode := panel + `.querySelector('.modes button[aria-label="Diagrams"]')`
-	p.until(mode + `?.dataset.count === "3"`)
+	p.until(mode + `?.dataset.count === "2"`)
 	p.tap(mode)
 	p.until(panel + `.querySelectorAll(".diagrams figure .thumb svg").length === 2`)
-	var tiles []struct {
-		Name   string
-		Broken bool
-	}
-	p.eval(`[...`+panel+`.querySelectorAll(".diagrams figure")].map((f) => ({ name: f.querySelector(".name").textContent, broken: !!f.querySelector(".thumb pre") }))`, &tiles)
-	if len(tiles) != 3 || tiles[0].Name != "flowchart LR" || tiles[1].Name != "sequenceDiagram" || !tiles[2].Broken {
-		t.Fatalf("tiles: %+v", tiles)
+	var names []string
+	p.eval(`[...`+panel+`.querySelectorAll(".diagrams figure")].map((f) => f.querySelector(".name").textContent)`, &names)
+	if !slices.Equal(names, []string{"flowchart LR", "sequenceDiagram"}) {
+		t.Fatalf("tiles: %q", names)
 	}
 	p.eval(`new Promise((done) => setTimeout(done, 300))`, nil)
 	p.shot("diagrams-list")
 	p.tap(panel + `.querySelectorAll(".diagrams figure")[1].querySelector('button[aria-label="Open"]')`)
-	p.until(viewer + `?.querySelector(".viewer-steps").textContent.includes("2 / 3") && ` + viewer + `.querySelector("svg .actor")`)
+	p.until(viewer + `?.querySelector(".viewer-steps").textContent.includes("2 / 2") && ` + viewer + `.querySelector("svg .actor")`)
 	// Every arrow head points to a marker inside its own copy of the diagram, which is shown.
 	var markers bool
 	p.eval(`[...`+viewer+`.querySelectorAll("[marker-end]")].every((l) => `+viewer+`.querySelector(l.getAttribute("marker-end").slice(4, -1)))`, &markers)
 	if !markers {
 		t.Fatal("an arrow of the viewer points to a marker outside it")
 	}
-	p.press("ArrowRight", 39, "")
-	p.until(viewer + `.querySelector(".diagram-source code")?.textContent.startsWith("not a diagram")`)
 	p.press("Escape", 27, "")
 
 	p.resize(700, 900)
@@ -196,5 +192,47 @@ func TestDiagrams(t *testing.T) {
 		e.waitFor("answer", other, turnEnded)
 		p.openSession(other)
 		p.until(fmt.Sprintf(`document.getElementById("panel-%s")?.querySelectorAll(".msg.assistant .diagram svg").length === 2`, other))
+	}
+}
+
+const diagramGallery = "Every kind.\n\n```mermaid\ngitGraph\n  commit\n  branch feature\n  commit tag: \"v1\"\n  checkout main\n  merge feature\n```\n\n```mermaid\njourney\n  title A day\n  section Morning\n    Read mail: 3: User\n    Review code: 5: User, Agent\n```\n\n```mermaid\nmindmap\n  root((kk))\n    Server\n      Transcripts\n    Web\n      Diagrams\n```\n\n```mermaid\ntimeline\n  title Releases\n  2025 : first version\n  2026 : diagrams : konduktors\n```\n\n```mermaid\nquadrantChart\n  title Effort and value\n  x-axis Low effort --> High effort\n  y-axis Low value --> High value\n  Diagrams: [0.3, 0.8]\n  Inbox: [0.7, 0.2]\n```\n\n```mermaid\nstateDiagram-v2\n  [*] --> idle\n  idle --> working\n  note right of working: the agent types\n```\n\n```mermaid\nsequenceDiagram\n  User->>+kk: send\n  kk->>+Agent: type\n  Note right of Agent: thinks\n  Agent-->>-kk: line\n  kk-->>-User: shown\n```\n\n```mermaid\ngantt\n  title Plan\n  dateFormat YYYY-MM-DD\n  section Build\n  Done part :done, a, 2026-12-01, 3d\n  Hot part :crit, active, b, after a, 3d\n  Later :c, after b, 3d\n```\n\n```mermaid\nxychart-beta\n  title Tokens\n  x-axis [mon, tue, wed]\n  bar [3, 5, 2]\n  line [2, 4, 3]\n```\n\n```mermaid\nflowchart LR\n  A[Own colours] --> B[Still greys]\n  classDef hot fill:#f96,stroke:#00f,color:#0a0\n  class A hot\n  style B fill:pink,stroke:#0c3\n```\n"
+
+// TestDiagramColours draws every kind of diagram and finds no colour that is not one of the app's, Mermaid's defaults
+// and a diagram's own styles alike, and no time axis with a label twice.
+func TestDiagramColours(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, diagramGallery)
+	e.waitFor("answer", id, turnEnded)
+	p := e.openPage(1400, 900)
+	p.openSession(id)
+	msg := fmt.Sprintf(`document.getElementById("panel-%s")?.querySelector(".msg.assistant")`, id)
+	p.until(msg + `?.querySelectorAll(".diagram svg").length === 10`)
+	var report struct {
+		Foreign []string
+		Twice   []string
+	}
+	p.eval(`(() => {
+		const probe = document.body.appendChild(document.createElement("i")), rgb = (c) => { probe.style.color = ""; probe.style.color = c; return getComputedStyle(probe).color.replace(/^rgba?\(([^,]+),\s*([^,]+),\s*([^,)]+).*$/, "$1,$2,$3") };
+		const root = [...document.styleSheets].flatMap((s) => [...s.cssRules]).find((r) => r.selectorText === ":root").style;
+		const allowed = new Set([...root].filter((n) => n.startsWith("--")).map((n) => rgb(root.getPropertyValue(n))));
+		const foreign = new Set(), twice = [];
+		for (const [i, svg] of [...`+msg+`.querySelectorAll(".diagram svg")].entries()) {
+			for (const el of [svg, ...svg.querySelectorAll("*")]) {
+				const s = getComputedStyle(el);
+				for (const prop of ["fill", "stroke", "color", "stop-color"]) {
+					const v = s.getPropertyValue(prop);
+					if (!v || v === "none" || v.startsWith("url(") || /rgba\([^)]*,\s*0\)$/.test(v)) continue;
+					if (!allowed.has(rgb(v))) foreign.add(i + " " + (el.getAttribute("class") || el.tagName) + " " + prop + " " + v);
+				}
+			}
+			const labels = [...svg.querySelectorAll(".grid .tick text")].map((t) => t.textContent);
+			if (new Set(labels).size !== labels.length) twice.push(labels.join(" "));
+		}
+		probe.remove();
+		return { foreign: [...foreign], twice };
+	})()`, &report)
+	p.shot("diagrams-gallery")
+	if len(report.Foreign) > 0 || len(report.Twice) > 0 {
+		t.Fatalf("colours that are not the app's:\n%s\ntime axes with a label twice: %q", strings.Join(report.Foreign, "\n"), report.Twice)
 	}
 }

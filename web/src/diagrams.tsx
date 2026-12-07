@@ -1,5 +1,5 @@
 import { marked, type Tokens } from "marked";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type { Event } from "./api";
 
 export type Drawing = { source: string; time: string };
@@ -7,8 +7,8 @@ export type Drawing = { source: string; time: string };
 // The Mermaid library is large, so it loads only when a message has a diagram or the diagrams are listed.
 export const loadDiagram = () => import("./diagram");
 
-// drawings lists the Mermaid diagrams of a conversation's messages newest first, each source once.
-export function drawings(events: Event[]): Drawing[] {
+// drawings lists the Mermaid blocks of a conversation's messages newest first, each source once.
+function drawings(events: Event[]): Drawing[] {
   const out = new Map<string, Drawing>();
   for (const e of [...events].reverse()) {
     if ((e.kind !== "user" && e.kind !== "assistant") || !e.text?.includes("mermaid")) continue;
@@ -19,6 +19,22 @@ export function drawings(events: Event[]): Drawing[] {
     });
   }
   return [...out.values()];
+}
+
+// useDrawings gives the diagrams of a conversation that render, which takes the Mermaid library.
+export function useDrawings(events: Event[]) {
+  const all = useMemo(() => drawings(events), [events]);
+  const [shown, setShown] = useState<Drawing[]>([]);
+  useEffect(() => {
+    let on = true;
+    if (!all.length) setShown([]);
+    else loadDiagram().then(async (m) => {
+      const svgs = await Promise.all(all.map((d) => m.svgOf(d.source)));
+      if (on) setShown(all.filter((_, i) => svgs[i]));
+    });
+    return () => (on = false);
+  }, [all]);
+  return shown;
 }
 
 export function Diagrams({ items }: { items: Drawing[] }) {

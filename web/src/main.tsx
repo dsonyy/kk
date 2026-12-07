@@ -21,7 +21,7 @@ import { SettingsView } from "./settings";
 import { Button, Check, Field, Scope } from "./mnemonic";
 import { Terminal } from "./terminal";
 import { Media, media } from "./media";
-import { Diagrams, drawings, loadDiagram } from "./diagrams";
+import { Diagrams, loadDiagram, useDrawings } from "./diagrams";
 import { Logs, reportErrors } from "./logs";
 import { ScheduleDialog, scheduleText } from "./schedule";
 import { Stats } from "./stats";
@@ -1076,7 +1076,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
   const sub = c.subagent;
   // Closing kills the window, so a closed session has no terminal to show.
   const images = useMemo(() => media(c.events), [c.events]);
-  const diagrams = useMemo(() => drawings(c.events), [c.events]);
+  const diagrams = useDrawings(c.events);
   const view = (chosen === "terminal" && (c.closed || sub)) || (chosen === "diagrams" && !diagrams.length) ? "chat" : chosen;
   const [confirmClose, setConfirmClose] = useState(false);
   const [scheduling, setScheduling] = useState(false);

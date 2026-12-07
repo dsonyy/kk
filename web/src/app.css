@@ -556,11 +556,9 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .diagram-viewer .diagram-stage { flex: 1; min-height: 0; align-self: stretch; padding: 0; background: var(--read-bg); border: 1px solid var(--line); cursor: grab; touch-action: none; }
 .diagram-viewer .diagram-canvas { width: 100%; height: 100%; }
 .diagram-viewer svg { width: 100%; height: 100%; max-width: none !important; max-height: none; }
-.diagram-source { flex: 1; min-height: 0; align-self: stretch; overflow: auto; padding: 10px 12px; white-space: pre; background: var(--surface); border: 1px solid var(--line); }
 .diagrams .thumb { display: block; width: 100%; aspect-ratio: 16 / 10; padding: 8px; overflow: hidden; background: var(--bg); border: 1px solid var(--text-dim); cursor: zoom-in; }
 .diagrams .thumb:hover { border-color: var(--text-strong); }
 .diagrams .thumb-svg, .diagrams .thumb svg { display: block; width: 100%; height: 100%; max-width: none !important; }
-.diagrams .thumb pre { height: 100%; overflow: hidden; text-align: left; white-space: pre; font-size: 11px; color: var(--text-dim); }
 .new-session { width: min(720px, 100%); height: min(720px, 100%); overflow-y: scroll; display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--line-strong); background: var(--surface); }
 .new-session h1 { font-size: 16px; color: var(--text-strong); }
 .field { display: flex; flex-direction: column; gap: 6px; color: var(--text-dim); }
