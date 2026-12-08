@@ -18,18 +18,6 @@ export function scheduleText(c: Conversation): string {
   return `${days} ${s.times.map((t) => t.slice(0, 5)).join(", ")}`;
 }
 
-// Where the Sessions tab places a scheduled session: at today's planned run when there is one, else at its last run.
-export function placedAt(c: Conversation): number | undefined {
-  const s = c.schedule;
-  if (!s) return undefined;
-  const now = new Date();
-  if (s.days.includes(now.getDay()) && s.times.length) {
-    const [h, m] = s.times[0].split(":").map(Number);
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m).getTime();
-  }
-  return c.last_run ? Date.parse(c.last_run) : undefined;
-}
-
 export function ScheduleDialog({ c, onClose }: { c: Conversation; onClose: () => void }) {
   const [days, setDays] = useState<number[]>(c.schedule?.days ?? [1, 2, 3, 4, 5]);
   const [times, setTimes] = useState<string[]>(c.schedule?.times.map((t) => t.slice(0, 5)) ?? ["09:00"]);
