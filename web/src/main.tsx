@@ -21,6 +21,7 @@ import { SettingsView } from "./settings";
 import { Button, Check, Field, Scope } from "./mnemonic";
 import { Terminal } from "./terminal";
 import { Media, media } from "./media";
+import { Diagrams, loadDiagram, useDrawings } from "./diagrams";
 import { Logs, reportErrors } from "./logs";
 import { ScheduleDialog, scheduleText } from "./schedule";
 import { Stats } from "./stats";
@@ -82,6 +83,7 @@ function Markdown({ text, images = [], partial, tasks }: { text: string; images?
   useLayoutEffect(() => {
     linkImages(box.current!);
     fitTables(box.current!, key);
+    if (!partial && box.current!.querySelector("code.language-mermaid")) loadDiagram().then((m) => m.mount(box.current!));
   }, [html]);
   useLayoutEffect(() => {
     for (const slot of box.current!.querySelectorAll<HTMLElement>("[data-session]")) render(<SessionRef id={slot.dataset.session!} list={list} show={show} />, slot);
@@ -1069,12 +1071,13 @@ type ConversationViewProps = {
 };
 
 function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, onShow, onAcknowledge, head }: ConversationViewProps) {
-  const [chosen, setView] = useState<"chat" | "terminal" | "media">("chat");
+  const [chosen, setView] = useState<"chat" | "terminal" | "media" | "diagrams">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
   // Closing kills the window, so a closed session has no terminal to show.
-  const view = chosen === "terminal" && (c.closed || sub) ? "chat" : chosen;
   const images = useMemo(() => media(c.events), [c.events]);
+  const diagrams = useDrawings(c.events);
+  const view = (chosen === "terminal" && (c.closed || sub)) || (chosen === "diagrams" && !diagrams.length) ? "chat" : chosen;
   const [confirmClose, setConfirmClose] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -1214,6 +1217,16 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
                   title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
                   onClick={() => setView("media")}
                 />
+                {diagrams.length > 0 && (
+                  <Button
+                    label="Diagrams"
+                    icon="diagram"
+                    class={view === "diagrams" ? "small on" : "small"}
+                    data-count={diagrams.length}
+                    title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
+                    onClick={() => setView("diagrams")}
+                  />
+                )}
               </div>
             )}
             {(exited || c.closed) && !sub && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
@@ -1275,6 +1288,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
         </header>
         {view === "terminal" && <Terminal path={`/api/conversations/${c.id}/terminal`} />}
         {view === "media" && <Media items={images} />}
+        {view === "diagrams" && <Diagrams items={diagrams} />}
         <div
           hidden={view !== "chat"}
           class={blinks(c) ? "feed yours" : "feed"}

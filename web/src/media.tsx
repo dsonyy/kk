@@ -18,7 +18,7 @@ export function media(events: Event[]): Medium[] {
   return [...out.values()];
 }
 
-function clipboard() {
+export function clipboard() {
   if (!navigator.clipboard) throw new Error("The browser allows copying only on localhost or over https.");
   return navigator.clipboard;
 }
