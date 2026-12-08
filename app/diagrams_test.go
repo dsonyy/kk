@@ -47,10 +47,19 @@ func TestDiagrams(t *testing.T) {
 	}
 
 	first := msg + `.querySelector(".diagram")`
-	transform := func() (s string) {
+	// zoom is how large the drawing is against its size at fit, and where it is. It is drawn at that size, never
+	// stretched with a transform, so that it stays sharp.
+	type view struct{ S, X float64 }
+	p.eval(`window.fitWidth = `+first+`.querySelector("svg").getBoundingClientRect().width`, nil)
+	zoom := func() (v view) {
 		t.Helper()
-		p.eval(first+`.querySelector(".diagram-canvas").style.transform`, &s)
-		return s
+		var stretched string
+		p.eval(first+`.querySelector(".diagram-canvas").style.transform + getComputedStyle(`+first+`.querySelector("svg")).transform.replace("none", "")`, &stretched)
+		if stretched != "" {
+			t.Fatalf("the diagram is stretched with %q", stretched)
+		}
+		p.eval(`(() => { const r = `+first+`.querySelector("svg").getBoundingClientRect(); return { s: Math.round(r.width / fitWidth * 10000) / 10000, x: r.left } })()`, &v)
+		return v
 	}
 	center := func() (at struct{ X, Y float64 }) {
 		t.Helper()
@@ -63,7 +72,7 @@ func TestDiagrams(t *testing.T) {
 		p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": at.X, "y": at.Y, "deltaX": 0, "deltaY": -100, "modifiers": modifiers})
 		p.eval(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`, nil)
 	}
-	fitted := "translate(0px, 0px) scale(1)"
+	fitted := zoom()
 
 	// The wheel alone scrolls the chat past a diagram; with Ctrl it zooms the diagram.
 	p.eval(first+`.scrollIntoView({ block: "center" })`, nil)
@@ -72,23 +81,26 @@ func TestDiagrams(t *testing.T) {
 	wheel(0)
 	p.until(fmt.Sprintf(`%s.querySelector(".feed").scrollTop !== %v`, panel, before))
 	p.eval(panel+`.querySelector(".feed").scrollTop`, &after)
-	if got := transform(); got != fitted || after >= before {
-		t.Fatalf("the wheel alone: %q, scroll %v to %v, want the chat scrolled up and the diagram untouched", got, before, after)
+	if got := zoom(); got != fitted || after >= before {
+		t.Fatalf("the wheel alone: %v, scroll %v to %v, want the chat scrolled up and the diagram untouched", got, before, after)
 	}
 	wheel(2)
-	if got := transform(); got == fitted || !strings.Contains(got, "scale(1.") {
-		t.Fatalf("Ctrl with the wheel: %q, want the diagram zoomed in", got)
+	if got := zoom(); got.S <= 1 {
+		t.Fatalf("Ctrl with the wheel: %v, want the diagram zoomed in", got)
 	}
 	p.click(first + `.querySelector('button[aria-label="Fit"]')`)
-	p.until(fmt.Sprintf(`%s.querySelector(".diagram-canvas").style.transform === %q`, first, fitted))
+	p.until(`!` + first + `.querySelector(".diagram-canvas.placed")`)
+	if got := zoom(); got != fitted {
+		t.Fatalf("after Fit: %v, want %v", got, fitted)
+	}
 
 	// The buttons zoom, a drag moves the diagram, and Fit brings it back.
 	p.click(first + `.querySelector('button[aria-label="Zoom in"]')`)
 	p.click(first + `.querySelector('button[aria-label="Zoom in"]')`)
-	if got := transform(); !strings.HasSuffix(got, "scale(1.5625)") {
-		t.Fatalf("zoomed in twice: %q", got)
+	if got := zoom(); got.S != 1.5625 {
+		t.Fatalf("zoomed in twice: %v", got)
 	}
-	zoomed := transform()
+	zoomed := zoom()
 	at := center()
 	for _, step := range []struct {
 		kind string
@@ -96,15 +108,18 @@ func TestDiagrams(t *testing.T) {
 	}{{"mousePressed", 0}, {"mouseMoved", 20}, {"mouseMoved", 60}, {"mouseReleased", 60}} {
 		p.call("Input.dispatchMouseEvent", map[string]any{"type": step.kind, "x": at.X + step.dx, "y": at.Y, "button": "left", "buttons": 1, "clickCount": 1})
 	}
-	if got := transform(); got == zoomed || !strings.HasSuffix(got, "scale(1.5625)") {
-		t.Fatalf("dragged: %q, before %q", got, zoomed)
+	if got := zoom(); got.S != 1.5625 || got.X != zoomed.X+60 {
+		t.Fatalf("dragged: %v, before %v", got, zoomed)
 	}
 	if p.eval(`!!document.querySelector("dialog.diagram-viewer")`, &fits); fits {
 		t.Fatal("a drag opened the viewer")
 	}
 	p.shot("diagrams-zoomed")
 	p.click(first + `.querySelector('button[aria-label="Fit"]')`)
-	p.until(fmt.Sprintf(`%s.querySelector(".diagram-canvas").style.transform === %q`, first, fitted))
+	p.until(`!` + first + `.querySelector(".diagram-canvas.placed")`)
+	if got := zoom(); got != fitted {
+		t.Fatalf("after Fit: %v, want %v", got, fitted)
+	}
 
 	// The source is one button away and can be copied.
 	p.click(first + `.querySelector('button[aria-label="Source"]')`)
@@ -132,7 +147,7 @@ func TestDiagrams(t *testing.T) {
 		t.Fatalf("the viewer shows the diagram at %vx%v in a %vx%v page", big.W, big.H, big.Vw, big.Vh)
 	}
 	p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": big.Vw / 2, "y": big.Vh / 2, "deltaX": 0, "deltaY": -100})
-	p.until(viewer + `.querySelector(".diagram-canvas").style.transform.includes("scale(1.")`)
+	p.until(fmt.Sprintf(`%s.querySelector("svg").getBoundingClientRect().width > %v`, viewer, big.W*1.01))
 	p.shot("diagrams-viewer")
 	p.press("ArrowRight", 39, "")
 	p.until(viewer + `.querySelector(".viewer-steps").textContent.includes("2 / 2") && ` + viewer + `.querySelector("svg .actor")`)

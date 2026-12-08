@@ -277,6 +277,27 @@ function Stage({ svg, z, free, onOpen }: { svg: string; z: Zoom; free?: boolean;
     return [x - r.left, y - r.top];
   };
   const up = (e: PointerEvent) => points.current.delete(e.pointerId);
+  // Zoom resizes the drawing instead of scaling it with a transform, which WebKit stretches as a blurred bitmap. fit is
+  // where the drawing sits in the canvas at fit, and every view places it from there.
+  const canvas = useRef<HTMLDivElement>(null);
+  const fit = useRef<{ x: number; y: number; w: number; h: number; ch: number } | null>(null);
+  useLayoutEffect(() => {
+    if (view !== FIT) return;
+    const c = canvas.current!.getBoundingClientRect();
+    const d = canvas.current!.querySelector("svg")!.getBoundingClientRect();
+    fit.current = { x: d.left - c.left, y: d.top - c.top, w: d.width, h: d.height, ch: c.height };
+  }, [view, html]);
+  const f = fit.current;
+  const placed =
+    view !== FIT && f
+      ? {
+          height: `${f.ch}px`,
+          "--x": `${view.x + f.x * view.s}px`,
+          "--y": `${view.y + f.y * view.s}px`,
+          "--w": `${f.w * view.s}px`,
+          "--h": `${f.h * view.s}px`,
+        }
+      : undefined;
   return (
     <div
       ref={stage}
@@ -311,7 +332,7 @@ function Stage({ svg, z, free, onOpen }: { svg: string; z: Zoom; free?: boolean;
       onPointerCancel={up}
       onClick={() => !dragged.current && onOpen?.()}
     >
-      <div class="diagram-canvas" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }} dangerouslySetInnerHTML={{ __html: html }} />
+      <div ref={canvas} class={placed ? "diagram-canvas placed" : "diagram-canvas"} style={placed} dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   );
 }
