@@ -370,9 +370,12 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .modes { display: flex; }
 .modes button + button { margin-left: -1px; }
 .modes button.on { background: var(--surface-2); border-color: var(--text-strong); color: var(--text-strong); position: relative; }
-.conv-head .actions > button[data-count]::after { content: attr(data-count); margin-left: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.modes button[data-count]::after { content: attr(data-count); margin-left: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.conv-head .actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.conv-head .actions button[data-count]::after { content: attr(data-count); margin-left: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.conv-head .actions { flex: 0 0 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.conv-head .actions > * { display: flex; flex-wrap: wrap; gap: 6px; }
+.conv-head .actions > .button-row:empty { display: none; }
+button.danger { border-color: var(--err-line); color: var(--err-text); }
+button.danger:hover { background: var(--err-bg); border-color: var(--err-text); color: var(--err-text); }
 .status { color: var(--text-strong); }
 .status.conductor { color: var(--text); }
 .status.attention { color: var(--warn-text); }

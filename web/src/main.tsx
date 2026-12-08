@@ -1265,46 +1265,54 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
             </a>
           )}
           <div class="actions">
-            {!queued && (
-              <div class="modes">
-                <Button label="Chat" class={view === "chat" ? "small on" : "small"} onClick={() => setView("chat")} />
-                {!c.closed && !sub && <Button label="Terminal" icon="terminal" class={view === "terminal" ? "small on" : "small"} onClick={() => setView("terminal")} />}
-                <Button
-                  label="Media"
-                  icon="image"
-                  class={view === "media" ? "small on" : "small"}
-                  data-count={images.length || undefined}
-                  title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
-                  onClick={() => setView("media")}
-                />
-                {diagrams.length > 0 && (
+            <div class="button-row">
+              {!queued && (
+                <div class="modes">
+                  <Button label="Chat" class={view === "chat" ? "small on" : "small"} onClick={() => setView("chat")} />
+                  {!c.closed && !sub && <Button label="Terminal" icon="terminal" class={view === "terminal" ? "small on" : "small"} onClick={() => setView("terminal")} />}
                   <Button
-                    label="Diagrams"
-                    icon="diagram"
-                    class={view === "diagrams" ? "small on" : "small"}
-                    data-count={diagrams.length}
-                    title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
-                    onClick={() => setView("diagrams")}
+                    label="Media"
+                    icon="image"
+                    class={view === "media" ? "small on" : "small"}
+                    data-count={images.length || undefined}
+                    title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
+                    onClick={() => setView("media")}
                   />
+                  {diagrams.length > 0 && (
+                    <Button
+                      label="Diagrams"
+                      icon="diagram"
+                      class={view === "diagrams" ? "small on" : "small"}
+                      data-count={diagrams.length}
+                      title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
+                      onClick={() => setView("diagrams")}
+                    />
+                  )}
+                </div>
+              )}
+              {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={onReview} />}
+            </div>
+            {!sub && (
+              <div class="button-row">
+                {(exited || c.closed) && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
+                <Controls c={c} reload={reload} />
+                {!side && !c.closed && !queued && (
+                  <Button label="Schedule" icon="clock" class={c.schedule ? "small on" : "small"} title="Resume the session with a prompt on set days and times" onClick={() => setScheduling(true)} />
                 )}
               </div>
             )}
-            {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={onReview} />}
-            {(exited || c.closed) && !sub && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
-            {!sub && <Controls c={c} reload={reload} />}
-            {!side && !c.closed && !queued && !sub && (
-              <Button label="Schedule" icon="clock" class={c.schedule ? "small on" : "small"} title="Resume the session with a prompt on set days and times" onClick={() => setScheduling(true)} />
-            )}
-            {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
-              <Button
-                label={confirmClose ? "Confirm close" : "Close"}
-                icon="close"
-                class="small"
-                title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
-                onClick={close}
-              />
-            )}
-            {onHide && <Button label="Hide" icon="hide" class="small" title="Hide this panel, the agent keeps running" onClick={onHide} />}
+            <div class="button-row">
+              {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
+                <Button
+                  label={confirmClose ? "Confirm close" : "Close"}
+                  icon="close"
+                  class="small danger"
+                  title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
+                  onClick={close}
+                />
+              )}
+              {onHide && <Button label="Hide" icon="hide" class="small" title="Hide this panel, the agent keeps running" onClick={onHide} />}
+            </div>
           </div>
           <div class="meta">
             {sub ? (
