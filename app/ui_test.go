@@ -1906,6 +1906,32 @@ func TestMnemonicWithOptionWhileTyping(t *testing.T) {
 	e.waitFor("the message sent with Option", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: from option") })
 }
 
+// Esc leaves the reply box, so a digit pressed next opens its tab.
+func TestEscLeavesInputForDigits(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("idle", id, turnEnded)
+	p := e.openPage(1600, 900)
+	p.openSession(id)
+	area := `document.querySelector(".composer textarea")`
+	p.until(area)
+	press := func(key, code string, vk int) {
+		t.Helper()
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "key": key, "code": code, "windowsVirtualKeyCode": vk})
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk})
+	}
+	on := func(name string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .tab.on")].some((t) => t.textContent.trim() === %q)`, name)
+	}
+	for _, s := range []struct{ digit, tab string }{{"2", "Logs"}} {
+		p.eval(area+`.focus()`, nil)
+		press("Escape", "Escape", 27)
+		p.until(`document.activeElement === document.body`)
+		press(s.digit, "Digit"+s.digit, int(s.digit[0]))
+		p.until(on(s.tab))
+	}
+}
+
 const inApp = `window.webkit = { messageHandlers: { kk: { postMessage() {} } } }`
 
 func TestAppTakesTheBrowserSettings(t *testing.T) {
@@ -2206,7 +2232,7 @@ func TestReviewScreen(t *testing.T) {
 	p.eval(`(() => { const box = (s) => document.querySelector(".review-editor .editor." + s).getBoundingClientRect(), l = box("original"), r = box("modified");
 		const colors = new Set([...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].map((s) => getComputedStyle(s).color));
 		return { left: l.width, right: r.width, width: document.querySelector(".review-editor").getBoundingClientRect().width, colored: colors.size > 2,
-			folded: document.querySelectorAll(".review-editor .diff-hidden-lines").length, path: document.querySelector(".review-path").textContent }; })()`, &shape)
+			folded: document.querySelectorAll(".review-editor .diff-hidden-lines").length, path: document.querySelector(".review-path .mono").textContent + document.querySelector(".review-path .mark").textContent }; })()`, &shape)
 	if shape.Left < 300 || shape.Right < 300 || shape.Left+shape.Right > shape.Width+1 || !shape.Colored || shape.Folded != 0 || shape.Path != "src/billing/export.tsmodified" {
 		t.Fatalf("the two sides: %+v", shape)
 	}
@@ -2219,7 +2245,7 @@ func TestReviewScreen(t *testing.T) {
 	p.call("Page.reload", nil)
 	p.until(`document.querySelector(".review-head h1")?.textContent === "Title: Export invoices as" && document.querySelector(".review-tree .file.on")`)
 	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
-	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .feed") && !document.querySelector(".review")`, id))
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .feed") && document.querySelector(".review-keep").hidden`, id))
 }
 
 func TestReviewCommentsInline(t *testing.T) {
@@ -2272,7 +2298,7 @@ func TestReviewCommentsInline(t *testing.T) {
 			editor: { left: ed.left, right: ed.right }, list: document.querySelector(".review-threads li").textContent }; })()`
 	p.eval(read, &thread)
 	threads := e.threads(id)
-	if len(thread.Said) != 2 || thread.Said[0] != "said user: Why streamed?" || thread.Said[1] != "said review: answer 1 to "+threads[0].ID {
+	if len(thread.Said) != 2 || thread.Said[0] != "said user: Why streamed?" || thread.Said[1] != "said review fresh: answer 1 to "+threads[0].ID {
 		t.Fatalf("the thread: %+v", thread)
 	}
 	if threads[0].Path != "export.ts" || threads[0].Side != "new" || threads[0].Line != 2 || threads[0].Quote != "streamed" {
@@ -2293,7 +2319,7 @@ func TestReviewCommentsInline(t *testing.T) {
 	p.until(`document.querySelector(".conv-head button[aria-label='Review']")?.dataset.count === "1"`)
 	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
 	p.until(`document.querySelectorAll(".review-thread .said").length === 4`)
-	p.tap(`document.querySelector(".review-thread button[aria-label='Resolve']")`)
+	p.click(`document.querySelector(".review-thread button[aria-label='Resolve']")`)
 	p.until(`document.querySelector(".review-thread.resolved") && document.querySelector(".review-threads li.resolved")`)
 	// The review agent is a session of its own in the list.
 	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
@@ -2359,4 +2385,121 @@ func TestSessionHeadGroupsRows(t *testing.T) {
 	if !red {
 		t.Fatal("Close is not red")
 	}
+}
+
+func TestReviewChangesOneByOne(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filler := strings.Repeat("// filler\n", 60)
+	git(e.work, "init", "-q", "-b", "trunk")
+	write(e.work, "src/a.ts", "const first = 1;\n"+filler+"const last = 1;\n")
+	write(e.work, "src/b.ts", "export const b = 1;\n")
+	write(e.work, "config.json", "{}\n")
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	long := "const last = \"" + strings.Repeat("a very long line ", 40) + "\";\n"
+	write(c.Dir, "src/a.ts", "const first = 2;\n"+filler+long)
+	write(c.Dir, "src/b.ts", "export const b = 2;\n")
+
+	p := e.openPage(1700, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	at := `document.querySelector(".review-nav .at")?.textContent`
+	path := `document.querySelector(".review-path .mono").textContent`
+	p.until(at + ` === "Change 1 of 3"`)
+	var list []string
+	p.eval(`[...document.querySelectorAll(".review-changes li")].map((li) => li.className + "|" + li.textContent)`, &list)
+	if len(list) != 3 || list[0] != "on|a.ts:1const first = 2;" || !strings.HasPrefix(list[1], "|a.ts:62const last") || list[2] != "|b.ts:1export const b = 2;" {
+		t.Fatalf("the changes: %q", list)
+	}
+	// The files have icons by their kind, and folders one that says whether they are open.
+	var icons []string
+	p.eval(`[...document.querySelectorAll(".review-tree li")].map((li) => li.textContent + " " + li.querySelector(".kind").className.replace("icon kind icon-", ""))`, &icons)
+	if !slices.Equal(icons, []string{"src folder-open", "a.tsM code", "b.tsM code", "config.json gear"}) {
+		t.Fatalf("the icons of the tree: %q", icons)
+	}
+
+	// The arrows go through every change, from one file into the next and round again.
+	visible := func(text string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll(".review-editor .editor.modified .view-line")].some((l) => l.textContent.replaceAll("\u00a0", " ").includes(%q))`, text)
+	}
+	next := `document.querySelector(".review-nav button[aria-label='Next']")`
+	p.click(next)
+	p.until(at + ` === "Change 2 of 3" && ` + visible("const last"))
+	p.click(next)
+	p.until(at + ` === "Change 3 of 3" && ` + path + ` === "src/b.ts" && ` + visible("export const b = 2"))
+	p.click(next)
+	p.until(at + ` === "Change 1 of 3" && ` + path + ` === "src/a.ts"`)
+	p.click(`document.querySelector(".review-nav button[aria-label='Previous']")`)
+	p.until(at + ` === "Change 3 of 3"`)
+
+	// A change marked as good is counted, and the next one that is not comes up.
+	p.click(`document.querySelector(".review-changes li")`)
+	p.until(at + ` === "Change 1 of 3"`)
+	p.click(`document.querySelector(".review-nav button[aria-label='Approve']")`)
+	p.until(at + ` === "Change 2 of 3" && document.querySelector(".review-changes li.approved") && document.querySelector(".review-label span").textContent === "1 of 3 approved"`)
+
+	// Long lines wrap on demand.
+	lines := `document.querySelectorAll(".review-editor .editor.modified .view-line").length`
+	p.until(visible("a very long line"))
+	var before, after int
+	p.eval(lines, &before)
+	p.click(`document.querySelector(".review-head button[aria-label='Wrap']")`)
+	p.until(lines + ` > 0 && document.querySelector(".review-head button[aria-label='Wrap']").classList.contains("on")`)
+	time.Sleep(500 * time.Millisecond)
+	var wide bool
+	p.eval(`(() => { const l = [...document.querySelectorAll(".review-editor .editor.modified .view-line")].find((l) => l.textContent.replaceAll("\u00a0", " ").includes("a very long line")), box = document.querySelector(".review-editor .editor.modified").getBoundingClientRect(); return l.firstElementChild.getBoundingClientRect().right > box.right + 50; })()`, &wide)
+	p.eval(lines, &after)
+	if wide {
+		t.Fatalf("a long line still runs out of its side after Wrap (%d lines before, %d after)", before, after)
+	}
+
+	// Feedback on a change cites it, makes a thread and goes to the review agent, whose answer pulses until it is read.
+	p.click(`document.querySelector(".review-nav button[aria-label='Feedback']")`)
+	p.until(`document.activeElement === document.querySelector(".review-zone textarea") && document.activeElement.placeholder === "What is wrong with this change?"`)
+	p.call("Input.insertText", map[string]any{"text": "Too long, split it."})
+	p.tap(`document.querySelector(".review-zone button[aria-label='Send feedback']")`)
+	p.until(`document.querySelector(".review-thread .said.review.fresh") && document.querySelector(".review-threads li.fresh") && document.querySelector(".review-changes li.feedback.fresh")`)
+	threads := e.threads(id)
+	if len(threads) != 1 || threads[0].Change == "" || threads[0].Line != 62 || !strings.HasPrefix(threads[0].Quote, "const last = \"a very long line") {
+		t.Fatalf("the feedback thread: %+v", threads)
+	}
+	p.shot("review-changes")
+
+	// Leaving the review and coming back finds it as it was: the same change, file, thread and place.
+	var top float64
+	scroll := `document.querySelector(".review-editor").getBoundingClientRect().top - document.querySelector(".review-thread").getBoundingClientRect().top`
+	p.until(scroll + ` < -100`)
+	p.eval(scroll, &top)
+	p.click(`[...document.querySelectorAll("nav.views button")].find((b) => b.textContent === "Agents")`)
+	p.until(`document.querySelector(".review-keep").hidden && document.querySelector(".sidebar .tile")`)
+	p.click(`[...document.querySelectorAll("nav.views button")].find((b) => b.textContent === "Review")`)
+	p.until(`!document.querySelector(".review-keep").hidden && ` + at + ` === "Change 2 of 3" && document.querySelector(".review-thread .said.review")`)
+	p.until(fmt.Sprintf(`Math.abs((%s) - (%v)) <= 2`, scroll, top))
+	// Another file and back keeps the place too.
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("b.ts"))`)
+	p.until(path + ` === "src/b.ts" && ` + visible("export const b = 2"))
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("a.ts"))`)
+	p.until(path + ` === "src/a.ts" && document.querySelector(".review-thread .said.review")`)
+	// The editor puts the place back once it has compared the two sides again.
+	p.until(fmt.Sprintf(`Math.abs((%s) - (%v)) <= 2`, scroll, top))
+
+	// Typing an answer takes the pulse away.
+	p.tap(`document.querySelector(".review-thread textarea")`)
+	p.call("Input.insertText", map[string]any{"text": "ok"})
+	p.until(`!document.querySelector(".review-thread .said.fresh") && !document.querySelector(".review-threads li.fresh")`)
 }

@@ -32,8 +32,10 @@ type ReviewThread struct {
 	Line int    `yaml:"line" json:"line"`
 	End  int    `yaml:"end" json:"end"`
 	// Quote is the text the user selected, by which the place is found again once the file changed.
-	Quote    string          `yaml:"quote,omitempty" json:"quote"`
-	Compare  string          `yaml:"compare,omitempty" json:"compare"`
+	Quote   string `yaml:"quote,omitempty" json:"quote"`
+	Compare string `yaml:"compare,omitempty" json:"compare"`
+	// Change is the change of the review this thread is feedback on, when it is.
+	Change   string          `yaml:"change,omitempty" json:"change,omitempty"`
 	Resolved bool            `yaml:"resolved,omitempty" json:"resolved"`
 	Messages []ReviewMessage `yaml:"messages" json:"messages"`
 }
@@ -52,7 +54,9 @@ type reviews struct {
 	mu  sync.Mutex
 	// threads holds the sessions read so far, and rev counts the changes of each since kk started.
 	threads map[string][]ReviewThread
-	rev     map[string]int
+	// approved holds the changes of each session the user marked as good, by the id of the change.
+	approved map[string][]string
+	rev      map[string]int
 	// base keeps the change numbers of this run apart from those of the run before, which a page may still hold.
 	base int
 	// broken holds the sessions whose file cannot be read, which no change may overwrite.
@@ -60,7 +64,7 @@ type reviews struct {
 }
 
 func newReviews(home string) *reviews {
-	return &reviews{dir: filepath.Join(home, "reviews"), threads: map[string][]ReviewThread{}, rev: map[string]int{}, base: int(time.Now().Unix()), broken: map[string]bool{}}
+	return &reviews{dir: filepath.Join(home, "reviews"), threads: map[string][]ReviewThread{}, approved: map[string][]string{}, rev: map[string]int{}, base: int(time.Now().Unix()), broken: map[string]bool{}}
 }
 
 // load returns the threads of a session. The caller holds mu.
@@ -69,14 +73,63 @@ func (rv *reviews) load(id string) []ReviewThread {
 		return list
 	}
 	var file struct {
-		Threads []ReviewThread `yaml:"threads"`
+		Threads  []ReviewThread `yaml:"threads"`
+		Approved []string       `yaml:"approved"`
 	}
 	if data, err := os.ReadFile(filepath.Join(rv.dir, id+".yaml")); err == nil && yaml.Unmarshal(data, &file) != nil {
 		log.Printf("reviews of %s cannot be read", id)
 		rv.broken[id] = true
 	}
-	rv.threads[id] = file.Threads
+	rv.threads[id], rv.approved[id] = file.Threads, file.Approved
 	return file.Threads
+}
+
+// save writes the threads and the approved changes of a session. The caller holds mu.
+func (rv *reviews) save(id string, list []ReviewThread, approved []string) error {
+	if rv.broken[id] {
+		return fail(500, "the comments of %s in %s cannot be read, so nothing is added to them", id, rv.dir)
+	}
+	out := map[string]any{"threads": list}
+	if len(approved) > 0 {
+		out["approved"] = approved
+	}
+	data, err := yaml.Marshal(out)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(rv.dir, 0o700); err != nil {
+		return err
+	}
+	tmp := filepath.Join(rv.dir, id+".yaml.tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(rv.dir, id+".yaml")); err != nil {
+		return err
+	}
+	rv.threads[id], rv.approved[id] = list, approved
+	rv.rev[id]++
+	return nil
+}
+
+// approvals returns the ids of the changes of a session the user marked as good.
+func (rv *reviews) approvals(id string) []string {
+	rv.mu.Lock()
+	defer rv.mu.Unlock()
+	rv.load(id)
+	return append([]string{}, rv.approved[id]...)
+}
+
+// approve marks a change of a session as good, or takes the mark back.
+func (rv *reviews) approve(id, change string, on bool) error {
+	rv.mu.Lock()
+	defer rv.mu.Unlock()
+	list := rv.load(id)
+	approved := slices.DeleteFunc(slices.Clone(rv.approved[id]), func(c string) bool { return c == change })
+	if on {
+		approved = append(approved, change)
+	}
+	return rv.save(id, list, approved)
 }
 
 func (rv *reviews) list(id string) []ReviewThread {
@@ -102,29 +155,10 @@ func (rv *reviews) change(id string, fn func(list []ReviewThread) ([]ReviewThrea
 	rv.mu.Lock()
 	defer rv.mu.Unlock()
 	list, err := fn(slices.Clone(rv.load(id)))
-	if rv.broken[id] {
-		return fail(500, "the comments of %s in %s cannot be read, so nothing is added to them", id, rv.dir)
-	}
 	if err != nil {
 		return err
 	}
-	data, err := yaml.Marshal(map[string]any{"threads": list})
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(rv.dir, 0o700); err != nil {
-		return err
-	}
-	tmp := filepath.Join(rv.dir, id+".yaml.tmp")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, filepath.Join(rv.dir, id+".yaml")); err != nil {
-		return err
-	}
-	rv.threads[id] = list
-	rv.rev[id]++
-	return nil
+	return rv.save(id, list, rv.approved[id])
 }
 
 // say adds a message to a thread and returns the thread.
@@ -337,7 +371,11 @@ func (s *Server) commentText(t ReviewThread, text string, first bool) string {
 		if t.Quote != "" {
 			fmt.Fprintf(&b, "\nThe user selected:\n\n%s\n", "> "+strings.ReplaceAll(strings.TrimRight(t.Quote, "\n"), "\n", "\n> "))
 		}
-		fmt.Fprintf(&b, "\nThe user's comment:\n\n%s\n", text)
+		if t.Change != "" {
+			fmt.Fprintf(&b, "\nThis is the user's feedback on that whole change:\n\n%s\n", text)
+		} else {
+			fmt.Fprintf(&b, "\nThe user's comment:\n\n%s\n", text)
+		}
 	}
 	fmt.Fprintf(&b, "\nAnswer with: %s review reply %s -", s.bin, t.ID)
 	// The text is typed into a terminal, where a control character would be a key.
@@ -392,7 +430,7 @@ func (s *Server) handleComment(r *http.Request) (any, error) {
 	if _, err := repoRoot(c); err != nil {
 		return nil, err
 	}
-	t := ReviewThread{ID: newID(), Path: in.Path, Side: in.Side, Line: in.Line, End: max(in.Line, in.End), Compare: in.Compare, Messages: []ReviewMessage{{fromUser, text, time.Now()}}}
+	t := ReviewThread{ID: newID(), Path: in.Path, Side: in.Side, Line: in.Line, End: max(in.Line, in.End), Compare: in.Compare, Change: in.Change, Messages: []ReviewMessage{{fromUser, text, time.Now()}}}
 	if t.Quote = in.Quote; len(t.Quote) > quoteMax {
 		t.Quote = strings.ToValidUTF8(t.Quote[:quoteMax], "")
 	}
@@ -448,6 +486,33 @@ func (s *Server) handleThreadMessage(r *http.Request) (any, error) {
 		return s.told(t, s.tellReviewAgent(c, s.commentText(t, strings.Join(said, "\n\n"), true))), nil
 	}
 	return s.told(t, s.tellReviewAgent(c, s.commentText(t, text, false))), nil
+}
+
+func (s *Server) handleApprovals(r *http.Request) (any, error) {
+	c, err := s.reviewed(r)
+	if err != nil {
+		return nil, err
+	}
+	return s.reviews.approvals(c.ID), nil
+}
+
+// handleApprove marks a change as good for the user, or takes the mark back.
+func (s *Server) handleApprove(r *http.Request) (any, error) {
+	c, err := s.reviewed(r)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Approved bool `json:"approved"`
+	}
+	if err := decode(r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.reviews.approve(c.ID, r.PathValue("change"), in.Approved); err != nil {
+		return nil, err
+	}
+	s.publish(c.ID)
+	return map[string]bool{"ok": true}, nil
 }
 
 func (s *Server) handleResolveThread(r *http.Request) (any, error) {

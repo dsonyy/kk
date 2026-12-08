@@ -48,7 +48,7 @@ When you write to the user about a session, name it by its title as a link to se
 
 ## Diagrams
 
-When a diagram explains something better than text (a flow, an architecture, a sequence, a state machine, dependencies), put it in your answer as a fenced code block in Mermaid; kk renders it.
+Draw diagrams freely when you explain or report something: a flow, an architecture, a sequence, a state machine, dependencies, a plan, a before and after. Put each in your answer as a fenced code block in Mermaid; kk renders it. A small diagram with a few sentences beats a long paragraph, so reach for one whenever things connect, follow each other or change state.
 
 ## Feature groups
 
@@ -104,7 +104,7 @@ one, run "{{BIN}} pr <its link or number>" once, so kk lists it with this sessio
 The user can comment on your changes in kk's Review view, where a review agent answers. A message marked as from your
 review agent passes on a change the user asked for there: make it, then run "{{BIN}} review reply <comment> <text>".
 That reply is your own note under the comment inside kk. It is not a message sent in the user's name.
-When a diagram explains something better than text (a flow, an architecture, a sequence, a state machine, dependencies), put it in your answer as a fenced code block in Mermaid; kk renders it.
+Draw diagrams freely when you explain or report something: a flow, an architecture, a sequence, a state machine, dependencies, a plan, a before and after. Put each in your answer as a fenced code block in Mermaid; kk renders it. A small diagram with a few sentences beats a long paragraph, so reach for one whenever things connect, follow each other or change state.
 `
 
 // placeholders maps each placeholder of the prompts to its value.

@@ -195,6 +195,7 @@ function App() {
   const allClosed = (inGroup: (c: Conversation) => boolean) => sessions.filter(inGroup).every((c) => c.closed);
   const [details, setDetails] = useState<Record<string, Conversation>>({});
   const [creating, setCreating] = useState(false);
+  const reviewed = useRef(false);
   const loaded = useRef(new Set<string>());
   const onAlert = useRef((_: Alert) => {});
   const onOpen = useRef((_: string) => {});
@@ -379,6 +380,16 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+  // Esc leaves a text field, so a digit after it opens a tab. A field that uses Esc itself stops it first.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement;
+      if (e.key !== "Escape" || e.defaultPrevented || at.closest?.(".xterm") || !at.closest?.("input, textarea, select, [contenteditable]")) return;
+      at.blur();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   // Page Down and Page Up go to the reply box of the session before or after the one being typed in.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -548,7 +559,12 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {tab === "Review" && <Review all={sessions} sessions={mine} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />}
+            {/* The review stays in the page once it was opened, so coming back to it finds it as it was left. */}
+            {(reviewed.current ||= tab === "Review") && (
+              <div class="review-keep" hidden={tab !== "Review"}>
+                <Review all={sessions} sessions={mine} shown={tab === "Review"} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />
+              </div>
+            )}
             {tab === "Sessions" && (
               <div class="sessions">
                 <Scope>

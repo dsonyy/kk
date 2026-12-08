@@ -1,14 +1,16 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { createPortal } from "preact/compat";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { act, api, flash, when, type Conversation } from "./api";
 import { Button, Field, Scope } from "./mnemonic";
 import type { Diff, Picked, Side, Zone } from "./diff";
 
 type Entry = { path: string; status?: "modified" | "added" | "deleted" };
 type Choice = { key: string; label: string };
-type Tree = { root: string; compare: string; compares: Choice[]; files: Entry[] };
+// One run of lines that differs between the two sides of a file.
+type Change = { id: string; path: string; old_line: number; old_count: number; new_line: number; new_count: number; text: string; quote: string };
+type Tree = { root: string; compare: string; compares: Choice[]; files: Entry[]; changes: Change[] };
 // Both versions of the file at path.
 type Sides = { path: string; old: string | null; new: string | null; binary: boolean; large: boolean };
 
@@ -41,8 +43,38 @@ function folders(files: Entry[]): Folder {
 }
 
 type Message = { from: "user" | "review" | "session"; text: string; time: string };
-type Thread = { id: string; path: string; side: Side; line: number; end: number; quote: string; compare: string; resolved: boolean; messages: Message[] };
-type Draft = Picked & { path: string };
+type Thread = { id: string; path: string; side: Side; line: number; end: number; quote: string; compare: string; change?: string; resolved: boolean; messages: Message[] };
+type Draft = Picked & { path: string; change?: string };
+// A place to bring into view: a line of one side of a file, or the lines a thread is about.
+type Jump = { path: string; side: Side; line: number; thread?: Thread };
+
+// What a review looked like when the user left it, so coming back to the session finds it the same: the comparison, the
+// file, the folders opened by hand, the change they were on, and where they were in each file they read.
+type Kept = { compare: string; path: string; toggled: Record<string, boolean>; at: number; views: Map<string, unknown> };
+const kept = new Map<string, Kept>();
+
+// The answers the user has taken note of, by thread: how many messages it had then. An answer after that pulses.
+const noted: Record<string, number> = JSON.parse(localStorage.getItem("kk.review.noted") || "{}");
+const fresh = (t: Thread) => !t.resolved && t.messages[t.messages.length - 1]?.from !== "user" && noted[t.id] !== t.messages.length;
+function note(t: Thread) {
+  if (noted[t.id] === t.messages.length) return false;
+  noted[t.id] = t.messages.length;
+  localStorage.setItem("kk.review.noted", JSON.stringify(noted));
+  return true;
+}
+
+// Where a change is read: on the new side, or on the old one when its lines are only taken away.
+const sideOf = (ch: Change): Side => (ch.new_count > 0 || ch.old_count === 0 ? "new" : "old");
+const lineOfChange = (ch: Change) => Math.max(1, sideOf(ch) === "new" ? ch.new_line : ch.old_line);
+const endOfChange = (ch: Change) => lineOfChange(ch) + Math.max(1, sideOf(ch) === "new" ? ch.new_count : ch.old_count) - 1;
+
+const ICONS: [RegExp, string][] = [
+  [/\.(png|jpe?g|gif|svg|webp|ico|bmp|avif)$/i, "image"],
+  [/\.(md|mdx|txt|rst|adoc)$/i, "file"],
+  [/(^|\/)(\.[^/]+rc|\.gitignore|\.env[^/]*|Dockerfile|Makefile|justfile)$|\.(json|ya?ml|toml|ini|lock|conf|cfg|plist|xml)$/i, "gear"],
+  [/\.[a-z0-9]+$/i, "code"],
+];
+const iconOf = (path: string) => ICONS.find(([re]) => re.test(path))?.[1] ?? "file";
 
 const FROM = { user: "You", review: "Review agent", session: "Session" };
 
@@ -68,16 +100,17 @@ function lineOf(t: Thread, text: string | null): number {
 const MARK = { modified: "M", added: "A", deleted: "D" };
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
-type ReviewProps = { all: Conversation[]; sessions: Conversation[]; id: string; onPick: (id: string) => void; onBack: (id: string) => void };
+// shown is false while another view covers the review, which stays in the page.
+type ReviewProps = { all: Conversation[]; sessions: Conversation[]; shown: boolean; id: string; onPick: (id: string) => void; onBack: (id: string) => void };
 
 // Review shows one session's whole project with the files it changed marked, and the chosen file complete, the version
 // before on the left and the one after on the right.
-export function Review({ all, sessions, id, onPick, onBack }: ReviewProps) {
+export function Review({ all, sessions, shown, id, onPick, onBack }: ReviewProps) {
   const c = all.find((s) => s.id === id);
   // Until the sessions are loaded, the one in the address is not missing yet.
   if (id && !all.length) return <main class="review" />;
   if (!c) return <Pick sessions={sessions} onPick={onPick} />;
-  return <SessionReview key={id} c={c} onBack={() => onBack(id)} onOther={() => onPick("")} />;
+  return <SessionReview key={id} c={c} visible={shown} onBack={() => onBack(id)} onOther={() => onPick("")} />;
 }
 
 function Pick({ sessions, onPick }: { sessions: Conversation[]; onPick: (id: string) => void }) {
@@ -104,21 +137,31 @@ function Pick({ sessions, onPick }: { sessions: Conversation[]; onPick: (id: str
   );
 }
 
-function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => void; onOther: () => void }) {
-  const [compare, setCompare] = useState("all");
+function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visible: boolean; onBack: () => void; onOther: () => void }) {
+  const mem = useMemo(() => {
+    if (!kept.has(c.id)) kept.set(c.id, { compare: "all", path: "", toggled: {}, at: 0, views: new Map() });
+    return kept.get(c.id)!;
+  }, []);
+  const [compare, setCompare] = useState(mem.compare);
   const [tree, setTree] = useState<Tree>();
   const [failed, setFailed] = useState("");
-  const [path, setPath] = useState("");
+  const [path, setPath] = useState(mem.path);
+  // The change the arrows are on, counted over every file.
+  const [at, setAt] = useState(mem.at);
+  const [approved, setApproved] = useState<string[]>([]);
+  const [wrap, setWrap] = useState(() => localStorage.getItem("kk.review.wrap") === "on");
+  const [, setNoted] = useState(0);
   const [sides, setSides] = useState<Sides>();
   const [fileFailed, setFileFailed] = useState("");
   const [refreshed, setRefreshed] = useState(0);
   const commented = useRef(new Set<string>());
   // The folders the user opened or shut by hand; every other one is open when something below it changed.
-  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const [toggled, setToggled] = useState<Record<string, boolean>>(mem.toggled);
+  Object.assign(mem, { compare, path, toggled, at });
   const [threads, setThreads] = useState<Thread[]>([]);
   const [picked, setPicked] = useState<Picked>();
   const [draft, setDraft] = useState<Draft>();
-  const [jump, setJump] = useState<Thread>();
+  const [jump, setJump] = useState<Jump>();
   // The elements the threads are drawn into, which the editor places under their lines.
   const hosts = useRef(new Map<string, HTMLElement>());
   const host = (key: string) => {
@@ -176,6 +219,9 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
     api<Thread[]>("GET", `/api/conversations/${c.id}/review/threads`)
       .then((list) => !stale && setThreads(list ?? []))
       .catch(() => {});
+    api<string[]>("GET", `/api/conversations/${c.id}/review/approved`)
+      .then((list) => !stale && setApproved(list ?? []))
+      .catch(() => {});
     return () => {
       stale = true;
     };
@@ -194,17 +240,32 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
       ]
     : [];
   const shown = useRef<Sides | undefined>(undefined);
+  // The comparison and file the editor shows, under which the place in it is kept.
+  const shownAs = useRef("");
+  const keep = () => {
+    if (editor.current && shownAs.current) mem.views.set(shownAs.current, editor.current.state());
+  };
   useEffect(() => {
     if (!text || !box.current) return;
     let stale = false;
     const show = () => {
+      let fresh = false;
       if (shown.current !== file) {
+        // The same file with new content keeps its place. Another file's place was kept when the user left it: by now
+        // its threads are gone from the page and its lines have moved.
+        if (shownAs.current === `${compare} ${path}`) keep();
         editor.current!.show(path, file.old ?? "", file.new ?? "");
         shown.current = file;
+        shownAs.current = `${compare} ${path}`;
+        fresh = true;
       }
       editor.current!.zones(placed);
+      // The file opens where the user left it, also when its content has changed since. The threads are in place by
+      // then, because they take room above that place.
+      const was = fresh && mem.views.get(shownAs.current);
+      if (was) editor.current!.restore(was);
       if (jump && jump.path === path) {
-        editor.current!.reveal(jump.side, lineOf(jump, jump.side === "old" ? file.old : file.new));
+        editor.current!.reveal(jump.side, jump.thread ? lineOf(jump.thread, jump.side === "old" ? file.old : file.new) : jump.line);
         setJump(undefined);
       }
     };
@@ -214,15 +275,36 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
         if (stale || !box.current) return;
         editor.current = m.mount(box.current);
         editor.current.onPick(pickHost, setPicked);
+        editor.current.wrap(wrap);
         show();
       });
     return () => {
       stale = true;
     };
   }, [file, placed.map((z) => `${z.key} ${z.side} ${z.line}`).join(), jump]);
-  useEffect(() => () => editor.current?.dispose(), []);
+  useEffect(
+    () => () => {
+      keep();
+      editor.current?.dispose();
+    },
+    [],
+  );
+  // A hidden editor has no size and loses its place, so the place is kept as the review is covered and put back as it
+  // comes into view again.
+  const wasVisible = useRef(visible);
+  useLayoutEffect(() => {
+    if (wasVisible.current && !visible) keep();
+    const was = !wasVisible.current && visible && mem.views.get(shownAs.current);
+    if (was) editor.current?.restore(was);
+    wasVisible.current = visible;
+  }, [visible]);
   useEffect(() => {
-    setDraft(undefined);
+    localStorage.setItem("kk.review.wrap", wrap ? "on" : "off");
+    editor.current?.wrap(wrap);
+  }, [wrap]);
+  // A comment being written belongs to its file and comparison.
+  useEffect(() => {
+    setDraft((d) => (d && d.path === path ? d : undefined));
     setPicked(undefined);
   }, [path, compare]);
 
@@ -235,9 +317,45 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
       if (made.warning) flash(made.warning);
     });
   const open = (t: Thread) => {
+    keep();
     setPath(t.path);
-    setJump(t);
+    setJump({ path: t.path, side: t.side, line: t.line, thread: t });
   };
+
+  const changes = tree?.changes ?? [];
+  const cur = changes.length ? changes[Math.min(at, changes.length - 1)] : undefined;
+  const feedback = new Map(threads.filter((t) => t.change).map((t) => [t.change!, t]));
+  const good = changes.filter((ch) => approved.includes(ch.id)).length;
+  const goTo = (i: number) => {
+    const ch = changes[(i + changes.length) % changes.length];
+    if (!ch) return;
+    setAt(changes.indexOf(ch));
+    keep();
+    setPath(ch.path);
+    setJump({ path: ch.path, side: sideOf(ch), line: lineOfChange(ch) });
+  };
+  const approve = (ch: Change) =>
+    act(async () => {
+      const on = !approved.includes(ch.id);
+      await api("PUT", `/api/conversations/${c.id}/review/changes/${ch.id}/approved`, { approved: on });
+      setApproved(on ? [...approved, ch.id] : approved.filter((id) => id !== ch.id));
+      // A change marked as good leads on to the next one that is not.
+      const next = changes.findIndex((o, i) => i > changes.indexOf(ch) && !approved.includes(o.id) && !feedback.has(o.id));
+      if (on && next >= 0) goTo(next);
+    });
+  const giveFeedback = (ch: Change) => {
+    const had = feedback.get(ch.id);
+    goTo(changes.indexOf(ch));
+    if (had) return open(had);
+    setDraft({ path: ch.path, side: sideOf(ch), line: lineOfChange(ch), end: endOfChange(ch), quote: ch.quote, change: ch.id });
+  };
+  const pickFile = (p: string) => {
+    keep();
+    setPath(p);
+    const first = changes.findIndex((ch) => ch.path === p);
+    if (first >= 0 && cur?.path !== p) setAt(first);
+  };
+  const took = (t: Thread) => note(t) && setNoted((n) => n + 1);
   const counts = new Map<string, number>();
   for (const t of threads) if (!t.resolved) counts.set(t.path, (counts.get(t.path) ?? 0) + 1);
 
@@ -250,13 +368,15 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
     ...f.folders.flatMap((d) => [
       <li key={`${d.path}/`} class={d.changed ? "folder changed" : "folder"} style={{ paddingLeft: `${depth * 12 + 6}px` }} aria-expanded={isOpen(d)} onClick={() => setToggled({ ...toggled, [d.path]: !isOpen(d) })}>
         <i class="icon icon-chevron" />
+        <i class={`icon kind icon-${isOpen(d) ? "folder-open" : "folder"}`} />
         <span class="name">{d.name}</span>
         {d.changed > 0 && <i class="dot" title={`${d.changed} changed`} />}
       </li>,
       ...(isOpen(d) ? rows(d, depth + 1) : []),
     ]),
     ...f.files.map((e) => (
-      <li key={e.path} class={["file", e.status, e.path === path && "on"].filter(Boolean).join(" ")} style={{ paddingLeft: `${depth * 12 + 21}px` }} title={e.path} onClick={() => setPath(e.path)}>
+      <li key={e.path} class={["file", e.status, e.path === path && "on"].filter(Boolean).join(" ")} style={{ paddingLeft: `${depth * 12 + 21}px` }} title={e.path} onClick={() => pickFile(e.path)}>
+        <i class={`icon kind icon-${iconOf(e.path)}`} />
         <span class="name">{base(e.path)}</span>
         {counts.has(e.path) && (
           <span class="comments" title={`${counts.get(e.path)} open ${counts.get(e.path) === 1 ? "comment" : "comments"}`}>
@@ -276,7 +396,13 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
           <h1 title={c.title}>{c.title || "Untitled"}</h1>
           {tree && (
             <Field label="Compare">
-              <select value={compare} onChange={(e) => setCompare(e.currentTarget.value)}>
+              <select
+                value={compare}
+                onChange={(e) => {
+                  keep();
+                  setCompare(e.currentTarget.value);
+                }}
+              >
                 {tree.compares.map((o) => (
                   <option key={o.key} value={o.key}>
                     {o.label}
@@ -286,6 +412,7 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
             </Field>
           )}
           {tree && <span class="count">{changed === 1 ? "1 file changed" : `${changed} files changed`}</span>}
+          <Button label="Wrap" class={wrap ? "small on" : "small"} aria-pressed={wrap} title="Break long lines instead of scrolling them" onClick={() => setWrap(!wrap)} />
           <Button label="Refresh" icon="reset" class="small" title="Read the project again" onClick={() => setRefreshed((n) => n + 1)} />
           <Button label="Other session" class="small" title="Choose another session to review" onClick={onOther} />
         </header>
@@ -295,10 +422,38 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
       {
         <div class="review-body" hidden={!!failed}>
           <div class="review-side">
+            {changes.length > 0 && (
+              <>
+                <h2 class="review-label">
+                  Changes
+                  <span>
+                    {good} of {changes.length} approved
+                  </span>
+                </h2>
+                <ul class="review-changes">
+                  {changes.map((ch, i) => (
+                    <li
+                      key={ch.id + i}
+                      class={[ch === cur && "on", approved.includes(ch.id) && "approved", feedback.has(ch.id) && "feedback", feedback.has(ch.id) && fresh(feedback.get(ch.id)!) && "fresh"].filter(Boolean).join(" ") || undefined}
+                      title={`${ch.path}:${lineOfChange(ch)}`}
+                      onClick={() => goTo(i)}
+                    >
+                      <span class="where mono">
+                        {base(ch.path)}:{lineOfChange(ch)}
+                      </span>
+                      <span class="name mono">{ch.text.trim()}</span>
+                      {approved.includes(ch.id) && <i class="icon icon-check" title="Approved" />}
+                      {feedback.has(ch.id) && <i class="icon icon-quote" title="Has feedback" />}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {threads.length > 0 && <h2 class="review-label">Comments</h2>}
             {threads.length > 0 && (
               <ul class="review-threads">
                 {threads.map((t) => (
-                  <li key={t.id} class={t.resolved ? "resolved" : undefined} title={t.messages[0]?.text} onClick={() => open(t)}>
+                  <li key={t.id} class={[t.resolved && "resolved", fresh(t) && "fresh"].filter(Boolean).join(" ") || undefined} title={t.messages[0]?.text} onClick={() => open(t)}>
                     <span class="where mono">
                       {base(t.path)}:{t.line}
                     </span>
@@ -308,6 +463,7 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
                 ))}
               </ul>
             )}
+            <h2 class="review-label">Files</h2>
             <ul class="review-tree">{rows(root, 0)}</ul>
           </div>
           <section class="review-file">
@@ -315,6 +471,26 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
               <span class="mono">{path}</span>
               {entry?.status && <span class={`mark ${entry.status}`}>{entry.status}</span>}
               {entry && !entry.status && <span class="mark">not changed</span>}
+              {cur && (
+                <Scope>
+                  <div class="review-nav">
+                    <Button label="Previous" class="small" title="Go to the change before this one" onClick={() => goTo(changes.indexOf(cur) - 1)} />
+                    <span class="at" title={`${cur.path}:${lineOfChange(cur)}`}>
+                      Change {changes.indexOf(cur) + 1} of {changes.length}
+                    </span>
+                    <Button label="Next" class="small" title="Go to the change after this one" onClick={() => goTo(changes.indexOf(cur) + 1)} />
+                    <Button
+                      label={approved.includes(cur.id) ? "Approved" : "Approve"}
+                      icon="check"
+                      class={approved.includes(cur.id) ? "small on" : "small"}
+                      aria-pressed={approved.includes(cur.id)}
+                      title="Mark this change as good"
+                      onClick={() => approve(cur)}
+                    />
+                    <Button label="Feedback" icon="quote" class={feedback.has(cur.id) ? "small on" : "small"} title="Say what is wrong with this change; the review agent gets it with the change cited" onClick={() => giveFeedback(cur)} />
+                  </div>
+                </Scope>
+              )}
             </div>
             {file?.binary && <p class="review-empty">This is a binary file.</p>}
             {file?.large && <p class="review-empty">This file is too large to show.</p>}
@@ -323,7 +499,7 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
             {!text && here.length > 0 && (file || fileFailed || !entry) && (
               <div class="review-loose">
                 {here.map((t) => (
-                  <ThreadView key={t.id} c={c} t={t} gone={false} />
+                  <ThreadView key={t.id} c={c} t={t} gone={false} onNote={took} />
                 ))}
               </div>
             )}
@@ -331,8 +507,8 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
             {tree && !path && <p class="review-empty">Nothing changed. Choose a file on the left to read it.</p>}
             <div class="review-editor" ref={box} hidden={!text} />
             {picked && !draft && createPortal(<Button label="Comment" class="small primary" onClick={() => setDraft({ ...picked, path })} />, pickHost)}
-            {text && here.map((t) => createPortal(<ThreadView key={t.id} c={c} t={t} gone={lineOf(t, t.side === "old" ? file.old : file.new) === 0} />, host(t.id)))}
-            {draft && draft.path === path && createPortal(<Compose label="Comment" onSend={comment} onCancel={() => setDraft(undefined)} />, host("draft"))}
+            {text && here.map((t) => createPortal(<ThreadView key={t.id} c={c} t={t} gone={lineOf(t, t.side === "old" ? file.old : file.new) === 0} onNote={took} />, host(t.id)))}
+            {draft && draft.path === path && createPortal(<Compose label={draft.change ? "Send feedback" : "Comment"} hint={draft.change ? "What is wrong with this change?" : undefined} onSend={comment} onCancel={() => setDraft(undefined)} />, host("draft"))}
           </section>
         </div>
       }
@@ -340,7 +516,9 @@ function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => 
   );
 }
 
-function Compose({ label, onSend, onCancel, onResolve }: { label: string; onSend: (text: string) => void; onCancel?: () => void; onResolve?: () => void }) {
+type ComposeProps = { label: string; hint?: string; onSend: (text: string) => void; onCancel?: () => void; onResolve?: () => void; onType?: () => void };
+
+function Compose({ label, hint, onSend, onCancel, onResolve, onType }: ComposeProps) {
   const [text, setText] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
   // The editor puts the box into the page after it is drawn, so the focus waits for that.
@@ -359,8 +537,11 @@ function Compose({ label, onSend, onCancel, onResolve }: { label: string; onSend
           ref={input}
           rows={2}
           value={text}
-          placeholder={onCancel ? "Ask or comment on these lines" : "Reply"}
-          onInput={(e) => setText(e.currentTarget.value)}
+          placeholder={hint ?? (onCancel ? "Ask or comment on these lines" : "Reply")}
+          onInput={(e) => {
+            setText(e.currentTarget.value);
+            onType?.();
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
             if (e.key === "Escape") onCancel?.();
@@ -377,9 +558,12 @@ function Compose({ label, onSend, onCancel, onResolve }: { label: string; onSend
 }
 
 // ThreadView is a comment with its answers, drawn under the lines it is about.
-function ThreadView({ c, t, gone }: { c: Conversation; t: Thread; gone: boolean }) {
+function ThreadView({ c, t, gone, onNote }: { c: Conversation; t: Thread; gone: boolean; onNote: (t: Thread) => void }) {
   const url = `/api/conversations/${c.id}/review/threads/${t.id}`;
-  const resolve = (resolved: boolean) => act(() => api("PUT", `${url}/resolved`, { resolved }));
+  const resolve = (resolved: boolean) => {
+    onNote(t);
+    return act(() => api("PUT", `${url}/resolved`, { resolved }));
+  };
   if (t.resolved)
     return (
       <div class="review-thread resolved">
@@ -392,7 +576,7 @@ function ThreadView({ c, t, gone }: { c: Conversation; t: Thread; gone: boolean 
     <div class="review-thread">
       {gone && <p class="note">The lines this comment was written on have changed.</p>}
       {t.messages.map((m, i) => (
-        <div key={i} class={`said ${m.from}`}>
+        <div key={i} class={`said ${m.from}${i === t.messages.length - 1 && fresh(t) ? " fresh" : ""}`}>
           <div class="who">
             <b>{FROM[m.from]}</b>
             <span>{when(m.time)}</span>
@@ -403,6 +587,7 @@ function ThreadView({ c, t, gone }: { c: Conversation; t: Thread; gone: boolean 
       {waiting && <p class="note">The review agent is answering…</p>}
       <Compose
         label="Reply"
+        onType={() => onNote(t)}
         onSend={(text) =>
           act(async () => {
             const made = await api<{ warning?: string }>("POST", `${url}/messages`, { text });
