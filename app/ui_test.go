@@ -2069,7 +2069,7 @@ func TestLongSessionLoadsOlderMessagesOnScroll(t *testing.T) {
 	p.until(`(` + feed + `.scrollTop = 0, ` + feed + `.textContent.includes("question 0"))`)
 }
 
-// Page Up and Page Down move the caret to the reply box of the previous or next session on screen, from anywhere but the terminal.
+// Page Down and Page Up move the caret to the reply box of the previous or next session on screen, from anywhere but the terminal.
 func TestPageKeysMoveBetweenReplyBoxes(t *testing.T) {
 	e := newEnv(t)
 	a := e.mustKK("new", "claude", "-C", e.work, "first")
@@ -2093,11 +2093,11 @@ func TestPageKeysMoveBetweenReplyBoxes(t *testing.T) {
 		p.until(`document.activeElement === ` + box(id))
 	}
 	p.eval(box(a)+`.focus()`, nil)
-	press("PageDown", 34)
-	focused(b)
 	press("PageUp", 33)
+	focused(b)
+	press("PageDown", 34)
 	focused(a)
 	p.eval(`document.activeElement.blur()`, nil)
-	press("PageDown", 34)
+	press("PageUp", 33)
 	focused(a)
 }

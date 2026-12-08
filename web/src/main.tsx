@@ -367,10 +367,10 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
-  // Page Up and Page Down go to the reply box of the session before or after the one being typed in.
+  // Page Down and Page Up go to the reply box of the session before or after the one being typed in.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const step = { PageUp: -1, PageDown: 1 }[e.key];
+      const step = { PageUp: 1, PageDown: -1 }[e.key];
       const at = e.target as HTMLElement;
       if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || at.closest?.(".xterm, dialog, .new-session")) return;
       const boxes = [...document.querySelectorAll<HTMLTextAreaElement>(".conversation .prompt textarea")].filter((b) => b.getClientRects().length);
