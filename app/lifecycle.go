@@ -186,7 +186,7 @@ func (s *Server) handleSchedule(r *http.Request) (any, error) {
 		return true
 	})
 	s.publish(c.ID)
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
 
 func (s *Server) handleUnschedule(r *http.Request) (any, error) {
@@ -200,5 +200,5 @@ func (s *Server) handleUnschedule(r *http.Request) (any, error) {
 		return changed
 	})
 	s.publish(c.ID)
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
