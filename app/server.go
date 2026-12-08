@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,7 +88,11 @@ type convView struct {
 	Project string   `json:"project"`
 	Unread  bool     `json:"unread"`
 	Actions []string `json:"actions"`
-	Events  []Event  `json:"events"`
+	// Events are the conversation's events from From on, to the latest.
+	Events []Event `json:"events"`
+	From   int     `json:"from"`
+	// Users counts the user messages of the whole conversation, also those before From.
+	Users int `json:"users"`
 	// Queued are the messages the agent holds until it gets to them, for a harness that records its queue.
 	Queued []Event `json:"queued"`
 	// WaitingFor is who has to act on an agent that stopped: "user" or "conductor". Empty while the agent works.
@@ -311,7 +316,7 @@ func (s *Server) conv(r *http.Request) (Conversation, error) {
 	return c, nil
 }
 
-func (s *Server) view(c Conversation, events bool) convView {
+func (s *Server) view(c Conversation) convView {
 	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Reviewable: c.Role == "" && c.Reviews == "" && inRepo(c.Dir), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
 	v.Title = c.shownTitle()
 	v.ReviewOpen, v.ReviewRev = s.reviews.state(c.ID)
@@ -327,22 +332,48 @@ func (s *Server) view(c Conversation, events bool) convView {
 		v.Usage = &u
 	}
 	v.Subagents = subagentViews(c)
-	if events {
-		s.mu.Lock()
-		if t := s.tails[c.ID]; t != nil && t.path == c.Transcript {
-			for _, e := range t.Events {
-				v.Events = append(v.Events, s.shown(c.ID, e))
-			}
-			for _, e := range t.Queue {
-				// A queue dies with the agent's process, and the transcript does not say so. Task notifications wait in it too.
-				if c.Status == statusWorking && e.Time.After(c.Launched) && !strings.HasPrefix(e.Text, "<") && e.Text != "" {
-					v.Queued = append(v.Queued, s.withAttachments(e))
-				}
-			}
-		}
-		s.mu.Unlock()
-	}
 	return v
+}
+
+// withEvents adds the events the request asks for to the view of a conversation.
+func (s *Server) withEvents(v *convView, c Conversation, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.tails[c.ID]
+	if t == nil || t.path != c.Transcript {
+		return
+	}
+	v.From, v.Users = window(r, t.Events)
+	for _, e := range t.Events[v.From:] {
+		v.Events = append(v.Events, s.shown(c.ID, e))
+	}
+	for _, e := range t.Queue {
+		// A queue dies with the agent's process, and the transcript does not say so. Task notifications wait in it too.
+		if c.Status == statusWorking && e.Time.After(c.Launched) && !strings.HasPrefix(e.Text, "<") && e.Text != "" {
+			v.Queued = append(v.Queued, s.withAttachments(e))
+		}
+	}
+}
+
+// window reads which events a request for a conversation asks for: those from the query's from on, and at least its
+// last tail ones. Without either it asks for all. It also counts the user messages.
+func window(r *http.Request, events []Event) (from, users int) {
+	q := r.URL.Query()
+	if q.Has("from") || q.Has("tail") {
+		from = len(events)
+	}
+	if f, err := strconv.Atoi(q.Get("from")); err == nil {
+		from = min(max(f, 0), len(events))
+	}
+	if n, err := strconv.Atoi(q.Get("tail")); err == nil {
+		from = min(from, max(len(events)-n, 0))
+	}
+	for _, e := range events {
+		if e.Kind == kindUser {
+			users++
+		}
+	}
+	return from, users
 }
 
 func (s *Server) handleList(r *http.Request) (any, error) {
@@ -350,7 +381,7 @@ func (s *Server) handleList(r *http.Request) (any, error) {
 	out := []convView{}
 	for _, c := range s.store.list() {
 		if c.Role == "" && (all || !c.Closed) {
-			out = append(out, s.view(c, false))
+			out = append(out, s.view(c))
 		}
 	}
 	return out, nil
@@ -358,7 +389,7 @@ func (s *Server) handleList(r *http.Request) (any, error) {
 
 func (s *Server) handleShow(r *http.Request) (any, error) {
 	if id := r.PathValue("id"); strings.Contains(id, ":") {
-		return s.showSubagent(id)
+		return s.showSubagent(id, r)
 	}
 	c, err := s.conv(r)
 	if err != nil {
@@ -372,7 +403,9 @@ func (s *Server) handleShow(r *http.Request) (any, error) {
 		}
 	}
 	s.queuePRs(c.ID)
-	return s.view(c, true), nil
+	v := s.view(c)
+	s.withEvents(&v, c, r)
+	return v, nil
 }
 
 func expandDir(dir string) (string, error) {
@@ -437,7 +470,7 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 		}
 		for _, c := range s.store.list() {
 			if c.Harness == in.Harness && c.Session == in.Session && !c.Closed {
-				return s.view(c, false), nil
+				return s.view(c), nil
 			}
 		}
 		for _, p := range pastSessions(in.Harness, dir) {
@@ -454,7 +487,7 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 				s.handOver(c.ID, waitingUser)
 			}
 			s.queueGroup(c.ID)
-			return s.view(c, false), nil
+			return s.view(c), nil
 		}
 		return nil, fail(400, "no %s session %s", in.Harness, in.Session)
 	}
@@ -469,7 +502,7 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return s.view(c, false), nil
+		return s.view(c), nil
 	}
 	if in.Worktree {
 		c.Repo = dir
@@ -486,7 +519,7 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 		s.handOver(c.ID, waitingUser)
 	}
 	s.queueGroup(c.ID)
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
 
 // own records the konduktor a new conversation belongs to: the one behind the agent that starts it, or for one the user
@@ -767,7 +800,7 @@ func (s *Server) handleStar(r *http.Request) (any, error) {
 	if changed {
 		s.publish(c.ID)
 	}
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
 
 // handleTitle names a conversation for the user. An empty name brings back the title kk keeps up to date. A konduktor is
@@ -798,7 +831,7 @@ func (s *Server) handleTitle(r *http.Request) (any, error) {
 	if changed {
 		s.publish(c.ID)
 	}
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
 
 // handleHandover hands a session to a konduktor, which hears of it and drives it from then on.
@@ -830,14 +863,14 @@ func (s *Server) handleHandover(r *http.Request) (any, error) {
 	}
 	s.handOver(c.ID, from)
 	s.publish(c.ID)
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
 
 // handleKonduktors lists the running konduktors, the main one first.
 func (s *Server) handleKonduktors(r *http.Request) (any, error) {
 	out := []convView{}
 	for _, k := range s.konduktors() {
-		out = append(out, s.view(k, false))
+		out = append(out, s.view(k))
 	}
 	return out, nil
 }
@@ -862,7 +895,7 @@ func (s *Server) handleStartKonduktor(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.view(k, false), nil
+	return s.view(k), nil
 }
 
 func (s *Server) handleSeen(r *http.Request) (any, error) {
@@ -891,21 +924,21 @@ func (s *Server) handleResume(r *http.Request) (any, error) {
 			return true
 		})
 		s.publish(c.ID)
-		return s.view(c, false), nil
+		return s.view(c), nil
 	}
 	if c.Role != "" {
 		k, err := s.konduktorFor(c.Scope, "")
 		if err != nil {
 			return nil, err
 		}
-		return s.view(k, false), nil
+		return s.view(k), nil
 	}
 	s.driven(c.ID, r)
 	c, _ = s.store.get(c.ID)
 	if err := s.launch(&c, s.canResume(c), ""); err != nil {
 		return nil, err
 	}
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
 
 func (s *Server) canResume(c Conversation) bool {

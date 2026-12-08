@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -237,7 +238,7 @@ func (s *Server) forget(now time.Time) {
 }
 
 // showSubagent shows a subagent the way a conversation is shown, read only: no actions, and nobody to wait for.
-func (s *Server) showSubagent(id string) (convView, error) {
+func (s *Server) showSubagent(id string, r *http.Request) (convView, error) {
 	c, a, t, ok := s.subagentTail(id)
 	if !ok {
 		return convView{}, fail(404, "no subagent %s", id)
@@ -258,7 +259,8 @@ func (s *Server) showSubagent(id string) (convView, error) {
 	}
 	conv := Conversation{ID: id, Harness: c.Harness, Model: a.Model, Dir: dir, Title: a.Title, Created: a.Started, LastMessage: a.Last, Activity: a.Last, Status: status, Group: c.Group}
 	v := convView{Conversation: conv, Project: c.Project(), Actions: []string{}, Events: []Event{}, Queued: []Event{}, Usage: sv.Usage, Subagent: &sv, Subagents: []subagentView{}}
-	for _, e := range t.Events {
+	v.From, v.Users = window(r, t.Events)
+	for _, e := range t.Events[v.From:] {
 		v.Events = append(v.Events, withImages(id, s.withAttachments(e)))
 	}
 	return v, nil

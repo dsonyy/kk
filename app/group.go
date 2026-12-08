@@ -180,7 +180,7 @@ func (s *Server) handleSetGroup(r *http.Request) (any, error) {
 	})
 	s.publish(c.ID)
 	s.inheritGroup(c.ID, name)
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
 
 type groupView struct {
