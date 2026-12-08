@@ -2017,3 +2017,53 @@ func TestHomeAndEndInPrompt(t *testing.T) {
 		t.Fatalf("End on a wrapped line went to %d, not to the end of its first row", got[0])
 	}
 }
+
+// A long session loads its latest messages first and the older ones as the user scrolls up to them.
+func TestLongSessionLoadsOlderMessagesOnScroll(t *testing.T) {
+	e := newEnv(t)
+	session := "11111111-2222-4333-8444-555555555555"
+	project := filepath.Join(filepath.Dir(e.home), ".claude", "projects", "-work")
+	var lines strings.Builder
+	for i := range 500 {
+		fmt.Fprintf(&lines, `{"type":"user","timestamp":"2026-11-20T10:00:00Z","cwd":%q,"message":{"content":"question %d"}}`+"\n", e.work, i)
+		fmt.Fprintf(&lines, `{"type":"assistant","timestamp":"2026-11-20T10:00:01Z","message":{"content":[{"type":"text","text":"answer %d"}]}}`+"\n", i)
+	}
+	// The fake agent writes a resumed session to a transcript of its own.
+	for _, dir := range []string{project, filepath.Join(e.fake, "claude")} {
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, session+".jsonl"), []byte(lines.String()), 0o644)
+	}
+	code, body := e.post("/api/conversations", map[string]string{"harness": "claude", "session": session})
+	var c convView
+	if err := json.Unmarshal([]byte(body), &c); code != 200 || err != nil {
+		t.Fatalf("resume: %d %s", code, body)
+	}
+	e.waitFor("the whole transcript", c.ID, func(c convView) bool { return len(c.Events) == 1000 })
+
+	_, out := e.request("GET", "/api/conversations/"+c.ID+"?tail=10", nil)
+	var tail convView
+	json.Unmarshal(out, &tail)
+	if tail.From != 990 || len(tail.Events) != 10 || tail.Events[9].Text != "answer 499" || tail.Users != 500 {
+		t.Fatalf("the last 10 events: from %d, %d events, %d users", tail.From, len(tail.Events), tail.Users)
+	}
+	_, out = e.request("GET", "/api/conversations/"+c.ID+"?tail=10&from=500", nil)
+	json.Unmarshal(out, &tail)
+	if tail.From != 500 || len(tail.Events) != 500 || tail.Events[0].Text != "question 250" {
+		t.Fatalf("the events from 500: from %d, %d events", tail.From, len(tail.Events))
+	}
+
+	p := e.openPage(1200, 800)
+	p.openSession(c.ID)
+	feed := fmt.Sprintf(`document.querySelector("#panel-%s .feed")`, c.ID)
+	oldest := feed + `.querySelector("[data-event]").dataset.event`
+	p.until(feed + ` && ` + feed + `.textContent.includes("answer 499")`)
+	var first int
+	p.eval(`+`+oldest, &first)
+	if first != 800 {
+		t.Fatalf("the oldest message shown at first is %d, want 800", first)
+	}
+	p.until(feed + `.scrollHeight - ` + feed + `.scrollTop - ` + feed + `.clientHeight < 40`)
+	p.eval(feed+`.scrollTop = 0`, nil)
+	p.until(`+` + oldest + ` < 800 && ` + feed + `.scrollTop > 0`)
+	p.until(`(` + feed + `.scrollTop = 0, ` + feed + `.textContent.includes("question 0"))`)
+}
