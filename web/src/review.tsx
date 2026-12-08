@@ -150,6 +150,8 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
   const [at, setAt] = useState(mem.at);
   const [approved, setApproved] = useState<string[]>([]);
   const [wrap, setWrap] = useState(() => localStorage.getItem("kk.review.wrap") === "on");
+  const [inline, setInline] = useState(() => localStorage.getItem("kk.review.inline") === "on");
+  const [blanks, setBlanks] = useState(() => localStorage.getItem("kk.review.blanks") === "on");
   const [, setNoted] = useState(0);
   const [sides, setSides] = useState<Sides>();
   const [fileFailed, setFileFailed] = useState("");
@@ -276,6 +278,8 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
         editor.current = m.mount(box.current);
         editor.current.onPick(pickHost, setPicked);
         editor.current.wrap(wrap);
+        editor.current.inline(inline);
+        editor.current.blanks(blanks);
         show();
       });
     return () => {
@@ -300,8 +304,12 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
   }, [visible]);
   useEffect(() => {
     localStorage.setItem("kk.review.wrap", wrap ? "on" : "off");
+    localStorage.setItem("kk.review.inline", inline ? "on" : "off");
+    localStorage.setItem("kk.review.blanks", blanks ? "on" : "off");
     editor.current?.wrap(wrap);
-  }, [wrap]);
+    editor.current?.inline(inline);
+    editor.current?.blanks(blanks);
+  }, [wrap, inline, blanks]);
   // A comment being written belongs to its file and comparison.
   useEffect(() => {
     setDraft((d) => (d && d.path === path ? d : undefined));
@@ -412,7 +420,11 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
             </Field>
           )}
           {tree && <span class="count">{changed === 1 ? "1 file changed" : `${changed} files changed`}</span>}
-          <Button label="Wrap" class={wrap ? "small on" : "small"} aria-pressed={wrap} title="Break long lines instead of scrolling them" onClick={() => setWrap(!wrap)} />
+          <div class="modes">
+            <Button label="Wrap" class={wrap ? "small on" : "small"} aria-pressed={wrap} title="Break long lines instead of scrolling them" onClick={() => setWrap(!wrap)} />
+            <Button label="Inline" class={inline ? "small on" : "small"} aria-pressed={inline} title="Show both versions in one column instead of side by side" onClick={() => setInline(!inline)} />
+            <Button label="Ignore blanks" class={blanks ? "small on" : "small"} aria-pressed={blanks} title="Leave out changes that are only spaces at the start or end of a line" onClick={() => setBlanks(!blanks)} />
+          </div>
           <Button label="Refresh" icon="reset" class="small" title="Read the project again" onClick={() => setRefreshed((n) => n + 1)} />
           <Button label="Other session" class="small" title="Choose another session to review" onClick={onOther} />
         </header>
