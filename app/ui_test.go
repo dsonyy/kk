@@ -2067,3 +2067,36 @@ func TestLongSessionLoadsOlderMessagesOnScroll(t *testing.T) {
 	p.until(`+` + oldest + ` < 800 && ` + feed + `.scrollTop > 0`)
 	p.until(`(` + feed + `.scrollTop = 0, ` + feed + `.textContent.includes("question 0"))`)
 }
+
+// Page Up and Page Down move the caret to the reply box of the previous or next session on screen, from anywhere but the terminal.
+func TestPageKeysMoveBetweenReplyBoxes(t *testing.T) {
+	e := newEnv(t)
+	a := e.mustKK("new", "claude", "-C", e.work, "first")
+	b := e.mustKK("new", "claude", "-C", e.work, "second")
+	e.waitFor("first answer", a, turnEnded)
+	e.waitFor("second answer", b, turnEnded)
+	p := e.openPage(1600, 900)
+	p.until(fmt.Sprintf(`document.querySelector(".tile[data-chain='%s']")`, b))
+	p.eval(fmt.Sprintf(`location.hash = "agents//%s,~%s"`, a, b), nil)
+	box := func(id string) string {
+		return fmt.Sprintf(`document.querySelector("#panel-%s .composer textarea")`, id)
+	}
+	p.until(box(a) + ` && ` + box(b))
+	press := func(key string, code int) {
+		t.Helper()
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "key": key, "code": key, "windowsVirtualKeyCode": code})
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": key, "windowsVirtualKeyCode": code})
+	}
+	focused := func(id string) {
+		t.Helper()
+		p.until(`document.activeElement === ` + box(id))
+	}
+	p.eval(box(a)+`.focus()`, nil)
+	press("PageDown", 34)
+	focused(b)
+	press("PageUp", 33)
+	focused(a)
+	p.eval(`document.activeElement.blur()`, nil)
+	press("PageDown", 34)
+	focused(a)
+}
