@@ -687,7 +687,7 @@ type DirTabProps = { name: string; title: string; mono?: boolean; list: Conversa
 // The tooltip of a directory tab names the state of its loudest session, like a collapsed group.
 function DirTab({ name, title, mono, list, konduktor, on, onPick, onClose }: DirTabProps) {
   const loud = loudest(list);
-  const cls = ["tab", "dir", on && "on", dirMark(list, konduktor)];
+  const cls = ["tab", "dir", on && "on", dirMark(list, konduktor), list.some((c) => !c.closed && blinks(c)) && "yours"];
   return (
     <div class={cls.filter(Boolean).join(" ")} title={loud ? `${title}\n${stateLabel(loud)}` : title} onClick={onPick}>
       <span class={mono ? "mono" : undefined}>{name}</span>
@@ -757,10 +757,11 @@ function MoreDirs({ live, hidden, finished, label, count, konduktor, onPick }: M
   };
   const marks = hidden.map((d) => dirMark(count(d), konduktor(d)));
   const mark = marks.includes("attention") ? "attention" : marks.includes("unread") ? "unread" : "";
+  const yours = hidden.some((d) => count(d).some((c) => !c.closed && blinks(c)));
   return (
     <div class="more" ref={ref}>
       <a
-        class={["tab", "more-tab", at && "on", mark].filter(Boolean).join(" ")}
+        class={["tab", "more-tab", at && "on", mark, yours && "yours"].filter(Boolean).join(" ")}
         title={mark === "attention" ? "A directory with a hidden tab needs you" : undefined}
         aria-expanded={!!at}
         onClick={(e) => {
