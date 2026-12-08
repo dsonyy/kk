@@ -375,6 +375,16 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+  // Esc leaves a text field, so a digit after it opens a tab. A field that uses Esc itself stops it first.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement;
+      if (e.key !== "Escape" || e.defaultPrevented || at.closest?.(".xterm") || !at.closest?.("input, textarea, select, [contenteditable]")) return;
+      at.blur();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   // Page Down and Page Up go to the reply box of the session before or after the one being typed in.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
