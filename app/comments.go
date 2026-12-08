@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -152,9 +153,17 @@ Each comment arrives as a message that starts with [review comment <id>] and nam
 
 The user sees only what you send with that command, under their comment. Keep an answer short and concrete, in Markdown, and name files and lines. One reply per comment, and one more for each follow-up.
 
-To answer, read the files in this directory, which is the session's own checkout, use git diff and git log, and read what the session did and why with "{{BIN}} show {{SESSION}} -n 200". "{{BIN}} review" lists every comment and its answers.
+The session's own checkout is your working directory, {{DIR}}. Stay in it: every file a comment names is there, from the root of its repository. To answer, read those files, use git diff and git log there, and read what the session did and why with "{{BIN}} show {{SESSION}} -n 200". "{{BIN}} review" lists every comment and its answers.
 
-Change nothing: no file, no branch, no commit, no pull request, and do not write to the session. When a comment asks for a change, say in your reply what would have to change and where.
+Change nothing yourself: no file, no branch, no commit, no pull request. When a comment asks for a change, or shows a mistake the session should fix, pass it on to the session, which does the work:
+
+  {{BIN}} send {{SESSION}} - <<'EOF'
+  Review comment <id> on <file>, lines <lines>: what the user asked for, and what has to change.
+  EOF
+
+Then say in your reply that you passed it on. The session answers under the same comment once it is done. Do not pass on questions you can answer yourself: the session's context is for its work.
+
+A message that starts with [from the session under review] comes from that session. A comment may start with the files the session changed since your last message; read them again before you answer.
 `
 
 // reviewAgent returns the review agent of a session, the open conversation that answers the comments on it.
@@ -189,6 +198,83 @@ func (s *Server) flushReview(a Conversation) {
 	}
 }
 
+// snapshot is the state of a checkout's files as far as a review agent has seen it: the commit it is on, and every
+// file that differs from that commit or is not tracked, with its size and time.
+type snapshot struct {
+	root, head string
+	dirty      map[string]string
+}
+
+// snap reads the state of the checkout dir lies in. It only reads: git takes no lock and writes nothing, so it does
+// not get in the way of an agent that works there.
+func snap(dir string) snapshot {
+	root, err := git(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return snapshot{}
+	}
+	sn := snapshot{root: root, dirty: map[string]string{}}
+	sn.head, _ = git(root, "rev-parse", "HEAD")
+	cmd := exec.Command("git", "-C", root, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	out, _ := cmd.Output()
+	for _, entry := range zList(out) {
+		if len(entry) < 4 {
+			continue
+		}
+		path, sig := entry[3:], "gone"
+		if st, err := os.Lstat(filepath.Join(root, path)); err == nil {
+			sig = fmt.Sprintf("%d %d", st.Size(), st.ModTime().UnixNano())
+		}
+		sn.dirty[path] = sig
+	}
+	return sn
+}
+
+// changedSince names the files that differ between two snapshots of a checkout, from its root.
+func changedSince(was, now snapshot) []string {
+	if was.head == "" || now.head == "" || was.root != now.root {
+		return nil
+	}
+	var files []string
+	if was.head != now.head {
+		out, _ := gitOut(now.root, "diff", "--name-only", "--no-renames", "-z", was.head, now.head)
+		files = zList(out)
+	}
+	for path, sig := range now.dirty {
+		if was.dirty[path] != sig {
+			files = append(files, path)
+		}
+	}
+	// A file that no longer differs from its commit was put back, unless a new commit took it in.
+	for path := range was.dirty {
+		if _, still := now.dirty[path]; !still && was.head == now.head {
+			files = append(files, path)
+		}
+	}
+	slices.Sort(files)
+	return slices.Compact(files)
+}
+
+// sinceLast is the line that tells a review agent which files its session changed since the agent's last message. It
+// goes before the next comment, so the agent spends no turn on it.
+func (s *Server) sinceLast(owner Conversation, agent string) string {
+	now := snap(owner.Dir)
+	s.mu.Lock()
+	was := s.reviewSeen[agent]
+	s.reviewSeen[agent] = now
+	s.mu.Unlock()
+	files := changedSince(was, now)
+	if len(files) == 0 {
+		return ""
+	}
+	more := ""
+	if len(files) > 20 {
+		more = fmt.Sprintf(" and %d more", len(files)-20)
+		files = files[:20]
+	}
+	return fmt.Sprintf("[kk] Since your last message the session under review changed: %s%s.\n\n", strings.Join(files, ", "), more)
+}
+
 // tellReviewAgent gives the review agent of a session a message. It starts the agent with the first comment, and
 // resumes one that exited or that kk put to sleep.
 func (s *Server) tellReviewAgent(owner Conversation, text string) error {
@@ -196,6 +282,9 @@ func (s *Server) tellReviewAgent(owner Conversation, text string) error {
 	s.starting.Lock()
 	defer s.starting.Unlock()
 	a, found := s.reviewAgent(owner.ID)
+	if found {
+		text = s.sinceLast(owner, a.ID) + text
+	}
 	if found && !a.Closed && s.alive(a) {
 		if ready(a) {
 			return pasteText(a.Window, text)
@@ -229,6 +318,7 @@ func (s *Server) tellReviewAgent(owner Conversation, text string) error {
 		Title: "Review of " + owner.shownTitle(), Name: "Review of " + owner.shownTitle(), Group: owner.Group, Created: now, Seen: now,
 	}
 	log.Printf("review agent %s of %s starts", a.ID, owner.ID)
+	s.sinceLast(owner, a.ID)
 	return s.launch(&a, false, "")
 }
 

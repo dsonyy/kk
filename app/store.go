@@ -124,7 +124,7 @@ func (c *Conversation) WaitingFor(konduktor bool) string {
 }
 
 func (c *Conversation) Unread() bool {
-	return !c.Closed && !c.TurnEnded.IsZero() && c.TurnEnded.After(c.Seen)
+	return !c.Closed && c.Reviews == "" && !c.TurnEnded.IsZero() && c.TurnEnded.After(c.Seen)
 }
 
 // RunDone reports whether a scheduled run has finished and the user has not seen it yet, also after the agent fell asleep.

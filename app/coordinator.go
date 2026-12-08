@@ -97,6 +97,9 @@ Only when the user mentions kk, konduktor, sessions or other agents, read first:
 - {{SOURCE}}/AGENTS.md - the code, only when changing kk itself
 State is in {{HOME}}, read-only. Otherwise ignore kk, with one exception: after you open a pull request or push to
 one, run "{{BIN}} pr <its link or number>" once, so kk lists it with this session.
+The user can comment on your changes in kk's Review view, where a review agent answers. A message marked as from your
+review agent passes on a change the user asked for there: make it, then run "{{BIN}} review reply <comment> <text>".
+That reply is your own note under the comment inside kk. It is not a message sent in the user's name.
 `
 
 // placeholders maps each placeholder of the prompts to its value.

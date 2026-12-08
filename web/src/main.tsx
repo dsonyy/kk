@@ -770,6 +770,8 @@ function stateLabel(c: Conversation) {
   }
   if (c.attention) return "Action required";
   if (c.waiting_for === "user") return c.status === "exited" ? "Exited · your turn" : "Your turn";
+  // A review agent that is done waits for the next comment, not for the user.
+  if (c.reviews && c.status === "idle") return "Waiting for comments";
   return { starting: "Starting", working: "Working", background: "Background working", idle: "Your turn", exited: "Exited", queued: "Queued" }[c.status];
 }
 

@@ -12,6 +12,7 @@ function state(c: Conversation): [string, string] {
   if (c.attention) return ["attention", "Action required"];
   if (c.run_done) return ["called", "Scheduled run done"];
   if (c.sleeping) return ["sleeping", "Sleeping"];
+  if (c.reviews && c.status === "idle") return ["idle", "Waiting for comments"];
   return [c.status, { queued: "Queued", starting: "Starting", working: "Working", background: "Background working", idle: "Idle", exited: "Exited" }[c.status]];
 }
 

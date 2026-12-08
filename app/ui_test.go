@@ -2165,3 +2165,33 @@ func TestReviewCommentsInline(t *testing.T) {
 	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
 	p.until(`[...document.querySelectorAll(".tile")].some((t) => t.textContent.includes("Review of Title: Export invoices as"))`)
 }
+
+func TestReviewAgentIsLinkedToItsSession(t *testing.T) {
+	e := newEnv(t)
+	exec.Command("git", "-C", e.work, "init", "-q", "-b", "trunk").Run()
+	id := e.mustKK("new", "claude", "-C", e.work, "Export invoices")
+	e.waitFor("answer", id, turnEnded)
+	other := e.mustKK("new", "claude", "-C", e.work, "Something else")
+	e.waitFor("answer", other, turnEnded)
+	e.post("/api/conversations/"+id+"/review/threads", map[string]any{"path": "a.txt", "side": "new", "line": 1, "text": "Why?"})
+	p := e.openPage(1400, 900)
+	p.until(`[...document.querySelectorAll(".sidebar .tile")].some((t) => t.textContent.includes("Review of"))`)
+	p.until(`document.querySelector(".sidebar .chain-links .leg.review")`)
+	var list struct {
+		Order []string
+		Legs  int
+	}
+	p.eval(`({ order: [...document.querySelectorAll(".sidebar .tile")].map((t) => t.dataset.chain), legs: document.querySelectorAll(".sidebar .chain-links .leg.review").length })`, &list)
+	// The review agent sits right under the session it reviews, joined to it by one line.
+	agent := e.reviewAgents(id)[0].ID
+	if list.Legs != 1 || slices.Index(list.Order, agent) != slices.Index(list.Order, id)+1 {
+		t.Fatalf("the list: %+v, session %s, review agent %s", list, id, agent)
+	}
+	var card string
+	p.eval(fmt.Sprintf(`document.querySelector(".sidebar .tile[data-chain='%s']").className + " | " + document.querySelector(".sidebar .tile[data-chain='%s'] .state").textContent`, agent, agent), &card)
+	if e.waitFor("the review agent's turn end", agent, func(c convView) bool { return c.Status == statusIdle }); strings.Contains(card, "unread") || strings.Contains(card, "yours") {
+		t.Fatalf("the review agent's card asks for the user: %s", card)
+	}
+	p.until(fmt.Sprintf(`document.querySelector(".sidebar .tile[data-chain='%s'] .state").textContent === "Waiting for comments"`, agent))
+	p.shot("review-arrow")
+}

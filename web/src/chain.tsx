@@ -5,7 +5,10 @@ import { time } from "./filter";
 
 // An edge leads from a session to one that follows it, or from a session or subagent to a subagent it started. A chain
 // edge skips when the sessions between them are not in the list.
-type Edge = { from: string; to: string; skip: boolean; agent?: boolean };
+type Edge = { from: string; to: string; skip: boolean; agent?: boolean; review?: boolean };
+
+// The session a card is drawn under with a line: the one it follows in a chain, or the one its review agent reviews.
+const lead = (c?: Conversation) => c?.after || c?.reviews;
 
 // A row is a session's card, or with a set the card of one of its subagents, depth levels below the session's agent.
 export type Row = { id: string; c: Conversation; a?: Subagent; depth: number };
@@ -51,23 +54,25 @@ export function arrange(list: Conversation[], all: Conversation[], unfolded: (c:
   const parent = new Map<string, string>();
   const before = new Map<string, Conversation>();
   for (const c of list) {
-    let p = c.after;
-    for (const seen = new Set<string>(); p && !listed.has(p) && !seen.has(p); p = byId.get(p)?.after) seen.add(p);
+    let p = lead(c);
+    for (const seen = new Set<string>(); p && !listed.has(p) && !seen.has(p); p = lead(byId.get(p))) seen.add(p);
     if (p && listed.has(p)) parent.set(c.id, p);
-    if (p !== c.after && c.after && byId.has(c.after)) before.set(c.id, byId.get(c.after)!);
+    if (p !== lead(c) && lead(c) && byId.has(lead(c)!)) before.set(c.id, byId.get(lead(c)!)!);
   }
   const kids = new Map<string, Conversation[]>();
   const after = new Map<string, Conversation[]>();
   for (const c of all) {
-    if (!c.after) continue;
-    if (parent.get(c.id) === c.after) kids.set(c.after, [...(kids.get(c.after) ?? []), c]);
-    else if (listed.has(c.after) && !listed.has(c.id)) after.set(c.after, [...(after.get(c.after) ?? []), c]);
+    const l = lead(c);
+    if (!l) continue;
+    if (parent.get(c.id) === l) kids.set(l, [...(kids.get(l) ?? []), c]);
+    else if (listed.has(l) && !listed.has(c.id)) after.set(l, [...(after.get(l) ?? []), c]);
   }
   for (const c of list) {
     const p = parent.get(c.id);
-    if (p && p !== c.after) kids.set(p, [...(kids.get(p) ?? []), c]);
+    if (p && p !== lead(c)) kids.set(p, [...(kids.get(p) ?? []), c]);
   }
-  for (const k of [...kids.values(), ...after.values()]) k.sort((a, b) => time(a.created) - time(b.created));
+  // A review agent comes right under its session, before the sessions that follow it.
+  for (const k of [...kids.values(), ...after.values()]) k.sort((a, b) => Number(!a.reviews) - Number(!b.reviews) || time(a.created) - time(b.created));
 
   const order: Row[] = [];
   const edges: Edge[] = [];
@@ -97,7 +102,7 @@ export function arrange(list: Conversation[], all: Conversation[], unfolded: (c:
     const agents = hidden.length && unfolded(c) ? shownAgents(c, true) : kept;
     let outer = branch(c, agents, c.id, 0);
     for (const k of kids.get(c.id) ?? []) {
-      edges.push({ from: c.id, to: k.id, skip: k.after !== c.id });
+      edges.push({ from: c.id, to: k.id, skip: lead(k) !== c.id, review: !!k.reviews });
       outer = Math.max(outer, walk(k));
     }
     if (!kids.has(c.id)) return outer;
@@ -165,13 +170,13 @@ export function ChainLinks({ chains, hot, children }: { chains: Chains; hot?: (i
     const y0 = Math.round(a.bottom - (!agent && chains.lane.has(`${id}>`) ? OUT + STEP : OUT)) + 0.5;
     const yEnd = Math.round(ends[ends.length - 1][1].top + IN) + 0.5;
     const on = hot?.(id);
-    const kind = agent ? " agent" : "";
+    const kind = agent ? " agent" : out.every((e) => e.review) ? " review" : "";
     paths.push(<path key={`t${key}`} class={`trunk${kind}${on ? " on" : ""}`} d={`M${a.right} ${y0}H${x}V${yEnd}`} />);
     paths.push(<rect key={`p${key}`} class={`port${kind}${on ? " on" : ""}`} x={a.right} y={y0 - 1.5} width={3} height={3} />);
     for (const [e, b] of ends) {
       const y = Math.round(b.top + IN) + 0.5;
       const lit = on || hot?.(e.to);
-      const cls = [lit && "on", e.skip && "skip", agent && "agent"].filter(Boolean).join(" ");
+      const cls = [lit && "on", e.skip && "skip", agent && "agent", e.review && "review"].filter(Boolean).join(" ");
       // A lit successor lights its whole way from the predecessor; only its own leg shows the skip.
       if (lit && !on) paths.push(<path key={`w${e.to}`} class="leg on" d={`M${a.right} ${y0}H${x}V${y}`} />);
       paths.push(<path key={`l${e.to}`} class={`leg ${cls}`} d={`M${x} ${y}H${b.right + 5}`} />);
@@ -204,19 +209,20 @@ export function ChainRefs({ chains, id }: { chains: Chains; id: string }) {
   const before = chains.before.get(id);
   const after = chains.after.get(id) ?? [];
   if (!before && !after.length) return null;
+  const word = chains.order.find((r) => r.id === id && !r.a)?.c.reviews ? "Reviews" : "After";
   return (
     <div class="chain-refs">
       {before && (
-        <div class="chain-ref" title={`After ${before.title || "Untitled"}`}>
+        <div class="chain-ref" title={`${word} ${before.title || "Untitled"}`}>
           <i class="icon icon-chain" />
-          <span>After</span>
+          <span>{word}</span>
           <bdi>{before.title || "Untitled"}</bdi>
         </div>
       )}
       {after.map((c) => (
-        <div class="chain-ref" key={c.id} title={`Then ${c.title || "Untitled"}`}>
+        <div class="chain-ref" key={c.id} title={`${c.reviews ? "Reviewed by" : "Then"} ${c.title || "Untitled"}`}>
           <i class="icon icon-chain" />
-          <span>Then</span>
+          <span>{c.reviews ? "Reviewed by" : "Then"}</span>
           <bdi>{c.title || "Untitled"}</bdi>
         </div>
       ))}

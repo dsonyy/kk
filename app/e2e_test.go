@@ -1853,3 +1853,94 @@ func TestReviewComments(t *testing.T) {
 		t.Fatalf("the review agent after the setting changed: %+v", a)
 	}
 }
+
+func TestReviewAgentAndSessionTalk(t *testing.T) {
+	e := newEnv(t)
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", e.work, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "trunk")
+	os.WriteFile(filepath.Join(e.work, "a.txt"), []byte("one\n"), 0o644)
+	git("add", ".")
+	git("commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-C", e.work, "Export invoices")
+	e.waitFor("answer", id, turnEnded)
+	comment := map[string]any{"path": "a.txt", "side": "new", "line": 1, "quote": "one", "text": "Why one?"}
+	e.post("/api/conversations/"+id+"/review/threads", comment)
+	for end := time.Now().Add(10 * time.Second); len(e.reviewAgents(id)) == 0 && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	}
+	agent := e.reviewAgents(id)[0].ID
+	e.waitFor("the review agent's first turn", agent, func(c convView) bool { return c.Status == statusIdle && len(e.threads(id)[0].Messages) == 2 })
+	said := func(c convView, prefix string) string {
+		for _, ev := range c.Events {
+			if ev.Kind == kindUser && strings.HasPrefix(ev.Text, prefix) {
+				return ev.Text
+			}
+		}
+		return ""
+	}
+
+	// The review agent passes a request on to the session, which stays the user's and learns how to answer.
+	e.mustAs(agent, "send", id, "Review comment x on a.txt, line 1: use two.")
+	c := e.waitFor("the request", id, func(c convView) bool { return said(c, "[from your review agent ("+agent+") via kk send - not from the user.") != "" && turnEnded(c) })
+	if got := said(c, "[from your review agent"); !strings.Contains(got, "review reply <comment>") || !strings.HasSuffix(got, "\nReview comment x on a.txt, line 1: use two.") {
+		t.Fatalf("the request as the session got it: %q", got)
+	}
+	if data, _ := os.ReadFile(filepath.Join(e.home, "conversations", id+".yaml")); strings.Contains(string(data), "by_agent") || strings.Contains(string(data), "owner:") {
+		t.Fatalf("a message from its review agent changed whose the session is:\n%s", data)
+	}
+	// The session writes back the same way.
+	e.mustAs(id, "send", agent, "Done, it is two now.")
+	a := e.waitFor("the session's message", agent, func(c convView) bool { return said(c, "[from the session under review ("+id+") via kk send - not from the user]") != "" })
+	if a.WaitingFor != "" {
+		t.Fatalf("the review agent waits for %q", a.WaitingFor)
+	}
+
+	// The next comment starts with what the session changed since the agent's last message.
+	os.WriteFile(filepath.Join(e.work, "a.txt"), []byte("two\n"), 0o644)
+	os.WriteFile(filepath.Join(e.work, "b.txt"), []byte("new\n"), 0o644)
+	comment["text"] = "And now?"
+	e.post("/api/conversations/"+id+"/review/threads", comment)
+	e.waitFor("the changed files", agent, func(c convView) bool {
+		return said(c, "[kk] Since your last message the session under review changed: a.txt, b.txt.\n\n[review comment ") != ""
+	})
+	// Nothing changed since, so the comment after it comes alone.
+	comment["text"] = "Still?"
+	e.post("/api/conversations/"+id+"/review/threads", comment)
+	a = e.waitFor("a third comment", agent, func(c convView) bool { return strings.Contains(fmt.Sprint(c.Events), "Still?") })
+	n := 0
+	for _, ev := range a.Events {
+		if ev.Kind == kindUser && strings.Contains(ev.Text, "Since your last message") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the changed files were named %d times", n)
+	}
+
+	// A file that is not tracked yet is named again when it changes again.
+	os.WriteFile(filepath.Join(e.work, "b.txt"), []byte("newer and longer\n"), 0o644)
+	comment["text"] = "Once more?"
+	e.post("/api/conversations/"+id+"/review/threads", comment)
+	e.waitFor("the changed file", agent, func(c convView) bool {
+		return said(c, "[kk] Since your last message the session under review changed: b.txt.\n\n[review comment ") != ""
+	})
+	if out, _ := exec.Command("git", "-C", e.work, "stash", "list").Output(); len(out) != 0 {
+		t.Fatalf("kk left a stash in the session's repository: %s", out)
+	}
+
+	// A message to a session that exited brings it back.
+	e.mustKK("stop", id)
+	e.waitFor("the session's exit", id, func(c convView) bool { return c.Status == statusExited })
+	e.mustAs(agent, "send", id, "Review comment y: one more thing.")
+	e.waitFor("the session to come back with the request", id, func(c convView) bool {
+		return c.Status == statusIdle && strings.HasSuffix(said(c, "[from your review agent"), "one more thing.") || strings.Count(fmt.Sprint(c.Events), "one more thing.") > 0 && c.Status == statusIdle
+	})
+
+	// Closing the session closes its review agent.
+	e.mustKK("close", id)
+	e.waitFor("the review agent to close", agent, func(c convView) bool { return c.Closed })
+}

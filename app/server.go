@@ -79,6 +79,8 @@ type Server struct {
 	reviews *reviews
 	// reviewPending holds, per review agent, the messages that wait until it takes them.
 	reviewPending map[string][]string
+	// reviewSeen holds, per review agent, the state of its session's files when it got its last message.
+	reviewSeen map[string]snapshot
 }
 
 type convView struct {
@@ -610,6 +612,35 @@ func (s *Server) handleSend(r *http.Request) (any, error) {
 	}
 	if strings.TrimSpace(in.Text) == "" {
 		return nil, fail(400, "text is empty")
+	}
+	// A review agent and the session it reviews write to each other as themselves: the message says where it comes from,
+	// and the session stays whose it was.
+	if caller, ok := s.store.get(r.Header.Get(agentHeader)); ok && (caller.Reviews == c.ID || c.Reviews == caller.ID) {
+		from := fmt.Sprintf("[from the session under review (%s) via kk send - not from the user]", caller.ID)
+		if caller.Reviews == c.ID {
+			from = fmt.Sprintf("[from your review agent (%s) via kk send - not from the user. It passes on what the user asked for in a review comment of kk's Review view. When you have dealt with it, answer under that comment with: %s review reply <comment> <text|->. The answer is shown there as yours, the session's, not as a message from the user, and stays inside kk.]", caller.ID, s.bin)
+		}
+		text := from + "\n" + in.Text
+		switch {
+		case c.Status == statusQueued:
+			return nil, fail(409, "the session is queued and has not started")
+		case !s.alive(c):
+			// One that sleeps or exited comes back with the message, as it does for a comment.
+			resume := s.canResume(c)
+			if !resume {
+				c.Prompt = text
+			}
+			return map[string]bool{"ok": true}, s.launch(&c, resume, text)
+		case !ready(c):
+			return nil, fail(409, "%s is starting or in a dialog, try again in a moment", c.ID)
+		}
+		if err := midRewind(c.ID); err != nil {
+			return nil, err
+		}
+		if err := pasteText(c.Window, text); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
 	}
 	if c.Status == statusQueued {
 		return nil, fail(409, "the session is queued, start it first")

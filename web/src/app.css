@@ -206,6 +206,7 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .chain-links .head.on, .chain-links .port.on { fill: var(--text-strong); }
 /* A line to a subagent is dotted and ends in an open head, apart from the solid line to a session that follows. */
 .chain-links .agent:not(.head, .port) { stroke-dasharray: 1 2; }
+.chain-links .review:not(.head, .port) { stroke-dasharray: 5 2 1 2; }
 .chain-links .head.agent { fill: var(--bg); stroke: var(--text-dim); }
 .chain-links .head.agent.on { fill: var(--bg); stroke: var(--text-strong); }
 .chain-refs { display: flex; flex-direction: column; gap: 1px; min-width: 0; }

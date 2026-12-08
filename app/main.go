@@ -119,7 +119,7 @@ func serve() error {
 		store: store, bin: bin, token: token, settings: loadSettings(store.dir),
 		tails: map[string]*Tail{}, subagents: map[string]*Tail{}, metas: map[string]metaFile{}, peeks: map[string]*peek{}, subs: map[chan string]bool{}, grouping: make(chan string, 4096), asked: map[string]int{},
 		controls: map[string]time.Time{}, raises: map[string]int{}, watches: map[string]*watch{}, alerted: map[string]alertState{}, claims: map[string]time.Time{}, notices: map[string]notice{}, handovers: map[string]string{}, roster: map[string][]string{},
-		reviews: newReviews(store.dir), reviewPending: map[string][]string{}, prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{},
+		reviews: newReviews(store.dir), reviewPending: map[string][]string{}, reviewSeen: map[string]snapshot{}, prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{},
 	}
 	os.Remove(sockPath())
 	unixLn, err := net.Listen("unix", sockPath())
@@ -492,7 +492,11 @@ func runCLI(cmd string, args []string) error {
 			}
 			text = string(data)
 		}
-		return call("POST", "/api/review/reply", map[string]string{"thread": args[1], "text": text}, nil)
+		if err := call("POST", "/api/review/reply", map[string]string{"thread": args[1], "text": text}, nil); err != nil {
+			return err
+		}
+		fmt.Printf("replied under comment %s\n", args[1])
+		return nil
 	case "escalate":
 		if err := need(2); err != nil {
 			return err
