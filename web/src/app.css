@@ -760,7 +760,10 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .review-path .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text); }
 .review-path .mark { flex: none; color: var(--text-dim); }
 .review-editor { flex: 1; min-height: 0; }
-.review-editor .monaco-editor, .review-editor .monaco-editor * { border-radius: 0 !important; }
+.review-editor .monaco-editor, .review-editor .monaco-editor *, .monaco-menu, .monaco-menu *, .context-view, .context-view *, .quick-input-widget, .quick-input-widget *, .monaco-hover, .monaco-hover * { border-radius: 0 !important; }
+.monaco-menu-container, .review-editor .quick-input-widget, .review-editor .monaco-hover { box-shadow: none !important; }
+.monaco-menu-container, .monaco-menu-container .monaco-menu { background: var(--surface) !important; color: var(--text); }
+.monaco-menu-container { border: 1px solid var(--line-strong); }
 .review-empty { margin: 0; padding: 24px var(--gap); color: var(--text-dim); }
 .review-pick { flex: 1; padding: 24px var(--gap); overflow: auto; }
 .review-pick h2 { font-size: 16px; color: var(--text-strong); }

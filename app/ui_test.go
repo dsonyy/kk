@@ -2279,6 +2279,32 @@ func TestReviewScreen(t *testing.T) {
 		t.Fatalf("the two sides: %+v", shape)
 	}
 	p.shot("review")
+	// What the editor brings along is there: the map of the file, the right-click menu, and the two versions in one
+	// column on demand.
+	var has struct{ Minimap, SideBySide, Workers bool }
+	p.eval(`({ minimap: !!document.querySelector(".review-editor .editor.modified .minimap canvas"), sideBySide: !!document.querySelector(".review-editor .monaco-diff-editor.side-by-side") })`, &has)
+	if !has.Minimap || !has.SideBySide {
+		t.Fatalf("the editor's own features: %+v", has)
+	}
+	var at struct{ X, Y float64 }
+	p.eval(`(() => { const r = document.querySelector(".review-editor .editor.modified .view-line").getBoundingClientRect(); return { x: r.x + 40, y: r.y + 8 } })()`, &at)
+	for _, kind := range []string{"mousePressed", "mouseReleased"} {
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "right", "buttons": 2, "clickCount": 1})
+	}
+	p.until(`[...document.querySelectorAll(".monaco-menu .action-label")].some((a) => a.textContent.includes("Command Palette"))`)
+	p.shot("review-menu")
+	var round string
+	p.eval(`getComputedStyle(document.querySelector(".monaco-menu")).borderRadius`, &round)
+	var solid bool
+	p.eval(`(() => { const m = getComputedStyle(document.querySelector(".monaco-menu-container")).backgroundColor.match(/[\d.]+/g); return m.length < 4 || Number(m[3]) === 1; })()`, &solid)
+	if round != "0px" || !solid {
+		t.Fatalf("the editor's menu: corners %s, solid background %v", round, solid)
+	}
+	p.press("Escape", 27, "")
+	p.click(`document.querySelector(".review-head button[aria-label='Inline']")`)
+	p.until(`!document.querySelector(".review-editor .monaco-diff-editor.side-by-side") && document.querySelector(".review-head button[aria-label='Inline']").classList.contains("on")`)
+	p.click(`document.querySelector(".review-head button[aria-label='Inline']")`)
+	p.until(`document.querySelector(".review-editor .monaco-diff-editor.side-by-side")`)
 	// An unchanged file opens too, and a folder opens on a click.
 	p.click(`[...document.querySelectorAll(".review-tree .folder")].find((li) => li.textContent === "auth")`)
 	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent === "login.ts")`)

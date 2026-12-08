@@ -1,10 +1,34 @@
 import "monaco-editor/features/register.all";
 import "monaco-editor/basic-languages/monaco.contribution";
 import * as monaco from "monaco-editor/editor/editor.api";
+import * as ts from "monaco-editor/languages/features/typescript/register";
+import { jsonDefaults } from "monaco-editor/languages/features/json/register";
+import "monaco-editor/languages/features/css/register";
+import "monaco-editor/languages/features/html/register";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
+import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
+import JsonWorker from "monaco-editor/language/json/json.worker?worker";
+import CssWorker from "monaco-editor/language/css/css.worker?worker";
+import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 
-// Monaco computes the differences in a worker. Only the editor's own worker is loaded: no language service runs.
-(self as unknown as { MonacoEnvironment: unknown }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
+// Monaco computes the differences in a worker, and the languages it knows in depth (TypeScript and JavaScript, JSON, CSS,
+// HTML) each run their service in one of their own: hover, go to definition, outline and syntax errors within a file.
+const WORKERS: Record<string, new () => Worker> = {
+  typescript: TsWorker,
+  javascript: TsWorker,
+  json: JsonWorker,
+  css: CssWorker,
+  scss: CssWorker,
+  less: CssWorker,
+  html: HtmlWorker,
+  handlebars: HtmlWorker,
+  razor: HtmlWorker,
+};
+(self as unknown as { MonacoEnvironment: unknown }).MonacoEnvironment = { getWorker: (_: string, label: string) => new (WORKERS[label] ?? EditorWorker)() };
+
+// A file is read alone, without the rest of its project, so what it imports cannot be checked: only its syntax is.
+for (const defaults of [ts.typescriptDefaults, ts.javascriptDefaults]) defaults.setDiagnosticsOptions({ noSemanticValidation: true, noSuggestionDiagnostics: true });
+jsonDefaults.setDiagnosticsOptions({ validate: true, allowComments: true, trailingCommas: "ignore" });
 
 // The colors come from the CSS variables of app.css, as six hex digits, which is what Monaco's themes take.
 function color(name: string): string {
@@ -51,7 +75,29 @@ function theme() {
       "input.border": color("--line-strong"),
       focusBorder: color("--line-strong"),
       "editorCursor.foreground": color("--text-strong"),
-      ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`editorBracketHighlight.foreground${n}`, color("--text-dim")])),
+      ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`editorBracketHighlight.foreground${n}`, color(["--code-number", "--code-keyword", "--code-type"][n % 3])])),
+      "editorBracketPairGuide.activeBackground1": color("--line-strong"),
+      "editorStickyScroll.background": color("--surface"),
+      "editorStickyScrollHover.background": color("--surface-2"),
+      "editorStickyScroll.border": color("--line"),
+      "editorHoverWidget.background": color("--surface"),
+      "editorHoverWidget.border": color("--line-strong"),
+      "editorHoverWidget.foreground": color("--text"),
+      "menu.background": color("--surface"),
+      "menu.foreground": color("--text"),
+      "menu.selectionBackground": color("--surface-2"),
+      "menu.selectionForeground": color("--text-strong"),
+      "menu.separatorBackground": color("--line"),
+      "menu.border": color("--line-strong"),
+      "minimapSlider.background": color("--line"),
+      "minimapSlider.hoverBackground": color("--line-strong"),
+      "minimapSlider.activeBackground": color("--line-strong"),
+      "editorError.foreground": color("--err-text"),
+      "editorWarning.foreground": color("--warn-text"),
+      "peekView.border": color("--line-strong"),
+      "peekViewEditor.background": color("--surface"),
+      "peekViewResult.background": color("--surface"),
+      "peekViewTitle.background": color("--surface-2"),
       "editor.findMatchBackground": color("--diff-add-word"),
       "editor.findMatchHighlightBackground": color("--line-strong"),
       "editor.wordHighlightBackground": color("--line"),
@@ -96,6 +142,10 @@ export type Diff = {
   reveal: (side: Side, line: number) => void;
   // wrap breaks long lines at the edge of each side instead of scrolling them.
   wrap: (on: boolean) => void;
+  // inline shows the two versions in one column, the old lines above the new ones.
+  inline: (on: boolean) => void;
+  // blanks leaves out the changes that are only spaces at the start or end of a line.
+  blanks: (ignore: boolean) => void;
   // state is where the user is in the file shown, and restore brings them back there.
   state: () => unknown;
   restore: (state: unknown) => void;
@@ -119,11 +169,29 @@ export function mount(el: HTMLElement): Diff {
     fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-mono"),
     fontSize: 13,
     roundedSelection: false,
-    stickyScroll: { enabled: false },
     lineDecorationsWidth: 18,
-    bracketPairColorization: { enabled: false },
-    contextmenu: false,
-    minimap: { enabled: false },
+    // What Monaco brings along is on: the map of the file, the lines of the scope pinned at the top, the menu on a
+    // right click, pairs of brackets in colors with their guides, folding, hovers, links and the outline.
+    stickyScroll: { enabled: true },
+    bracketPairColorization: { enabled: true },
+    guides: { indentation: true, bracketPairs: true, highlightActiveIndentation: true },
+    matchBrackets: "always",
+    contextmenu: true,
+    useShadowDOM: false,
+    minimap: { enabled: true, renderCharacters: false, showSlider: "always" },
+    folding: true,
+    showFoldingControls: "mouseover",
+    hover: { enabled: "on" },
+    links: true,
+    colorDecorators: true,
+    occurrencesHighlight: "singleFile",
+    selectionHighlight: true,
+    smoothScrolling: true,
+    mouseWheelZoom: true,
+    renderLineHighlight: "all",
+    renderWhitespace: "selection",
+    diffCodeLens: false,
+    renderMarginRevertIcon: false,
   });
   const sides = { old: editor.getOriginalEditor(), new: editor.getModifiedEditor() };
   // The zones in place, by what they are. One that stays keeps its element in the page, with the text typed into it.
@@ -228,6 +296,12 @@ export function mount(el: HTMLElement): Diff {
     },
     // The place is the first line in view on the new side and how far it is scrolled past, which holds when lines
     // above it change their height.
+    inline(on) {
+      editor.updateOptions({ renderSideBySide: !on });
+    },
+    blanks(ignore) {
+      editor.updateOptions({ ignoreTrimWhitespace: ignore });
+    },
     state() {
       const ed = sides.new;
       const line = ed.getVisibleRanges()[0]?.startLineNumber ?? 1;
