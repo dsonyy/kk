@@ -67,6 +67,10 @@ type turn struct {
 func main() {
 	mode = filepath.Base(os.Args[0])
 	args := os.Args[1:]
+	if mode == "gh" {
+		fakeGH(args)
+		return
+	}
 	if mode == "claude" && len(args) > 0 && args[0] == "-p" {
 		printGroup(args[len(args)-1])
 		return
@@ -116,6 +120,44 @@ func main() {
 			handle(msg)
 		}
 		turnMu.Unlock()
+	}
+}
+
+var reviewComment = regexp.MustCompile(`Answer with: (\S+) review reply (\S+) -`)
+
+// fakeGH imitates the pull request commands of the GitHub CLI over the pull requests in FAKE_HOME/gh.json.
+func fakeGH(args []string) {
+	var prs []map[string]any
+	data, _ := os.ReadFile(filepath.Join(os.Getenv("FAKE_HOME"), "gh.json"))
+	json.Unmarshal(data, &prs)
+	if len(args) < 2 || args[0] != "pr" {
+		os.Exit(1)
+	}
+	find := func(ok func(p map[string]any) bool) []map[string]any {
+		out := []map[string]any{}
+		for _, p := range prs {
+			if ok(p) {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	switch args[1] {
+	case "list":
+		head := args[slices.Index(args, "--head")+1]
+		json.NewEncoder(os.Stdout).Encode(find(func(p map[string]any) bool { return p["headRefName"] == head }))
+	case "view":
+		found := find(func(p map[string]any) bool { return len(args) > 2 && (p["url"] == args[2] || fmt.Sprint(p["number"]) == args[2]) })
+		if len(found) == 0 {
+			fmt.Fprintln(os.Stderr, "no pull requests found")
+			os.Exit(1)
+		}
+		json.NewEncoder(os.Stdout).Encode(found[0])
+	case "create":
+		branch, _ := exec.Command("git", "branch", "--show-current").Output()
+		for _, p := range find(func(p map[string]any) bool { return p["headRefName"] == strings.TrimSpace(string(branch)) }) {
+			fmt.Println(p["url"])
+		}
 	}
 }
 
@@ -679,7 +721,18 @@ func handle(prompt string) {
 	if strings.Contains(prompt, "big") {
 		tokens = 60000
 	}
-	toolCall("ls", "a.txt\nb.txt\n")
+	if m := reviewComment.FindStringSubmatch(prompt); m != nil {
+		// A review agent answers a comment with the command kk names in it.
+		reply := exec.Command(m[1], "review", "reply", m[2], "-")
+		reply.Stdin = strings.NewReader(fmt.Sprintf("answer %d to %s", strings.Count(prompt, "follow-up")+1, m[2]))
+		out, _ := reply.CombinedOutput()
+		toolCall(m[1]+" review reply "+m[2]+" -", string(out))
+	} else if cmd, ok := strings.CutPrefix(prompt, "run: "); ok {
+		out, _ := exec.Command("sh", "-c", cmd).CombinedOutput()
+		toolCall(cmd, string(out))
+	} else {
+		toolCall("ls", "a.txt\nb.txt\n")
+	}
 	hook("PostToolUse", map[string]any{"tool_name": "Bash"})
 	advisor := strings.Contains(prompt, "advisor") && mode == "claude"
 	if strings.Contains(prompt, "subagent") {

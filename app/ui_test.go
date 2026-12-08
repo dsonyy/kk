@@ -1302,7 +1302,9 @@ func TestStarredSessions(t *testing.T) {
 	e.waitFor("answer", plain, turnEnded)
 	queued := e.mustKK("new", "codex", "-C", e.work, "-after", plain, "Queued follow-up")
 	p := e.openPage(1600, 900)
-	card := func(view, id string) string { return fmt.Sprintf(`document.querySelector("%s .tile[data-chain='%s']")`, view, id) }
+	card := func(view, id string) string {
+		return fmt.Sprintf(`document.querySelector("%s .tile[data-chain='%s']")`, view, id)
+	}
 	star := func(view, id string) string { return card(view, id) + `.querySelector(".star")` }
 	shown := func(view string, ids ...string) {
 		t.Helper()
@@ -2100,4 +2102,230 @@ func TestPageKeysMoveBetweenReplyBoxes(t *testing.T) {
 	p.eval(`document.activeElement.blur()`, nil)
 	press("PageUp", 33)
 	focused(a)
+}
+
+func TestChatListsPullRequests(t *testing.T) {
+	e := newEnv(t, "KK_PR_INTERVAL=0s")
+	prs := []map[string]any{fakePR(7, "CSV export endpoint", "OPEN", "export")}
+	cmd := "gh pr create --title x"
+	for n := 20; n < 30; n++ {
+		prs = append(prs, fakePR(n, fmt.Sprintf("Other %d", n), "MERGED", fmt.Sprintf("b%d", n)))
+		cmd += fmt.Sprintf(" && gh pr view %d", n)
+	}
+	e.ghPRs(prs...)
+	exec.Command("git", "-C", e.work, "init", "-q", "-b", "export").Run()
+	id := e.mustKK("new", "claude", "-C", e.work, "run: "+cmd)
+	e.waitFor("pull requests", id, func(c convView) bool { return len(c.PRs) == 11 && c.PRs[10].State == "merged" })
+	p := e.openPage(1400, 900)
+	p.openSession(id)
+	p.until(`document.querySelectorAll(".conv-head .prs .pr").length === 9`)
+	var row struct {
+		Texts []string
+		Hrefs []string
+		Label string
+		Fits  bool
+	}
+	read := `(() => { const prs = [...document.querySelectorAll(".conv-head .prs .pr, .conv-head .prs button")], head = document.querySelector(".conv-head").getBoundingClientRect();
+		return { texts: prs.map((a) => [...a.children].map((s) => s.textContent).join("|") || a.textContent), hrefs: prs.map((a) => a.getAttribute("href") || ""),
+			label: document.querySelector(".conv-head .prs .label").textContent, fits: prs.every((a) => { const r = a.getBoundingClientRect(); return r.left >= head.left && r.right <= head.right; }) }; })()`
+	p.eval(read, &row)
+	if row.Texts[0] != "#7|CSV export endpoint|open" || row.Hrefs[0] != "https://github.com/acme/app/pull/7" || row.Label != "Mentions" {
+		t.Fatalf("the pull request the session works on: %+v", row)
+	}
+	if row.Texts[1] != "#20" || row.Hrefs[8] != "https://github.com/acme/app/pull/27" || row.Texts[9] != "2 more" || !row.Fits {
+		t.Fatalf("the mentioned pull requests: %+v", row)
+	}
+	p.shot("prs")
+	p.click(`document.querySelector(".conv-head .prs button")`)
+	p.until(`document.querySelectorAll(".conv-head .prs .pr").length === 11`)
+	p.eval(read, &row)
+	if row.Texts[10] != "#29" || row.Texts[11] != "Fewer" {
+		t.Fatalf("every mentioned pull request: %+v", row)
+	}
+	// Narrow, the row wraps inside the chat.
+	p.resize(700, 900)
+	p.eval(read, &row)
+	if !row.Fits {
+		t.Fatalf("the row leaves the chat when it is narrow: %+v", row)
+	}
+}
+
+func TestReviewScreen(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	long := strings.Repeat("// filler\n", 80)
+	write(e.work, "src/billing/export.ts", "import { db } from \"../db\";\n\nexport function rows() {\n  return db.all();\n}\n"+long)
+	write(e.work, "src/billing/invoice.ts", "export const invoice = 1;\n")
+	write(e.work, "src/auth/login.ts", "export const login = 1;\n")
+	write(e.work, "README.md", "# App\n")
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	write(c.Dir, "src/billing/export.ts", "import { db } from \"../db\";\nimport { csv } from \"./csv\";\n\nexport function rows() {\n  return csv(db.all());\n}\n"+long+"// the end\n")
+	write(c.Dir, "src/billing/csv.ts", "export const csv = (rows: unknown[]) => rows.join(\",\");\n")
+
+	p := e.openPage(1500, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	p.until(`document.querySelector(".review-tree .file.on")`)
+	var tree []string
+	p.eval(`[...document.querySelectorAll(".review-tree li")].map((li) => li.className.replace(" on", "") + " " + li.textContent)`, &tree)
+	want := []string{"folder changed src", "folder auth", "folder changed billing", "file added csv.tsA", "file modified export.tsM", "file invoice.ts", "file README.md"}
+	if !slices.Equal(tree, want) {
+		t.Fatalf("the project tree: %q", tree)
+	}
+	// The first changed file is open, both versions whole and side by side.
+	lines := func(side string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll(".review-editor .editor.%s .view-line")].map((l) => l.textContent.replaceAll(" ", " ")).join("\n")`, side)
+	}
+	p.until(lines("modified") + `.includes("export const csv")`)
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("export.ts"))`)
+	p.until(lines("original") + `.includes("return db.all();") && ` + lines("modified") + `.includes("return csv(db.all());")`)
+	// The language of a file is loaded when it is first shown, and colors its text a moment later.
+	p.until(`new Set([...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].map((s) => getComputedStyle(s).color)).size > 2`)
+	var shape struct {
+		Left, Right, Width float64
+		Colored            bool
+		Folded             int
+		Path               string
+	}
+	p.eval(`(() => { const box = (s) => document.querySelector(".review-editor .editor." + s).getBoundingClientRect(), l = box("original"), r = box("modified");
+		const colors = new Set([...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].map((s) => getComputedStyle(s).color));
+		return { left: l.width, right: r.width, width: document.querySelector(".review-editor").getBoundingClientRect().width, colored: colors.size > 2,
+			folded: document.querySelectorAll(".review-editor .diff-hidden-lines").length, path: document.querySelector(".review-path").textContent }; })()`, &shape)
+	if shape.Left < 300 || shape.Right < 300 || shape.Left+shape.Right > shape.Width+1 || !shape.Colored || shape.Folded != 0 || shape.Path != "src/billing/export.tsmodified" {
+		t.Fatalf("the two sides: %+v", shape)
+	}
+	p.shot("review")
+	// An unchanged file opens too, and a folder opens on a click.
+	p.click(`[...document.querySelectorAll(".review-tree .folder")].find((li) => li.textContent === "auth")`)
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent === "login.ts")`)
+	p.until(lines("original") + `.includes("export const login") && ` + lines("modified") + `.includes("export const login")`)
+	// The address keeps the session, so a reload stays on its review.
+	p.call("Page.reload", nil)
+	p.until(`document.querySelector(".review-head h1")?.textContent === "Title: Export invoices as" && document.querySelector(".review-tree .file.on")`)
+	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .feed") && !document.querySelector(".review")`, id))
+}
+
+func TestReviewCommentsInline(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	os.WriteFile(filepath.Join(e.work, "export.ts"), []byte("export function rows() {\n  return db.all();\n}\n"+strings.Repeat("// filler\n", 30)), 0o644)
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	os.WriteFile(filepath.Join(c.Dir, "export.ts"), []byte("export function rows() {\n  return streamed(db.all());\n}\n"+strings.Repeat("// filler\n", 30)), 0o644)
+
+	p := e.openPage(1500, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	word := `[...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].find((s) => s.textContent.includes("streamed"))`
+	p.until(word + ` && document.querySelector(".review-editor .editor.modified .line-insert")`)
+	// A double click selects a word, and the selection offers a comment.
+	var at struct{ X, Y float64 }
+	p.eval(`(() => { const r = `+word+`.getBoundingClientRect(); return { x: r.x + 12, y: r.y + r.height / 2 } })()`, &at)
+	for clicks := 1; clicks <= 2; clicks++ {
+		for _, kind := range []string{"mousePressed", "mouseReleased"} {
+			p.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "left", "buttons": 1, "clickCount": clicks})
+		}
+	}
+	p.tap(`document.querySelector(".review-pick-button button")`)
+	p.until(`document.activeElement === document.querySelector(".review-zone textarea")`)
+	p.call("Input.insertText", map[string]any{"text": "Why streamed?"})
+	p.shot("review-draft")
+	p.tap(`document.querySelector(".review-zone button[aria-label='Comment']")`)
+	p.until(`document.querySelector(".review-thread .said.review")`)
+	var thread struct {
+		Said    []string
+		Top     float64
+		LineTop float64
+		Left    float64
+		Editor  struct{ Left, Right float64 }
+		Right   float64
+		List    string
+	}
+	read := `(() => { const t = document.querySelector(".review-thread").getBoundingClientRect(), ed = document.querySelector(".review-editor .editor.modified").getBoundingClientRect();
+		const line = [...document.querySelectorAll(".review-editor .editor.modified .view-line")].find((l) => l.textContent.includes("streamed")).getBoundingClientRect();
+		return { said: [...document.querySelectorAll(".review-thread .said")].map((s) => s.className + ": " + s.querySelector(".md").textContent.trim()), top: t.top, lineTop: line.bottom, left: t.left, right: t.right,
+			editor: { left: ed.left, right: ed.right }, list: document.querySelector(".review-threads li").textContent }; })()`
+	p.eval(read, &thread)
+	threads := e.threads(id)
+	if len(thread.Said) != 2 || thread.Said[0] != "said user: Why streamed?" || thread.Said[1] != "said review: answer 1 to "+threads[0].ID {
+		t.Fatalf("the thread: %+v", thread)
+	}
+	if threads[0].Path != "export.ts" || threads[0].Side != "new" || threads[0].Line != 2 || threads[0].Quote != "streamed" {
+		t.Fatalf("where the comment is: %+v", threads[0])
+	}
+	// The thread sits right under its line, inside the side it was written on.
+	if thread.Top < thread.LineTop-1 || thread.Top > thread.LineTop+12 || thread.Left < thread.Editor.Left || thread.Right > thread.Editor.Right || thread.List != "export.ts:2Why streamed?answered" {
+		t.Fatalf("where the thread is drawn: %+v", thread)
+	}
+	p.shot("review-thread")
+
+	// A reply goes to the same thread, and resolving folds it.
+	p.tap(`document.querySelector(".review-thread textarea")`)
+	p.call("Input.insertText", map[string]any{"text": "And how large?"})
+	p.tap(`document.querySelector(".review-thread button[aria-label='Reply']")`)
+	p.until(`document.querySelectorAll(".review-thread .said").length === 4`)
+	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
+	p.until(`document.querySelector(".conv-head button[aria-label='Review']")?.dataset.count === "1"`)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	p.until(`document.querySelectorAll(".review-thread .said").length === 4`)
+	p.tap(`document.querySelector(".review-thread button[aria-label='Resolve']")`)
+	p.until(`document.querySelector(".review-thread.resolved") && document.querySelector(".review-threads li.resolved")`)
+	// The review agent is a session of its own in the list.
+	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
+	p.until(`[...document.querySelectorAll(".tile")].some((t) => t.textContent.includes("Review of Title: Export invoices as"))`)
+}
+
+func TestReviewAgentIsLinkedToItsSession(t *testing.T) {
+	e := newEnv(t)
+	exec.Command("git", "-C", e.work, "init", "-q", "-b", "trunk").Run()
+	id := e.mustKK("new", "claude", "-C", e.work, "Export invoices")
+	e.waitFor("answer", id, turnEnded)
+	other := e.mustKK("new", "claude", "-C", e.work, "Something else")
+	e.waitFor("answer", other, turnEnded)
+	e.post("/api/conversations/"+id+"/review/threads", map[string]any{"path": "a.txt", "side": "new", "line": 1, "text": "Why?"})
+	p := e.openPage(1400, 900)
+	p.until(`[...document.querySelectorAll(".sidebar .tile")].some((t) => t.textContent.includes("Review of"))`)
+	p.until(`document.querySelector(".sidebar .chain-links .leg.review")`)
+	var list struct {
+		Order []string
+		Legs  int
+	}
+	p.eval(`({ order: [...document.querySelectorAll(".sidebar .tile")].map((t) => t.dataset.chain), legs: document.querySelectorAll(".sidebar .chain-links .leg.review").length })`, &list)
+	// The review agent sits right under the session it reviews, joined to it by one line.
+	agent := e.reviewAgents(id)[0].ID
+	if list.Legs != 1 || slices.Index(list.Order, agent) != slices.Index(list.Order, id)+1 {
+		t.Fatalf("the list: %+v, session %s, review agent %s", list, id, agent)
+	}
+	var card string
+	p.eval(fmt.Sprintf(`document.querySelector(".sidebar .tile[data-chain='%s']").className + " | " + document.querySelector(".sidebar .tile[data-chain='%s'] .state").textContent`, agent, agent), &card)
+	if e.waitFor("the review agent's turn end", agent, func(c convView) bool { return c.Status == statusIdle }); strings.Contains(card, "unread") || strings.Contains(card, "yours") {
+		t.Fatalf("the review agent's card asks for the user: %s", card)
+	}
+	p.until(fmt.Sprintf(`document.querySelector(".sidebar .tile[data-chain='%s'] .state").textContent === "Waiting for comments"`, agent))
+	p.shot("review-arrow")
 }

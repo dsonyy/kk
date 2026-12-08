@@ -39,6 +39,18 @@
   --series-1: #9a9a9a;
   --series-2: #5e5e5e;
   --series-3: #3a3a3a;
+  --code-comment: #6f6f6f;
+  --code-keyword: #b794f6;
+  --code-string: #9fd6a6;
+  --code-number: #f0b877;
+  --code-type: #7fc4d9;
+  --diff-add-bg: #12301a;
+  --diff-add-word: #1f5a2e;
+  --diff-add-text: #7fd18b;
+  --diff-del-bg: #3a1414;
+  --diff-del-word: #6b2222;
+  --diff-del-text: #ff7a70;
+  --diff-mod-text: #f0b877;
   --gap: 12px;
   --font-ui: system-ui, "Noto Sans", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "JetBrains Mono", Hack, "DejaVu Sans Mono", "SF Mono", Menlo, Consolas, monospace;
@@ -195,6 +207,7 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .chain-links .head.on, .chain-links .port.on { fill: var(--text-strong); }
 /* A line to a subagent is dotted and ends in an open head, apart from the solid line to a session that follows. */
 .chain-links .agent:not(.head, .port) { stroke-dasharray: 1 2; }
+.chain-links .review:not(.head, .port) { stroke-dasharray: 5 2 1 2; }
 .chain-links .head.agent { fill: var(--bg); stroke: var(--text-dim); }
 .chain-links .head.agent.on { fill: var(--bg); stroke: var(--text-strong); }
 .chain-refs { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
@@ -346,9 +359,18 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .conv-head .dir, .conv-head .branch { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 60px; font-size: 12px; }
 .conv-head .dir .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
 .conv-head .dir .icon { flex: none; width: 12px; height: 12px; }
+.conv-head .prs { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; font-size: 12px; }
+.prs .label { margin-left: 4px; color: var(--text-dim); }
+.pr { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 1px 6px; border: 1px solid var(--line); color: var(--text); text-decoration: none; cursor: pointer; }
+.pr:hover { border-color: var(--line-strong); color: var(--text-strong); }
+.pr .mono { font-size: 12px; }
+.pr .name { min-width: 0; max-width: 32em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr .state, .pr.mention { color: var(--text-dim); }
+.pr.mention:hover { color: var(--text-strong); }
 .modes { display: flex; }
 .modes button + button { margin-left: -1px; }
 .modes button.on { background: var(--surface-2); border-color: var(--text-strong); color: var(--text-strong); position: relative; }
+.conv-head .actions > button[data-count]::after { content: attr(data-count); margin-left: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .modes button[data-count]::after { content: attr(data-count); margin-left: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .conv-head .actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .status { color: var(--text-strong); }
@@ -701,3 +723,70 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .stats-table th, .stats-table td { padding: 4px 8px 4px 0; white-space: nowrap; text-align: right; border-bottom: 1px solid var(--line); }
 .stats-table th:first-child { text-align: left; }
 .stats-table thead th { color: var(--text-dim); font-weight: normal; }
+
+.review { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.review-head { flex: none; display: flex; align-items: center; gap: var(--gap); padding: 8px var(--gap); border-bottom: 1px solid var(--line); }
+.review-head h1 { flex: 1 1 8em; min-width: 0; font-size: 16px; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-head .field { flex: 0 1 auto; display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; margin: 0; color: var(--text-dim); font-size: 12px; }
+.review-head .field select { min-width: 0; max-width: 32em; padding: 1px 6px; font-size: 12px; }
+.review-head .count { flex: none; color: var(--text-dim); font-size: 12px; }
+.review-body { flex: 1; min-height: 0; display: flex; }
+.review-body[hidden] { display: none; }
+.review-side { flex: 0 0 280px; min-width: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
+.review-threads { flex: none; max-height: 30%; margin: 0; padding: 6px 0; overflow: auto; list-style: none; border-bottom: 1px solid var(--line); font-size: 12px; }
+.review-threads li { display: flex; align-items: baseline; gap: 8px; padding: 2px 8px; color: var(--text); cursor: pointer; white-space: nowrap; }
+.review-threads li:hover { background: var(--surface); color: var(--text-strong); }
+.review-threads .where { flex: none; font-size: 11px; color: var(--text-dim); }
+.review-threads .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.review-threads .state { flex: none; color: var(--text-dim); font-size: 11px; }
+.review-threads .resolved .name { color: var(--text-dim); text-decoration: line-through; }
+.review-tree { flex: 1; min-height: 0; margin: 0; padding: 6px 0; overflow: auto; list-style: none; font-size: 12px; }
+.review-tree .comments { flex: none; min-width: 14px; padding: 0 3px; border: 1px solid var(--line-strong); color: var(--text); font-size: 10px; text-align: center; }
+.review-zone { z-index: 5; padding: 4px 0 6px; font-family: var(--font-ui); }
+.review-thread { border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font-size: 13px; }
+.review-thread .said { padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.review-thread .said.user { background: var(--surface-2); }
+.review-thread .who { display: flex; gap: 8px; font-size: 11px; color: var(--text-dim); }
+.review-thread .who b { color: var(--text-strong); font-weight: 600; }
+.review-thread .md { white-space: normal; }
+.review-thread .md > :first-child { margin-top: 2px; }
+.review-thread .md > :last-child { margin-bottom: 0; }
+.review-thread .note { margin: 0; padding: 4px 10px; color: var(--text-dim); font-size: 12px; border-bottom: 1px solid var(--line); }
+.review-thread .row, .review-compose .row { display: flex; justify-content: flex-end; gap: 6px; padding: 0 10px 8px; }
+.review-thread.resolved { display: flex; align-items: center; gap: 10px; padding: 3px 10px; color: var(--text-dim); font-size: 12px; }
+.review-thread.resolved .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: line-through; }
+.review-compose { padding: 8px 10px 0; }
+.review-zone > .review-compose { border: 1px solid var(--line-strong); background: var(--surface); }
+.review-compose textarea { margin-bottom: 6px; font-size: 13px; resize: vertical; }
+.review-compose .row { padding: 0 0 8px; }
+.review-loose { padding: var(--gap); overflow: auto; max-width: 60em; }
+.review-loose .review-thread { margin-bottom: 8px; }
+.review-pick-button { z-index: 6; padding-bottom: 2px; }
+.review-tree li { display: flex; align-items: center; gap: 6px; padding: 1px 8px 1px 6px; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
+.review-tree li:hover { background: var(--surface); color: var(--text); }
+.review-tree li.on { background: var(--surface-2); color: var(--text-strong); }
+.review-tree .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.review-tree .folder .icon-chevron { flex: none; width: 9px; height: 9px; }
+.review-tree .folder[aria-expanded="true"] .icon-chevron { transform: rotate(90deg); }
+.review-tree .folder.changed, .review-tree .file.modified, .review-tree .file.added { color: var(--text-strong); }
+.review-tree .folder .dot { flex: none; width: 6px; height: 6px; background: var(--diff-mod-text); }
+.review-tree .file.deleted .name { text-decoration: line-through; }
+.review-tree .mark { flex: none; font-family: var(--font-mono); font-size: 11px; }
+.review-tree .modified .mark, .review-path .mark.modified { color: var(--diff-mod-text); }
+.review-tree .added .mark, .review-path .mark.added { color: var(--diff-add-text); }
+.review-tree .deleted .mark, .review-path .mark.deleted { color: var(--diff-del-text); }
+.review-file { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.review-path { flex: none; display: flex; align-items: baseline; gap: 10px; min-height: 27px; padding: 4px var(--gap); border-bottom: 1px solid var(--line); font-size: 12px; }
+.review-path .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text); }
+.review-path .mark { flex: none; color: var(--text-dim); }
+.review-editor { flex: 1; min-height: 0; }
+.review-editor .monaco-editor, .review-editor .monaco-editor * { border-radius: 0 !important; }
+.review-empty { margin: 0; padding: 24px var(--gap); color: var(--text-dim); }
+.review-pick { flex: 1; padding: 24px var(--gap); overflow: auto; }
+.review-pick h2 { font-size: 16px; color: var(--text-strong); }
+.review-pick p { color: var(--text-dim); }
+.review-pick ul { margin: 12px 0 0; padding: 0; list-style: none; max-width: 60em; }
+.review-pick a { display: flex; align-items: baseline; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); margin-top: -1px; cursor: pointer; }
+.review-pick a:hover { border-color: var(--line-strong); color: var(--text-strong); position: relative; }
+.review-pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-pick .mono { font-size: 12px; color: var(--text-dim); }

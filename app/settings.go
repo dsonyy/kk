@@ -27,6 +27,9 @@ type Settings struct {
 	StartTimeoutSeconds int      `yaml:"start_timeout_seconds" json:"start_timeout_seconds"`
 	CompactAfterMinutes int      `yaml:"compact_after_minutes" json:"compact_after_minutes"`
 	CompactTokens       int      `yaml:"compact_tokens" json:"compact_tokens"`
+	// ReviewHarness and ReviewModel are the program and the model of the agents that answer review comments.
+	ReviewHarness string `yaml:"review_harness" json:"review_harness"`
+	ReviewModel   string `yaml:"review_model" json:"review_model"`
 	// Notifications tells the user when a session waits for them or a konduktor wrote to them.
 	Notifications bool `yaml:"notifications" json:"notifications"`
 
@@ -47,7 +50,7 @@ func settingsPath(dir string) string { return filepath.Join(dir, "settings.yaml"
 func loadSettings(dir string) Settings {
 	h, _ := os.UserHomeDir()
 	st := Settings{
-		Addr: "127.0.0.1:7420", Coordinator: true, Notifications: true, Source: filepath.Join(h, "repos", "kk"), SkillDirs: []string{},
+		Addr: "127.0.0.1:7420", Coordinator: true, ReviewHarness: "claude", ReviewModel: "opus", Notifications: true, Source: filepath.Join(h, "repos", "kk"), SkillDirs: []string{},
 		StartTimeoutSeconds: 20, CompactAfterMinutes: 55, CompactTokens: 50_000,
 	}
 	if data, err := os.ReadFile(settingsPath(dir)); err == nil {
@@ -164,6 +167,9 @@ func (s *Server) handleSaveSettings(r *http.Request) (any, error) {
 	claude, _ := findHarness("claude")
 	if !slices.Contains(claude.Models, st.CoordinatorModel) {
 		return nil, fail(400, "unknown konduktor model %q", st.CoordinatorModel)
+	}
+	if h, ok := findHarness(st.ReviewHarness); !ok || !slices.Contains(h.Models, st.ReviewModel) {
+		return nil, fail(400, "unknown review agent program or model %q %q", st.ReviewHarness, st.ReviewModel)
 	}
 	dirs := []string{}
 	for _, d := range st.SkillDirs {

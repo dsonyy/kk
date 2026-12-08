@@ -58,6 +58,15 @@ export type Conversation = {
   // A scheduled run finished and the user has not seen it yet.
   run_done: boolean;
   context_tokens: number;
+  // The agent's directory lies in a git checkout, so its changes can be reviewed.
+  reviewable: boolean;
+  // The session whose review comments this agent answers.
+  reviews?: string;
+  // The comments of the session's review that are not resolved, and a number that changes with every change of them.
+  review_open: number;
+  review_rev: number;
+  // The pull requests the agent works on, then the ones it only mentions.
+  prs?: PullRequest[];
   // What the models used over every transcript of the conversation; null for a harness that does not report it.
   usage: Usage | null;
   unread: boolean;
@@ -74,6 +83,9 @@ export type Conversation = {
   // Set when this is a subagent, which is shown read only.
   subagent?: Subagent;
 };
+
+// A pull request of a session. State is open, draft, merged or closed, and empty until GitHub was asked.
+export type PullRequest = { url: string; repo: string; number: number; title: string; state: string; branch?: string; mention: boolean };
 
 // A subagent of a session. Its id is the session's id and the subagent's, joined by a colon; parent is the id of the
 // subagent that started it, empty when the session's agent did. Its usage is part of the session's.
@@ -112,6 +124,8 @@ export type Settings = {
   coordinator_model: string;
   coordinator_prompt: string;
   worker_prompt: string;
+  review_harness: string;
+  review_model: string;
   source: string;
   start_timeout_seconds: number;
   compact_after_minutes: number;

@@ -16,13 +16,16 @@ Design and plan: `~/brain/projects/kk/`.
 - Never write to agent configuration (`~/.claude.json`, `~/.claude/settings.json`, `~/.codex/config.toml`). Hooks are passed per run with `--settings` and `-c`.
 - Never store kk state outside `~/.kk`. State files are YAML; the only JSON file is `~/.kk/hooks/claude.json`, because Claude Code requires it.
 - Never log message contents, prompts, titles, group names, hook payloads, tokens or keys. Log events and metadata with `log.Printf`, one line each, only when something happens. The log is plain text in `~/.kk/kk.log`, which keeps its newer half past 1 MB.
-- Never copy agent messages into `~/.kk`. The agents' transcripts are the source.
+- Never copy agent messages into `~/.kk`. The agents' transcripts are the source. The one exception is what an agent hands to kk through a command: the reason of `kk escalate`, and a reply to a review comment (`kk review reply`), which is saved with the comment in `~/.kk/reviews`.
 
 ## Layout
 
 - `app/` - Go server and CLI in one binary. No arguments: server. Arguments: client over `~/.kk/kk.sock`.
 - `app/harness.go` - how each agent is started and resumed. `app/transcript.go` - transcript parsers into one event model.
 - `app/usage.go` - token usage and cost per harness, with list price tables taken from the vendors' pricing pages. Cursor CLI reports no usage. Counts and cost per transcript file go into the conversation's YAML; the Stats tab reads them through `/api/activity`.
+- `app/prs.go` - the pull requests of a session: read from its `gh pr` commands, its pushed branches and its worktree's branch, reported by the agent with `kk pr`, and completed by the GitHub CLI.
+- `app/review.go` - the Review view's data: the whole project of a session with what changed, and both sides of a file, read with git. `web/src/diff.ts` holds Monaco, loaded only when Review opens.
+- `app/comments.go` - the comments of a review, saved per session in `~/.kk/reviews`, and the review agent: a session of its own that kk starts on the first comment and that answers with `kk review reply`. Its program and model are a setting. It and its session write to each other with `kk send`, which marks the message and leaves the session's owner alone; a comment tells it which files the session changed since its last message.
 - `app/rewind.go` - how each harness goes back to an earlier message. It drives the harness's own rewind in the terminal and checks the screen at each step.
 - `app/testdata/fakeagent` - fake `claude`, `codex` and `cursor-agent` for the end-to-end tests. Keep it in step with the real formats; `testdata/*.jsonl` are trimmed real transcripts.
 - `web/` - Vite, TypeScript and Preact, built into `web/dist` and embedded.

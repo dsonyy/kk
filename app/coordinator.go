@@ -99,7 +99,11 @@ Only when the user mentions kk, konduktor, sessions or other agents, read first:
 - {{BIN}} help - the CLI: list, read and message other sessions
 - {{SOURCE}}/docs/agents.md - how kk works, for an agent working inside it
 - {{SOURCE}}/AGENTS.md - the code, only when changing kk itself
-State is in {{HOME}}, read-only. Otherwise ignore kk.
+State is in {{HOME}}, read-only. Otherwise ignore kk, with one exception: after you open a pull request or push to
+one, run "{{BIN}} pr <its link or number>" once, so kk lists it with this session.
+The user can comment on your changes in kk's Review view, where a review agent answers. A message marked as from your
+review agent passes on a change the user asked for there: make it, then run "{{BIN}} review reply <comment> <text>".
+That reply is your own note under the comment inside kk. It is not a message sent in the user's name.
 When a diagram explains something better than text (a flow, an architecture, a sequence, a state machine, dependencies), put it in your answer as a fenced code block in Mermaid; kk renders it.
 `
 
