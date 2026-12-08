@@ -1132,7 +1132,6 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
   const images = useMemo(() => media(c.events), [c.events]);
   const diagrams = useDrawings(c.events);
   const view = (chosen === "terminal" && (c.closed || sub)) || (chosen === "diagrams" && !diagrams.length) ? "chat" : chosen;
-  const [confirmClose, setConfirmClose] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const screen = useScreen(c.id, !!c.attention);
@@ -1214,12 +1213,6 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (!confirmClose) return;
-    const t = setTimeout(() => setConfirmClose(false), 3000);
-    return () => clearTimeout(t);
-  }, [confirmClose]);
-
   const exited = c.status === "exited";
   const queued = c.status === "queued" && !c.closed;
   const users = c.users + c.queued.length;
@@ -1248,13 +1241,11 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
     }
   };
   const resume = () => act(async () => (await api("POST", `/api/conversations/${c.id}/resume`, {}), reload()));
-  const close = () => {
-    if (!confirmClose) return setConfirmClose(true);
+  const close = () =>
     act(async () => {
       await api("POST", `/api/conversations/${c.id}/close`, {});
       onHide?.();
     });
-  };
   const Tag = side ? "div" : "main";
   return (
     <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`}>
@@ -1273,6 +1264,22 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
           )}
           {!side && !sub && <Star c={c} />}
           {head ?? (side || sub ? <h1>{side ? "konduktor" : c.title || "Untitled"}</h1> : <Title c={c} />)}
+          {onHide && (
+            <button type="button" class="head-window" aria-label="Hide" title="Hide this panel, the agent keeps running" onClick={onHide}>
+              <Icon name="minimize" />
+            </button>
+          )}
+          {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
+            <button
+              type="button"
+              class="head-window"
+              aria-label="Close"
+              title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
+              onClick={close}
+            >
+              <Icon name="close" />
+            </button>
+          )}
           {sub && (
             <a class="subagent-of" title="Open the session that started this subagent" onClick={() => onShow?.(sub.of)}>
               <Icon name="agent" />
@@ -1317,18 +1324,6 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
                 )}
               </div>
             )}
-            <div class="button-row">
-              {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
-                <Button
-                  label={confirmClose ? "Confirm close" : "Close"}
-                  icon="close"
-                  class="small danger"
-                  title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
-                  onClick={close}
-                />
-              )}
-              {onHide && <Button label="Hide" icon="hide" class="small" title="Hide this panel, the agent keeps running" onClick={onHide} />}
-            </div>
           </div>
           <div class="meta">
             {sub ? (

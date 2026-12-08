@@ -2336,7 +2336,7 @@ func TestSessionHeadGroupsRows(t *testing.T) {
 	p := e.openPage(1400, 800)
 	id := e.mustKK("new", "claude", "-C", e.work, "hello")
 	p.openSession(id)
-	p.until(`[...document.querySelectorAll(".conv-head .actions button")].some((b) => b.textContent.includes("Close"))`)
+	p.until(`document.querySelector(".conv-head button[aria-label='Close']")`)
 	var rows []struct {
 		Left, Top float64
 		Labels    []string
@@ -2347,17 +2347,27 @@ func TestSessionHeadGroupsRows(t *testing.T) {
 		return { left: r.left, top: tops.size === 1 ? r.top : -1, labels: [...g.querySelectorAll("button")].map((b) => b.textContent.trim()) };
 	})`, &rows)
 	p.shot("session-head")
-	if len(rows) != 3 {
-		t.Fatalf("want views, controls and panel in three rows, got %+v", rows)
+	if len(rows) != 2 {
+		t.Fatalf("want views and controls in two rows, got %+v", rows)
 	}
 	for i, r := range rows {
 		if r.Top < 0 || r.Left != rows[0].Left || (i > 0 && r.Top <= rows[i-1].Top) {
 			t.Fatalf("rows are not stacked and aligned to the left: %+v", rows)
 		}
 	}
-	var red bool
-	p.eval(`(() => { const b = [...document.querySelectorAll(".conv-head .actions button")].find((b) => b.textContent.includes("Close")); return getComputedStyle(b).color !== getComputedStyle(b.previousElementSibling || document.body).color })()`, &red)
-	if !red {
-		t.Fatal("Close is not red")
+	// Hide and close sit at the top right like a window's buttons, and one click on close closes the session.
+	var corner struct {
+		Labels      []string
+		Right, Head float64
+		Top, Title  float64
 	}
+	p.eval(`(() => {
+		const head = document.querySelector(".conv-head"), bs = [...head.querySelectorAll(".head-window")], last = bs.at(-1).getBoundingClientRect();
+		return { labels: bs.map((b) => b.ariaLabel), right: last.right, head: head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight), top: last.top, title: head.querySelector("h1").getBoundingClientRect().bottom };
+	})()`, &corner)
+	if !slices.Equal(corner.Labels, []string{"Hide", "Close"}) || corner.Head-corner.Right > 6 || corner.Top > corner.Title {
+		t.Fatalf("hide and close are not at the top right: %+v", corner)
+	}
+	p.click(`document.querySelector(".conv-head button[aria-label='Close']")`)
+	e.waitFor("the session closed", id, func(c convView) bool { return c.Closed })
 }

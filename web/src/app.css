@@ -94,7 +94,7 @@ u.mnemonic { text-decoration: underline; text-decoration-color: var(--text-dim);
 .icon-think { mask-image: url("/icons/think.svg"); }
 .icon-send { mask-image: url("/icons/send.svg"); }
 .icon-close { mask-image: url("/icons/close.svg"); }
-.icon-hide { mask-image: url("/icons/hide.svg"); }
+.icon-minimize { mask-image: url("/icons/minimize.svg"); }
 .icon-play { mask-image: url("/icons/play.svg"); }
 .icon-folder { mask-image: url("/icons/folder.svg"); }
 .icon-alert { mask-image: url("/icons/alert.svg"); }
@@ -376,8 +376,10 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .conv-head .actions { flex: 0 0 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .conv-head .actions > * { display: flex; flex-wrap: wrap; gap: 6px; }
 .conv-head .actions > .button-row:empty { display: none; }
-button.danger { border-color: var(--err-line); color: var(--err-text); }
-button.danger:hover { background: var(--err-bg); border-color: var(--err-text); color: var(--err-text); }
+.conv-head .head-window { flex: none; align-self: center; display: flex; padding: 4px; border-color: transparent; background: none; color: var(--text-dim); }
+.conv-head .head-window + .head-window { margin-left: calc(2px - var(--gap)); }
+.conv-head .head-window:hover, .conv-head .head-window:focus-visible { border-color: var(--line-strong); color: var(--text-strong); }
+.conv-head .head-window .icon { width: 12px; height: 12px; }
 .status { color: var(--text-strong); }
 .status.conductor { color: var(--text); }
 .status.attention { color: var(--warn-text); }
