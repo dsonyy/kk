@@ -736,6 +736,7 @@ func TestMessageImages(t *testing.T) {
 		Open, OnClose, Inside bool
 		Src, Focus, Konduktor string
 		Width, Height         float64
+		Fit                   string
 	}
 	read := func() (got viewer) {
 		t.Helper()
@@ -743,7 +744,7 @@ func TestMessageImages(t *testing.T) {
 			const d = document.querySelector("dialog.viewer"), a = document.activeElement
 			const img = d?.querySelector("img"), box = img?.getBoundingClientRect()
 			return { open: !!d?.open, onClose: a?.getAttribute("aria-label") === "Close" && !!d?.contains(a), inside: a === document.body || !!d?.contains(a),
-				src: img?.getAttribute("src") ?? "", focus: a?.querySelector?.("img")?.alt ?? "", width: box?.width ?? 0, height: box?.height ?? 0,
+				src: img?.getAttribute("src") ?? "", focus: a?.querySelector?.("img")?.alt ?? "", width: box?.width ?? 0, height: box?.height ?? 0, fit: img ? getComputedStyle(img).objectFit : "",
 				konduktor: document.querySelector(".konduktor-toggle").getAttribute("aria-pressed") }
 		})()`, &got)
 		return got
@@ -768,7 +769,7 @@ func TestMessageImages(t *testing.T) {
 			t.Errorf("%s opened from the keyboard: %+v", alt, got)
 		}
 		// Large: as big as the screen allows, with its shape kept.
-		if got.Height < 700 || math.Abs(got.Width/got.Height-1.5) > 0.01 {
+		if got.Height < 700 || got.Width < 1500 || got.Fit != "contain" {
 			t.Errorf("%s is not shown large: %+v", alt, got)
 		}
 		for range 3 {
