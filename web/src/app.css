@@ -142,6 +142,8 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .tabs .tab-close { flex: none; display: flex; padding: 2px; border-color: transparent; background: none; color: var(--text-dim); }
 .tabs .tab-close .icon { width: 10px; height: 10px; }
 .tabs .tab-close:hover, .tabs .tab-close:focus-visible { border-color: var(--line-strong); color: var(--text-strong); }
+.tabs .tab[data-n]::before { content: attr(data-n); margin-right: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.tabs .tab.dir:has(.tab-close)::before { margin-right: 0; }
 .tabs .tab.global { order: 1; border: 1px solid var(--line); border-right: 0; }
 .tabs .more { flex: none; display: flex; }
 .tabs .more-tab { display: flex; align-items: center; gap: 6px; }

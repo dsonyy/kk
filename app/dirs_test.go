@@ -155,6 +155,19 @@ func TestDirectoryTabs(t *testing.T) {
 		t.Fatalf("the key typed into the composer: %q", got)
 	}
 
+	// The top tabs are numbered in order, and a digit pressed outside a text box opens its tab.
+	var numbers []string
+	p.eval(`[...document.querySelectorAll("nav.tabs .tab[data-n]")].map((a) => a.dataset.n + " " + a.textContent.trim())`, &numbers)
+	if want := []string{"1 All", "2 alpha", "3 beta", "4 gamma", "5 Logs", "6 Tmux", "7 Settings"}; !slices.Equal(numbers, want) {
+		t.Fatalf("numbered tabs: %q, want %q", numbers, want)
+	}
+	p.shot("numbered-tabs")
+	p.eval(`document.activeElement.blur()`, nil)
+	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "7", "code": "Digit7", "text": "7"})
+	p.until(`document.querySelector("nav.tabs .tab.global.on")?.textContent === "Settings"`)
+	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "2", "code": "Digit2", "text": "2"})
+	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha"`)
+
 	// Each directory keeps its own panels, also across a reload.
 	p.click(fmt.Sprintf(`document.querySelector('.sidebar .tile[data-chain=%q]')`, ids["Export invoices"]))
 	p.until(fmt.Sprintf(`document.querySelector('#panel-%s')`, ids["Export invoices"]))
