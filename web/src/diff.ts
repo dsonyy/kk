@@ -94,6 +94,11 @@ export type Diff = {
   // element sits at the end of the selection while there is one.
   onPick: (el: HTMLElement, picked: (p?: Picked) => void) => void;
   reveal: (side: Side, line: number) => void;
+  // wrap breaks long lines at the edge of each side instead of scrolling them.
+  wrap: (on: boolean) => void;
+  // state is where the user is in the file shown, and restore brings them back there.
+  state: () => unknown;
+  restore: (state: unknown) => void;
   dispose: () => void;
 };
 
@@ -144,10 +149,13 @@ export function mount(el: HTMLElement): Diff {
         z.el.style.left = `${info.contentLeft}px`;
         z.el.style.width = `${Math.max(160, info.contentWidth - info.verticalScrollbarWidth - 16)}px`;
       };
+      // The zone grows and shrinks with its element in place, so the element never jumps while it does.
+      const zone = { afterLineNumber: z.line, heightInPx: 1, domNode: room, onDomNodeTop: (top: number) => (z.el.style.top = `${top}px`) };
       const fit = () =>
         ed.changeViewZones((a) => {
-          if (id) a.removeZone(id);
-          id = a.addZone({ afterLineNumber: z.line, heightInPx: Math.max(1, z.el.offsetHeight), domNode: room, onDomNodeTop: (top) => (z.el.style.top = `${top}px`) });
+          zone.heightInPx = Math.max(1, z.el.offsetHeight);
+          if (id) a.layoutZone(id);
+          else id = a.addZone(zone);
         });
       ed.addOverlayWidget(widget);
       place();
@@ -164,7 +172,9 @@ export function mount(el: HTMLElement): Diff {
     }
   };
   let unpick = () => {};
+  let settle = { dispose: () => {} };
   const drop = () => {
+    settle.dispose();
     zones([]);
     unpick();
     const m = editor.getModel();
@@ -212,6 +222,33 @@ export function mount(el: HTMLElement): Diff {
     },
     reveal(side, line) {
       sides[side].revealLineInCenter(Math.max(1, line));
+    },
+    wrap(on) {
+      editor.updateOptions({ diffWordWrap: on ? "on" : "off", wordWrap: on ? "on" : "off" });
+    },
+    // The place is the first line in view on the new side and how far it is scrolled past, which holds when lines
+    // above it change their height.
+    state() {
+      const ed = sides.new;
+      const line = ed.getVisibleRanges()[0]?.startLineNumber ?? 1;
+      return { line, past: ed.getScrollTop() - ed.getTopForLineNumber(line), left: ed.getScrollLeft() };
+    },
+    restore(state) {
+      const at = state as { line: number; past: number; left: number };
+      const put = () => {
+        sides.new.setScrollTop(sides.new.getTopForLineNumber(at.line) + at.past);
+        sides.new.setScrollLeft(at.left);
+      };
+      // The differences of a file just shown may still be computed. They move its lines, and the editor lines the two
+      // sides up a frame later, so the place is put now, after the next frames, and again once the differences are there.
+      settle.dispose();
+      let live = true;
+      const later = () => requestAnimationFrame(() => requestAnimationFrame(() => live && put()));
+      put();
+      later();
+      const wait = editor.onDidUpdateDiff(later);
+      const giveUp = setTimeout(() => wait.dispose(), 2000);
+      settle = { dispose: () => ((live = false), wait.dispose(), clearTimeout(giveUp)) };
     },
     dispose() {
       drop();
