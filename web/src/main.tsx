@@ -356,17 +356,21 @@ function App() {
   }, [konduktors, tabDirs.join("\n")]);
   const hiddenLive = live.filter((d) => d !== dir && hidden.includes(d)).sort((a, b) => byName(label(a), label(b)));
   const finished = projects.filter((p) => !live.includes(p)).sort((a, b) => byActivity(inDir(a), inDir(b)));
-  // Alt with a digit picks All and the directories after it.
-  const order = useRef<string[]>([]);
-  order.current = ["", ...tabDirs];
+  // The top tabs are numbered from 1 in the order they stand: All, the directories, then the global tabs. A digit opens
+  // its tab, and Alt with the digit does it while typing.
+  const order = useRef<(() => void)[]>([]);
+  order.current = [...["", ...tabDirs].map((d) => () => pick(d)), ...globals.map((t) => () => go({ tab: t }))];
+  const number = (i: number) => (i < 9 ? String(i + 1) : undefined);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const n = /^Digit([1-9])$/.exec(e.code);
-      if (!n || !e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).closest?.(".xterm")) return;
-      const d = order.current[Number(n[1]) - 1];
-      if (d === undefined) return;
+      const at = e.target as HTMLElement;
+      if (!n || e.ctrlKey || e.metaKey || at.closest?.(".xterm")) return;
+      if (!e.altKey && at.closest?.("input, textarea, select, [contenteditable]")) return;
+      const open = order.current[Number(n[1]) - 1];
+      if (!open) return;
       e.preventDefault();
-      pick(d);
+      open();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -485,9 +489,20 @@ function App() {
           <b>k</b>ondu<b>k</b>tor
         </span>
         <div class="dirs" ref={dirsRef}>
-          <DirTab name="All" title="Every directory" list={sessions} konduktor={konduktorOf("")} on={isView(tab) && !dir} onPick={() => pick("")} />
-          {tabDirs.map((d) => (
-            <DirTab key={d} name={label(d)} title={d} mono list={inDir(d)} konduktor={konduktorOf(d)} on={isView(tab) && d === dir} onPick={() => pick(d)} onClose={() => hideTab(d)} />
+          <DirTab n={number(0)} name="All" title="Every directory" list={sessions} konduktor={konduktorOf("")} on={isView(tab) && !dir} onPick={() => pick("")} />
+          {tabDirs.map((d, i) => (
+            <DirTab
+              key={d}
+              n={number(i + 1)}
+              name={label(d)}
+              title={d}
+              mono
+              list={inDir(d)}
+              konduktor={konduktorOf(d)}
+              on={isView(tab) && d === dir}
+              onPick={() => pick(d)}
+              onClose={() => hideTab(d)}
+            />
           ))}
         </div>
         {projects.length > 0 && (
@@ -501,8 +516,8 @@ function App() {
             onPick={pick}
           />
         )}
-        {globals.map((t) => (
-          <a class={t === tab ? "tab global on" : "tab global"} onClick={() => go({ tab: t })}>
+        {globals.map((t, i) => (
+          <a class={t === tab ? "tab global on" : "tab global"} data-n={number(tabDirs.length + 1 + i)} onClick={() => go({ tab: t })}>
             {t}
           </a>
         ))}
@@ -682,14 +697,14 @@ function dirMark(list: Conversation[], konduktor?: Conversation) {
   return list.some((c) => c.unread) || konduktor?.unread ? "unread" : "";
 }
 
-type DirTabProps = { name: string; title: string; mono?: boolean; list: Conversation[]; konduktor?: Conversation; on: boolean; onPick: () => void; onClose?: () => void };
+type DirTabProps = { n?: string; name: string; title: string; mono?: boolean; list: Conversation[]; konduktor?: Conversation; on: boolean; onPick: () => void; onClose?: () => void };
 
 // The tooltip of a directory tab names the state of its loudest session, like a collapsed group.
-function DirTab({ name, title, mono, list, konduktor, on, onPick, onClose }: DirTabProps) {
+function DirTab({ n, name, title, mono, list, konduktor, on, onPick, onClose }: DirTabProps) {
   const loud = loudest(list);
   const cls = ["tab", "dir", on && "on", dirMark(list, konduktor), list.some((c) => !c.closed && blinks(c)) && "yours"];
   return (
-    <div class={cls.filter(Boolean).join(" ")} title={loud ? `${title}\n${stateLabel(loud)}` : title} onClick={onPick}>
+    <div class={cls.filter(Boolean).join(" ")} title={loud ? `${title}\n${stateLabel(loud)}` : title} data-n={n} onClick={onPick}>
       <span class={mono ? "mono" : undefined}>{name}</span>
       {onClose && (
         <button
