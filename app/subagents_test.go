@@ -290,8 +290,8 @@ func (e *env) checkChain(p *page, part, from, to, when string) {
 		part, when, got.Out, got.In, got.From.Top, got.From.Bottom, got.To.Top, got.To.Bottom)
 }
 
-// The sidebar of a directory sorted by state moves a session with finished subagents and its queued successor below an
-// unrelated session of another group and back, and the line between them moves with their cards.
+// The sidebar of a directory moves a session with finished subagents and its queued successor below an unrelated session
+// that becomes active and back, and the line between them moves with their cards.
 func TestChainFollowsSortedCards(t *testing.T) {
 	e := newEnv(t)
 	other := e.mustKK("new", "claude", "-C", e.work, "-g", "Refactor kk tasks", "Tasky refactor")
@@ -307,9 +307,6 @@ func TestChainFollowsSortedCards(t *testing.T) {
 	next := e.mustKK("new", "claude", "-C", e.work, "-g", "Kk bundle configuration", "-after", pred, "Explain the ticket")
 
 	p := e.openPage(1600, 900)
-	p.eval(`localStorage.setItem("kk.sort", "state")`, nil)
-	p.call("Page.reload", map[string]any{})
-	p.until(`document.querySelector("nav.tabs .dirs .tab")`)
 	p.dirTab(filepath.Base(e.work))
 	order := func(want ...string) {
 		t.Helper()
@@ -321,21 +318,16 @@ func TestChainFollowsSortedCards(t *testing.T) {
 	e.checkChain(p, ".sidebar", pred, next, "first drawn")
 	p.shot("chain-sorted")
 
-	// Working sorts the session below the idle one, and turning idle again, as the most recent, back above it.
-	e.mustKK("send", pred, "slow")
-	e.waitFor("the session working", pred, func(c convView) bool { return c.Status == statusWorking })
+	// A message to the other session puts it first, and one to the chained session brings that back above it.
+	e.mustKK("send", other, "hello")
+	e.waitFor("the other session answered", other, func(c convView) bool { return turnEnded(c) && hasEvent(c, "user", "hello") })
 	order(other, pred, next)
-	e.checkChain(p, ".sidebar", pred, next, "the session working")
-	p.shot("chain-sorted-working")
-	e.mustKK("interrupt", pred)
-	e.waitFor("the session idle", pred, func(c convView) bool { return c.Status == statusIdle })
+	e.checkChain(p, ".sidebar", pred, next, "below the other session")
+	p.shot("chain-sorted-below")
+	e.mustKK("send", pred, "hello")
+	e.waitFor("the session answered", pred, func(c convView) bool { return turnEnded(c) && hasEvent(c, "user", "hello") })
 	order(pred, next, other)
 	p.until(fold)
-	e.checkChain(p, ".sidebar", pred, next, "the session idle again")
-	p.shot("chain-sorted-idle")
-
-	p.view("Sessions")
-	p.until(tileOf(".board", next))
-	e.checkChain(p, ".board", pred, next, "on the Sessions page")
-	p.shot("chain-sorted-board")
+	e.checkChain(p, ".sidebar", pred, next, "back above")
+	p.shot("chain-sorted-above")
 }

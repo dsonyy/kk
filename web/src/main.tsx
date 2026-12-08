@@ -14,7 +14,7 @@ import { fitTables } from "./tables";
 import { Board, CardTitle, Star } from "./board";
 import { arrange, ChainLinks, ChainRefs, type Chains } from "./chain";
 import { AgentsFold, AgentTile, agentState, useUnfolded } from "./subagents";
-import { byActivity, byName, compare, Filters, matches, shortName, useFilter, useSort, acknowledge, blinks } from "./filter";
+import { byActivity, byName, bySidebar, Filters, matches, shortName, useFilter, acknowledge, blinks } from "./filter";
 import { Attachments, PromptInput, useAttachments, useSkills, withPaths } from "./prompt";
 import { UserMessage, useRewind } from "./rewind";
 import { SettingsView } from "./settings";
@@ -175,7 +175,6 @@ function App() {
   const [sessions, setList] = useState<Conversation[]>([]);
   const [, setAcknowledged] = useState(0);
   const [filter, setFilter] = useFilter();
-  const [sort, setSort] = useSort();
   const [place, setPlace] = useState<Place>(readHash);
   const placeRef = useRef(place);
   const { tab, dir, panels } = place;
@@ -186,12 +185,11 @@ function App() {
   // Inside a directory the directory filter has nothing to choose; it stays saved for All.
   const mine = dir ? sessions.filter((c) => c.project === dir) : sessions;
   const scoped = dir ? { ...filter, dirs: [] } : filter;
-  const shown = mine.filter((c) => matches(scoped, c)).sort(compare(sort));
-  // Closed sessions come after the open ones in the sidebar; both keep the chosen order.
-  const list = [...shown.filter((c) => !c.closed), ...shown.filter((c) => c.closed)];
+  const shown = mine.filter((c) => matches(scoped, c));
+  const list = [...shown].sort(bySidebar);
   const empty = mine.length ? "No sessions match the filters." : dir ? "No sessions in this directory." : "No sessions yet.";
   const filters = () => (
-    <Filters sessions={mine} shown={shown.length} filter={scoped} dirs={!dir} onChange={(f) => setFilter(dir ? { ...f, dirs: filter.dirs } : f)} sort={sort} onSort={setSort} />
+    <Filters sessions={mine} shown={shown.length} filter={scoped} dirs={!dir} onChange={(f) => setFilter(dir ? { ...f, dirs: filter.dirs } : f)} />
   );
   // Groups whose sessions are all closed start collapsed; opening one lasts until the page reloads.
   const [unfolded, setUnfolded] = useState<string[]>([]);
@@ -407,14 +405,11 @@ function App() {
     localStorage.setItem("kk.collapsed", JSON.stringify(next));
     setCollapsed(next);
   };
-  // In All the sidebar groups sessions by directory. A group follows its first session, its name when sorting by title, and
-  // puts work in progress first when sorting by activity. Inside a directory the open sessions form one list, and the closed
-  // ones sit below it in a group that starts collapsed.
+  // In All the sidebar groups sessions by directory, work in progress first. Inside a directory the open sessions form one
+  // list, and the closed ones sit below it in a group that starts collapsed.
   const groups = new Map<string, Conversation[]>();
   for (const c of list) groups.set(c.project, [...(groups.get(c.project) ?? []), c]);
-  const keys = [...groups.keys()];
-  if (sort === "title") keys.sort((a, b) => byName(label(a), label(b)));
-  if (sort === "active") keys.sort((a, b) => byActivity(groups.get(a)!, groups.get(b)!));
+  const keys = [...groups.keys()].sort((a, b) => byActivity(groups.get(a)!, groups.get(b)!));
   const going = list.filter((c) => !c.closed);
   const gone = list.filter((c) => c.closed);
   const goneKey = `${dir}\nclosed`;
@@ -574,7 +569,7 @@ function App() {
                 <Board
                   list={shown}
                   all={sessions}
-                  sort={sort}
+                  sort="active"
                   empty={empty}
                   projects={!dir}
                   folded={(project, group) => (allClosed((c) => c.project === project && c.group === group) ? !unfolded.includes(`${project}\n${group}`) : undefined)}
