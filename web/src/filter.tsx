@@ -52,24 +52,6 @@ export function useFilter(): [Filter, (f: Filter) => void] {
   ];
 }
 
-export type Sort = "active" | "created" | "title" | "state";
-
-const sorts: Record<Sort, string> = { active: "Last active", created: "Created", title: "Title", state: "State" };
-
-export function useSort(): [Sort, (s: Sort) => void] {
-  const [sort, setSort] = useState<Sort>(() => {
-    const saved = localStorage.getItem("kk.sort") as Sort;
-    return saved in sorts ? saved : "active";
-  });
-  return [
-    sort,
-    (s) => {
-      localStorage.setItem("kk.sort", s);
-      setSort(s);
-    },
-  ];
-}
-
 export const time = (iso: string) => Date.parse(iso) || 0;
 
 // The same signal the server orders its list by.
@@ -87,28 +69,6 @@ export const byActivity = (a: Conversation[], b: Conversation[]) => Number(inPro
 const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 export const byName = (a: string, b: string) => collator.compare(a, b);
 
-// Needs action first, then the user's turn, at work, at work in the background, konduktor's turn, queued, exited, sleeping and closed.
-function stateRank(c: Conversation) {
-  if (c.closed) return 8;
-  if (c.sleeping) return 7;
-  if (c.attention || c.run_done) return 0;
-  if (c.status === "exited") return 6;
-  if (c.status === "queued") return 5;
-  if (c.status === "working" || c.status === "starting") return 2;
-  if (c.status === "background") return 3;
-  return c.waiting_for === "conductor" ? 4 : 1;
-}
-
-export function compare(sort: Sort): (a: Conversation, b: Conversation) => number {
-  const recent = (a: Conversation, b: Conversation) => lastActive(b) - lastActive(a);
-  return {
-    active: recent,
-    created: (a: Conversation, b: Conversation) => time(b.created) - time(a.created),
-    title: (a: Conversation, b: Conversation) => byName(a.title || "Untitled", b.title || "Untitled") || recent(a, b),
-    state: (a: Conversation, b: Conversation) => stateRank(a) - stateRank(b) || recent(a, b),
-  }[sort];
-}
-
 // A directory goes by its last segment, and by its last two when another group ends the same way.
 export function shortName(project: string, all: string[]) {
   const parts = project.split("/").filter(Boolean);
@@ -116,9 +76,9 @@ export function shortName(project: string, all: string[]) {
   return all.filter((p) => p.endsWith(`/${last}`)).length > 1 ? parts.slice(-2).join("/") : last;
 }
 
-type MenuProps = { label: string; options: [string, string][]; selected: string[]; mono?: boolean; single?: boolean; onChange: (selected: string[]) => void };
+type MenuProps = { label: string; options: [string, string][]; selected: string[]; mono?: boolean; onChange: (selected: string[]) => void };
 
-function Menu({ label, options, selected, mono, single, onChange }: MenuProps) {
+function Menu({ label, options, selected, mono, onChange }: MenuProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -134,23 +94,15 @@ function Menu({ label, options, selected, mono, single, onChange }: MenuProps) {
     };
   }, [open]);
   const toggle = (value: string, on: boolean) => onChange(options.map(([v]) => v).filter((v) => (v === value ? on : selected.includes(v))));
-  const pick = (value: string) => {
-    setOpen(false);
-    onChange([value]);
-  };
-  const text = single ? `${label}: ${options.find(([v]) => v === selected[0])?.[1]}` : selected.length ? `${label} (${selected.length})` : label;
+  const text = selected.length ? `${label} (${selected.length})` : label;
   return (
     <div class="menu" ref={ref}>
-      <Button label={text} class={selected.length && !single ? "small on" : "small"} aria-expanded={open} onClick={() => setOpen(!open)} />
+      <Button label={text} class={selected.length ? "small on" : "small"} aria-expanded={open} onClick={() => setOpen(!open)} />
       {open && (
         <div class={mono ? "menu-list mono" : "menu-list"}>
           {options.map(([value, text]) => (
             <div key={value} title={mono ? value : undefined}>
-              {single ? (
-                <Check label={text} type="radio" checked={selected.includes(value)} onClick={() => pick(value)} />
-              ) : (
-                <Check label={text} checked={selected.includes(value)} onChange={(e) => toggle(value, e.currentTarget.checked)} />
-              )}
+              <Check label={text} checked={selected.includes(value)} onChange={(e) => toggle(value, e.currentTarget.checked)} />
             </div>
           ))}
         </div>
@@ -160,9 +112,9 @@ function Menu({ label, options, selected, mono, single, onChange }: MenuProps) {
 }
 
 // dirs shows the directory menu, which only All needs.
-type FiltersProps = { sessions: Conversation[]; shown: number; filter: Filter; dirs: boolean; onChange: (f: Filter) => void; sort: Sort; onSort: (s: Sort) => void };
+type FiltersProps = { sessions: Conversation[]; shown: number; filter: Filter; dirs: boolean; onChange: (f: Filter) => void };
 
-export function Filters({ sessions, shown, filter, dirs, onChange, sort, onSort }: FiltersProps) {
+export function Filters({ sessions, shown, filter, dirs, onChange }: FiltersProps) {
   const projects = [...new Set([...sessions.map((c) => c.project), ...filter.dirs])].sort();
   const active = filter.dirs.length + filter.states.length > 0 || filter.starred;
   return (
@@ -177,7 +129,6 @@ export function Filters({ sessions, shown, filter, dirs, onChange, sort, onSort 
         title="Show only starred sessions"
         onClick={() => onChange({ ...filter, starred: !filter.starred })}
       />
-      <Menu label="Sort" single options={Object.entries(sorts)} selected={[sort]} onChange={([s]) => onSort(s as Sort)} />
       {active && <Button label="Clear" class="small" title="Show all sessions" onClick={() => onChange({ dirs: [], states: [], starred: false })} />}
       {active && (
         <span class="muted">

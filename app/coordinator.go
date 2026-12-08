@@ -52,7 +52,7 @@ Draw diagrams freely when you explain or report something: a flow, an architectu
 
 ## Feature groups
 
-The Sessions tab shows one column per project directory and feature group. A group is one feature, fix or piece of work in a project, shared by every agent that works on it. A name is 2 to 4 words in sentence case, for example "Billing export". When you start several agents for one piece of work, give them all the same -g. For a follow-up, run kk group and reuse the existing name. Without -g kk picks the group from the prompt a moment after the agent starts; correct a wrong pick with kk group <id> <name>.
+A feature group is one feature, fix or piece of work in a project, shared by every agent that works on it. A name is 2 to 4 words in sentence case, for example "Billing export". When you start several agents for one piece of work, give them all the same -g. For a follow-up, run kk group and reuse the existing name. Without -g kk picks the group from the prompt a moment after the agent starts; correct a wrong pick with kk group <id> <name>.
 
 ## Chains
 
