@@ -199,6 +199,7 @@ function App() {
   const allClosed = (inGroup: (c: Conversation) => boolean) => sessions.filter(inGroup).every((c) => c.closed);
   const [details, setDetails] = useState<Record<string, Conversation>>({});
   const [creating, setCreating] = useState(false);
+  const reviewed = useRef(false);
   const loaded = useRef(new Set<string>());
   const onAlert = useRef((_: Alert) => {});
   const onOpen = useRef((_: string) => {});
@@ -556,7 +557,12 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {tab === "Review" && <Review all={sessions} sessions={dir ? inDir(dir) : sessions} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />}
+            {/* The review stays in the page once it was opened, so coming back to it finds it as it was left. */}
+            {(reviewed.current ||= tab === "Review") && (
+              <div class="review-keep" hidden={tab !== "Review"}>
+                <Review all={sessions} sessions={dir ? inDir(dir) : sessions} shown={tab === "Review"} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />
+              </div>
+            )}
             {tab === "Sessions" && (
               <div class="sessions">
                 <Scope>

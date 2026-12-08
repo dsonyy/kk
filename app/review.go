@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,6 +34,22 @@ type reviewView struct {
 	Compare  string         `json:"compare"`
 	Compares []reviewChoice `json:"compares"`
 	Files    []reviewEntry  `json:"files"`
+	// Changes are the places where the two sides differ, in the order of the files.
+	Changes []reviewChange `json:"changes"`
+}
+
+// reviewChange is one run of lines that differs between the two sides of a file. Its id stays the same while its
+// lines do, wherever they move in the file.
+type reviewChange struct {
+	ID       string `json:"id"`
+	Path     string `json:"path"`
+	OldLine  int    `json:"old_line"`
+	OldCount int    `json:"old_count"`
+	NewLine  int    `json:"new_line"`
+	NewCount int    `json:"new_count"`
+	// Text is the first line of the change with something on it, and Quote the lines of the side it is read on.
+	Text  string `json:"text"`
+	Quote string `json:"quote"`
 }
 
 // reviewFile holds both sides of one file. A side is nil when the file is not there.
@@ -264,6 +283,7 @@ func (s *Server) handleReview(r *http.Request) (any, error) {
 	for _, p := range paths {
 		v.Files = append(v.Files, reviewEntry{p, status[p]})
 	}
+	v.Changes = reviewChanges(sd, paths, status)
 	return v, nil
 }
 
@@ -329,4 +349,99 @@ func (s *Server) handleReviewFile(r *http.Request) (any, error) {
 		}
 	}
 	return f, nil
+}
+
+var hunkHead = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+
+// reviewChanges lists the changes of a comparison, file by file in the order of the tree. A file git does not track is
+// one change, and so is a file whose lines git does not compare.
+func reviewChanges(sd sides, paths []string, status map[string]string) []reviewChange {
+	args := []string{"-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", sd.base}
+	if sd.head != "" {
+		args = append(args, sd.head)
+	}
+	out, _ := gitOut(sd.root, args...)
+	byPath := map[string][]reviewChange{}
+	var path string
+	var cur *reviewChange
+	var old, new []string
+	done := func() {
+		if cur == nil {
+			return
+		}
+		lines := new
+		if len(lines) == 0 {
+			lines = old
+		}
+		for _, l := range lines {
+			if strings.TrimSpace(l) != "" {
+				cur.Text = firstLine(l, 120)
+				break
+			}
+		}
+		if cur.Quote = strings.Join(lines, "\n"); len(cur.Quote) > quoteMax {
+			cur.Quote = strings.ToValidUTF8(cur.Quote[:quoteMax], "")
+		}
+		sum := sha1.Sum([]byte(cur.Path + "\x00" + strings.Join(old, "\n") + "\x00" + strings.Join(new, "\n")))
+		cur.ID = hex.EncodeToString(sum[:6])
+		byPath[cur.Path] = append(byPath[cur.Path], *cur)
+		cur, old, new = nil, nil, nil
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			done()
+			path = ""
+		case cur == nil && strings.HasPrefix(line, "--- a/"):
+			path = strings.TrimRight(strings.TrimPrefix(line, "--- a/"), "\t")
+		case cur == nil && strings.HasPrefix(line, "+++ b/"):
+			path = strings.TrimRight(strings.TrimPrefix(line, "+++ b/"), "\t")
+		case strings.HasPrefix(line, "@@ "):
+			done()
+			if m := hunkHead.FindStringSubmatch(line); m != nil && path != "" {
+				n := func(s string, def int) int {
+					if s == "" {
+						return def
+					}
+					v, _ := strconv.Atoi(s)
+					return v
+				}
+				cur = &reviewChange{Path: path, OldLine: n(m[1], 0), OldCount: n(m[2], 1), NewLine: n(m[3], 0), NewCount: n(m[4], 1)}
+			}
+		case cur != nil && strings.HasPrefix(line, "-"):
+			old = append(old, line[1:])
+		case cur != nil && strings.HasPrefix(line, "+"):
+			new = append(new, line[1:])
+		}
+	}
+	done()
+	var all []reviewChange
+	for _, p := range paths {
+		if list, ok := byPath[p]; ok {
+			all = append(all, list...)
+			continue
+		}
+		if status[p] == "" {
+			continue
+		}
+		// git gave no lines for it: a file it does not track, or one it does not compare, such as a picture.
+		ch := reviewChange{Path: p, Text: status[p] + " file"}
+		if data, err := os.ReadFile(filepath.Join(sd.root, p)); sd.head == "" && status[p] == "added" && err == nil && len(data) <= reviewMax && bytes.IndexByte(data, 0) < 0 {
+			lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			ch.NewLine, ch.NewCount = 1, len(lines)
+			for _, l := range lines {
+				if strings.TrimSpace(l) != "" {
+					ch.Text = firstLine(l, 120)
+					break
+				}
+			}
+			if ch.Quote = string(data); len(ch.Quote) > quoteMax {
+				ch.Quote = strings.ToValidUTF8(ch.Quote[:quoteMax], "")
+			}
+		}
+		sum := sha1.Sum([]byte(p + "\x00" + status[p] + "\x00" + ch.Quote))
+		ch.ID = hex.EncodeToString(sum[:6])
+		all = append(all, ch)
+	}
+	return all
 }
