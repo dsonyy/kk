@@ -1948,7 +1948,7 @@ func TestAppTakesTheBrowserSettings(t *testing.T) {
 	}
 }
 
-// A session waiting for the user glows, card and last message alike, until the user types in its reply box; a click is not enough.
+// A session waiting for the user glows, card, directory tab and last message alike, until the user types in its reply box; a click is not enough.
 func TestYourTurnGlowsUntilTyping(t *testing.T) {
 	e := newEnv(t)
 	id := e.mustKK("new", "claude", "-C", e.work, "hello")
@@ -1959,7 +1959,8 @@ func TestYourTurnGlowsUntilTyping(t *testing.T) {
 	panel := fmt.Sprintf(`document.getElementById("panel-%s")`, id)
 	last := panel + `.querySelector(".feed.yours .feed-inner > :nth-last-child(1 of .msg)")`
 	p.until(last)
-	p.until(last + `.getAnimations().some((a) => a.animationName === "turn") && ` + tile + `.getAnimations().some((a) => a.animationName === "turn")`)
+	dirTab := `document.querySelector(".tabs .tab.dir.yours")`
+	p.until(last + `.getAnimations().some((a) => a.animationName === "turn") && ` + tile + `.getAnimations().some((a) => a.animationName === "turn") && ` + dirTab + `?.getAnimations().some((a) => a.animationName === "turn")`)
 	p.click(panel + `.querySelector(".feed")`)
 	p.click(panel + `.querySelector(".composer textarea")`)
 	time.Sleep(300 * time.Millisecond)
@@ -1970,7 +1971,7 @@ func TestYourTurnGlowsUntilTyping(t *testing.T) {
 	}
 	p.eval(panel+`.querySelector(".composer textarea").focus()`, nil)
 	p.call("Input.insertText", map[string]any{"text": "o"})
-	p.until(`!` + tile + `.classList.contains("yours") && !` + panel + `.querySelector(".feed.yours")`)
+	p.until(`!` + tile + `.classList.contains("yours") && !` + panel + `.querySelector(".feed.yours") && !` + dirTab)
 }
 
 // macOS scrolls a text box on Home and End; in the prompt they move the caret to the start and end of the line, with
