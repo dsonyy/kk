@@ -107,6 +107,10 @@ u.mnemonic { text-decoration: underline; text-decoration-color: var(--text-dim);
 .icon-clock { mask-image: url("/icons/clock.svg"); }
 .icon-chain { mask-image: url("/icons/chain.svg"); }
 .icon-image { mask-image: url("/icons/image.svg"); }
+.icon-code { mask-image: url("/icons/code.svg"); }
+.icon-gear { mask-image: url("/icons/gear.svg"); }
+.icon-folder-open { mask-image: url("/icons/folder-open.svg"); }
+.icon-check { mask-image: url("/icons/check.svg"); }
 .icon-diagram { mask-image: url("/icons/diagram.svg"); }
 .icon-star { mask-image: url("/icons/star.svg"); }
 .icon-star-filled { mask-image: url("/icons/star-filled.svg"); }
@@ -779,7 +783,7 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .review-tree .added .mark, .review-path .mark.added { color: var(--diff-add-text); }
 .review-tree .deleted .mark, .review-path .mark.deleted { color: var(--diff-del-text); }
 .review-file { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.review-path { flex: none; display: flex; align-items: baseline; gap: 10px; min-height: 27px; padding: 4px var(--gap); border-bottom: 1px solid var(--line); font-size: 12px; }
+.review-path { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 27px; padding: 4px var(--gap); border-bottom: 1px solid var(--line); font-size: 12px; }
 .review-path .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text); }
 .review-path .mark { flex: none; color: var(--text-dim); }
 .review-editor { flex: 1; min-height: 0; }
@@ -793,3 +797,24 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .review-pick a:hover { border-color: var(--line-strong); color: var(--text-strong); position: relative; }
 .review-pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-pick .mono { font-size: 12px; color: var(--text-dim); }
+.review-keep { flex: 1; min-width: 0; display: flex; }
+.review-keep[hidden] { display: none; }
+.review-label { flex: none; display: flex; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 8px 2px; font-size: 11px; font-weight: 400; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em; }
+.review-label span { text-transform: none; letter-spacing: 0; }
+.review-changes { flex: none; max-height: 30%; margin: 0; padding: 2px 0 6px; overflow: auto; list-style: none; border-bottom: 1px solid var(--line); font-size: 12px; }
+.review-changes li { display: flex; align-items: center; gap: 8px; padding: 1px 8px; color: var(--text); cursor: pointer; white-space: nowrap; }
+.review-changes li:hover { background: var(--surface); color: var(--text-strong); }
+.review-changes li.on { background: var(--surface-2); color: var(--text-strong); }
+.review-changes .where { flex: none; font-size: 11px; color: var(--text-dim); }
+.review-changes .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.review-changes .icon { flex: none; width: 11px; height: 11px; color: var(--text-dim); }
+.review-changes .approved .icon-check { color: var(--diff-add-text); }
+.review-changes .approved .name { color: var(--text-dim); }
+.review-threads { padding-top: 2px; }
+.review-tree .kind { flex: none; width: 12px; height: 12px; }
+.review-nav { flex: none; display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.review-nav .at { color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.review-nav button.on { background: var(--surface-2); border-color: var(--text-strong); color: var(--text-strong); }
+.review-head button.on { background: var(--surface-2); border-color: var(--text-strong); color: var(--text-strong); }
+.review-thread .said.fresh, .review-threads li.fresh, .review-changes li.fresh { outline: 1px solid transparent; outline-offset: -1px; --turn-spread: 0px; animation: turn 2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .review-thread .said.fresh, .review-threads li.fresh, .review-changes li.fresh { animation: none; outline-color: var(--text-strong); background-color: var(--turn-bg); } }

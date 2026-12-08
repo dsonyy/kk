@@ -1622,6 +1622,35 @@ func TestReviewTreeAndFiles(t *testing.T) {
 	if got := files(view); got != ".gitignore, a.txt modified, bin.dat, dir/b.txt, dir/new.txt added, gone.txt deleted" {
 		t.Fatalf("everything the session changed: %s", got)
 	}
+	var changes []string
+	for _, ch := range view.Changes {
+		changes = append(changes, fmt.Sprintf("%s -%d,%d +%d,%d %q %q", ch.Path, ch.OldLine, ch.OldCount, ch.NewLine, ch.NewCount, ch.Text, ch.Quote))
+	}
+	if got := strings.Join(changes, "\n"); got != "a.txt -1,1 +1,1 \"two\" \"two\"\ndir/new.txt -0,0 +1,1 \"fresh\" \"fresh\\n\"\ngone.txt -1,1 +0,0 \"old\" \"old\"" {
+		t.Fatalf("the changes:\n%s", got)
+	}
+	// A change the user marks as good stays marked, by what its lines are.
+	approved := func() string {
+		_, body := e.request("GET", "/api/conversations/"+id+"/review/approved", nil)
+		return strings.TrimSpace(string(body))
+	}
+	mark := func(change string, on bool) {
+		t.Helper()
+		if resp, body := e.request("PUT", "/api/conversations/"+id+"/review/changes/"+change+"/approved", strings.NewReader(fmt.Sprintf(`{"approved":%v}`, on))); resp.StatusCode != 200 {
+			t.Fatalf("approve: %d %s", resp.StatusCode, body)
+		}
+	}
+	first := view.Changes[0].ID
+	mark(first, true)
+	mark(view.Changes[2].ID, true)
+	mark(view.Changes[2].ID, false)
+	if got := approved(); got != `["`+first+`"]` {
+		t.Fatalf("approved changes: %s", got)
+	}
+	again := reviewView{}
+	if e.review(id, "", &again); again.Changes[0].ID != first || again.Changes[1].ID == first {
+		t.Fatalf("the ids of the changes moved: %+v", again.Changes)
+	}
 	if view.Compare != "all" || len(view.Compares) != 2 || view.Compares[1].Key != "uncommitted" {
 		t.Fatalf("what can be compared: %+v", view)
 	}
