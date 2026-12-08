@@ -359,6 +359,23 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+  // Page Up and Page Down go to the reply box of the session before or after the one being typed in.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const step = { PageUp: -1, PageDown: 1 }[e.key];
+      const at = e.target as HTMLElement;
+      if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || at.closest?.(".xterm, dialog, .new-session")) return;
+      const boxes = [...document.querySelectorAll<HTMLTextAreaElement>(".conversation .prompt textarea")].filter((b) => b.getClientRects().length);
+      if (!boxes.length) return;
+      e.preventDefault();
+      const i = boxes.findIndex((b) => b.closest(".conversation")!.contains(at));
+      const next = boxes[i < 0 ? (step > 0 ? 0 : boxes.length - 1) : (i + step + boxes.length) % boxes.length];
+      next.focus();
+      next.setSelectionRange(next.value.length, next.value.length);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   const dirsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const reveal = () => dirsRef.current?.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
