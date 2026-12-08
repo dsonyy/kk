@@ -91,7 +91,7 @@ func TestDirectoryTabs(t *testing.T) {
 	if got := p.texts("nav.tabs .tab.global"); !slices.Equal(got, []string{"Logs", "Tmux", "Settings"}) {
 		t.Fatalf("global tabs: %q", got)
 	}
-	if got := p.texts("nav.views .tab"); !slices.Equal(got, []string{"Agents", "Sessions", "Review", "Stats"}) {
+	if got := p.texts("nav.views .tab"); !slices.Equal(got, []string{"Agents", "Review", "Stats"}) {
 		t.Fatalf("view tabs: %q", got)
 	}
 	// The page opens in the first directory.
@@ -108,12 +108,6 @@ func TestDirectoryTabs(t *testing.T) {
 	}
 	p.shot("alpha-agents")
 
-	p.view("Sessions")
-	p.until(`document.querySelectorAll(".board .tile").length === 2`)
-	if n := len(p.texts(".board .column .project")); n != 0 {
-		t.Fatalf("columns in alpha name their directory %d times", n)
-	}
-	p.shot("alpha-sessions")
 
 	// gamma has only closed sessions: More lists it, and picking it gives it a tab.
 	p.click(`document.querySelector("nav.tabs .more-tab")`)
@@ -124,9 +118,7 @@ func TestDirectoryTabs(t *testing.T) {
 	p.shot("more")
 	p.click(`[...document.querySelectorAll(".dir-menu .dir-item")].find((b) => b.title === ` + fmt.Sprintf("%q", gamma) + `)`)
 	p.until(`!document.querySelector(".dir-menu") && document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "gamma"`)
-	p.until(`document.querySelectorAll(".board .column.folded").length === 1`)
 	// The closed sessions of a directory sit in a group that starts collapsed.
-	p.view("Agents")
 	p.until(`document.querySelector(".sidebar .group:not([open]) .name")?.textContent === "Closed" && document.querySelector(".sidebar .group .count")?.textContent === "1"`)
 	if n := len(p.texts(".sidebar .groups > .group")); n != 1 {
 		t.Fatalf("groups in gamma: %d", n)
@@ -135,7 +127,7 @@ func TestDirectoryTabs(t *testing.T) {
 	p.click(`document.querySelector(".sidebar .group > summary")`)
 	p.until(`document.querySelector(".sidebar .group[open] .tile.closed")`)
 	p.shot("gamma-closed-open")
-	p.view("Sessions")
+	p.view("Stats")
 	p.dirTab("beta")
 	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "beta" && [...document.querySelectorAll("nav.tabs .dirs .tab")].some((a) => a.textContent === "gamma")`)
 
@@ -170,9 +162,9 @@ func TestDirectoryTabs(t *testing.T) {
 	p.until(fmt.Sprintf(`document.querySelector('#panel-%s') && !document.querySelector('#panel-%s')`, ids["Rebuild the index"], ids["Export invoices"]))
 	p.dirTab("alpha")
 	p.until(fmt.Sprintf(`document.querySelector('#panel-%s') && !document.querySelector('#panel-%s')`, ids["Export invoices"], ids["Rebuild the index"]))
-	p.view("Sessions")
+	p.view("Stats")
 	p.call("Page.reload", nil)
-	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha" && document.querySelector(".board .tile")`)
+	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha" && document.querySelector(".stats")`)
 	p.view("Agents")
 	p.until(fmt.Sprintf(`document.querySelector('#panel-%s')`, ids["Export invoices"]))
 	p.shot("alpha-panel")
@@ -200,8 +192,7 @@ func TestNewSessionInDirectory(t *testing.T) {
 	alpha, beta := filepath.Join(e.work, "alpha"), filepath.Join(e.work, "beta")
 	p := e.openPage(1600, 900)
 	p.dirTab("alpha")
-	p.view("Sessions")
-	p.click(`document.querySelector(".sessions-head > button")`)
+	p.click(`document.querySelector(".sidebar-head > button")`)
 	p.until(`document.querySelector(".new-session .dir-input input")`)
 	var dir string
 	p.eval(`document.querySelector(".new-session .dir-input input").value`, &dir)
@@ -218,7 +209,6 @@ func TestNewSessionInDirectory(t *testing.T) {
 	p.click(`document.querySelector(".new-session button[type=submit]")`)
 	p.until(`!document.querySelector(".new-session") && document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "beta"`)
 	p.until(`[...document.querySelectorAll(".panels .conversation h1")].some((h) => h.textContent === "Started from alpha")`)
-	p.until(`document.querySelector(".views button.on")?.textContent === "Agents"`)
 
 	// A link to a session of another directory takes the page there.
 	queued := e.mustKK("new", "claude", "-C", beta, "-after", ids["Export invoices"], "Follow up in beta")

@@ -64,17 +64,6 @@ func TestYourTurnBlinks(t *testing.T) {
 	p.shot("turn panel card on")
 	run()
 
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Sessions")`)
-	p.until(blinks(card(".board", mine)))
-	p.until(card(".board", held) + " && " + card(".board", busy))
-	still(card(".board", held), card(".board", busy))
-	at(0)
-	p.shot("turn board card off")
-	at(1000)
-	p.shot("turn board card on")
-	run()
-
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Agents")`)
 	p.openSession(held)
 	p.until(last(held))
 	still(last(held))

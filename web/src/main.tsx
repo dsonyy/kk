@@ -11,10 +11,10 @@ import { Glenz } from "./glenz";
 import { Load } from "./load";
 import { ImageViewer, linkImages, showImages } from "./images";
 import { fitTables } from "./tables";
-import { Board, CardTitle, Star } from "./board";
+import { CardTitle, Star } from "./card";
 import { arrange, ChainLinks, ChainRefs, type Chains } from "./chain";
 import { AgentsFold, AgentTile, agentState, useUnfolded } from "./subagents";
-import { byActivity, byName, compare, Filters, matches, shortName, useFilter, useSort, acknowledge, blinks } from "./filter";
+import { byActivity, byName, Filters, matches, shortName, useFilter, acknowledge, blinks } from "./filter";
 import { Attachments, PromptInput, useAttachments, useSkills, withPaths } from "./prompt";
 import { UserMessage, useRewind } from "./rewind";
 import { SettingsView } from "./settings";
@@ -34,7 +34,7 @@ const COORDINATOR = "coordinator";
 // How many events a conversation loads at first, and how many more each time the user scrolls up to the oldest.
 const CHUNK = 200;
 // A directory shows its sessions in the views of the second level; the global tabs are the same in every directory.
-const views = ["Agents", "Sessions", "Review", "Stats"] as const;
+const views = ["Agents", "Review", "Stats"] as const;
 const globals = ["Logs", "Tmux", "Settings"] as const;
 type Tab = (typeof views)[number] | (typeof globals)[number];
 const isView = (t: Tab) => (views as readonly string[]).includes(t);
@@ -175,7 +175,6 @@ function App() {
   const [sessions, setList] = useState<Conversation[]>([]);
   const [, setAcknowledged] = useState(0);
   const [filter, setFilter] = useFilter();
-  const [sort, setSort] = useSort();
   const [place, setPlace] = useState<Place>(readHash);
   const placeRef = useRef(place);
   const { tab, dir, panels } = place;
@@ -184,15 +183,14 @@ function App() {
   const lastView = useRef<Tab>(isView(tab) ? tab : "Agents");
   if (isView(tab)) lastView.current = tab;
   const mine = sessions.filter((c) => c.project === dir);
-  const shown = mine.filter((c) => matches(filter, c)).sort(compare(sort));
-  // Closed sessions come after the open ones in the sidebar; both keep the chosen order.
+  const shown = mine.filter((c) => matches(filter, c));
+  // Closed sessions come after the open ones in the sidebar; both keep the last active first.
   const list = [...shown.filter((c) => !c.closed), ...shown.filter((c) => c.closed)];
   const empty = mine.length ? "No sessions match the filters." : dir ? "No sessions in this directory." : sessions.length ? "Pick a directory in More." : "No sessions yet.";
-  const filters = () => <Filters sessions={mine} shown={shown.length} filter={filter} onChange={setFilter} sort={sort} onSort={setSort} />;
+  const filters = () => <Filters sessions={mine} shown={shown.length} filter={filter} onChange={setFilter} />;
   // Groups whose sessions are all closed start collapsed; opening one lasts until the page reloads.
   const [unfolded, setUnfolded] = useState<string[]>([]);
   const unfold = (key: string, on: boolean) => setUnfolded(on ? [...unfolded, key] : unfolded.filter((k) => k !== key));
-  const allClosed = (inGroup: (c: Conversation) => boolean) => sessions.filter(inGroup).every((c) => c.closed);
   const [details, setDetails] = useState<Record<string, Conversation>>({});
   const [creating, setCreating] = useState(false);
   const reviewed = useRef(false);
@@ -565,25 +563,6 @@ function App() {
                 <Review all={sessions} sessions={mine} shown={tab === "Review"} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />
               </div>
             )}
-            {tab === "Sessions" && (
-              <div class="sessions">
-                <Scope>
-                  <div class="sessions-head">
-                    <Button label="New session" icon="plus" class="small primary" onClick={() => setCreating(true)} />
-                    {filters()}
-                  </div>
-                </Scope>
-                <Board
-                  list={shown}
-                  all={sessions}
-                  sort={sort}
-                  empty={empty}
-                  folded={(project, group) => (allClosed((c) => c.project === project && c.group === group) ? !unfolded.includes(`${project}\n${group}`) : undefined)}
-                  onFold={(project, group, on) => unfold(`${project}\n${group}`, !on)}
-                  onOpen={(id) => show(id)}
-                />
-              </div>
-            )}
             <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents"}>
               <Scope>
                 <div class="sidebar-head">
@@ -863,31 +842,17 @@ function Tiles({ list, all, open, onOpen }: { list: Conversation[]; all: Convers
   );
 }
 
+// A card holds only what tells sessions apart at a glance; the rest is in the head of the open session.
 function Tile({ c, chains, on, onOpen }: { c: Conversation; chains: Chains; on: boolean; onOpen: () => void }) {
-  const cls = ["tile", on && "on", attention(c) || (["working", "background", "queued"].includes(c.status) && c.status), c.unread && !on && "unread", c.closed ? "closed" : c.status === "exited" && "exited", blinks(c) && "yours"];
+  const pulse = attention(c);
+  const cls = ["tile", on && "on", pulse || (["working", "background", "queued"].includes(c.status) && c.status), c.unread && !on && "unread", c.closed ? "closed" : c.status === "exited" && "exited", blinks(c) && "yours"];
   return (
     <li class={cls.filter(Boolean).join(" ")} data-chain={c.id} onClick={onOpen} title={c.attention || c.escalation || undefined}>
       <CardTitle c={c} />
       <ChainRefs chains={chains} id={c.id} />
-      {c.escalation && <div class="reason">{c.escalation}</div>}
-      <div class="meta">
-        <span>
-          {harnessLabel(c.harness)} · {c.model || "default"}
-        </span>
-        <span class={`state ${c.waiting_for}`}>
-          <Dot c={c} />
-          {stateLabel(c)}
-        </span>
-      </div>
-      <div class="meta">
-        {c.status === "queued" ? (
-          <span>Not started</span>
-        ) : (
-          <>
-            <span title={usageTitle(c.usage, c.harness)}>{usageLabel(c.usage)}</span>
-            <span>Last {when(c.last_message)}</span>
-          </>
-        )}
+      <div class={`state ${c.waiting_for}`}>
+        {!pulse && !blinks(c) && <Dot c={c} />}
+        {stateLabel(c)}
       </div>
       <AgentsFold c={c} hidden={chains.folded.get(c.id)} />
     </li>
@@ -1319,7 +1284,12 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
               {sub?.type ? `${sub.type} · ` : `${harnessLabel(c.harness)} · `}
               {c.model || "default"}
             </span>
-            {sub && <span title={usageTitle(sub.usage, c.harness)}>{usageLabel(sub.usage)}</span>}
+            {sub ? (
+              <span title={usageTitle(sub.usage, c.harness)}>{usageLabel(sub.usage)}</span>
+            ) : (
+              !side && !queued && <span title={usageTitle(c.usage, c.harness)}>{usageLabel(c.usage)}</span>
+            )}
+            {!side && !queued && <span>Last {when(sub ? sub.last : c.last_message)}</span>}
             {sub?.branch && (
               <span class="branch mono" title={sub.worktree}>
                 <Icon name="worktree" />
