@@ -1948,7 +1948,7 @@ func TestAppTakesTheBrowserSettings(t *testing.T) {
 	}
 }
 
-// A session waiting for the user glows, card and last message alike, until the user types in its reply box; a click is not enough.
+// A session waiting for the user glows, card, directory tab and last message alike, until the user types in its reply box; a click is not enough.
 func TestYourTurnGlowsUntilTyping(t *testing.T) {
 	e := newEnv(t)
 	id := e.mustKK("new", "claude", "-C", e.work, "hello")
@@ -1959,7 +1959,8 @@ func TestYourTurnGlowsUntilTyping(t *testing.T) {
 	panel := fmt.Sprintf(`document.getElementById("panel-%s")`, id)
 	last := panel + `.querySelector(".feed.yours .feed-inner > :nth-last-child(1 of .msg)")`
 	p.until(last)
-	p.until(last + `.getAnimations().some((a) => a.animationName === "turn") && ` + tile + `.getAnimations().some((a) => a.animationName === "turn")`)
+	dirTab := `document.querySelector(".tabs .tab.dir.yours")`
+	p.until(last + `.getAnimations().some((a) => a.animationName === "turn") && ` + tile + `.getAnimations().some((a) => a.animationName === "turn") && ` + dirTab + `?.getAnimations().some((a) => a.animationName === "turn")`)
 	p.click(panel + `.querySelector(".feed")`)
 	p.click(panel + `.querySelector(".composer textarea")`)
 	time.Sleep(300 * time.Millisecond)
@@ -1970,7 +1971,7 @@ func TestYourTurnGlowsUntilTyping(t *testing.T) {
 	}
 	p.eval(panel+`.querySelector(".composer textarea").focus()`, nil)
 	p.call("Input.insertText", map[string]any{"text": "o"})
-	p.until(`!` + tile + `.classList.contains("yours") && !` + panel + `.querySelector(".feed.yours")`)
+	p.until(`!` + tile + `.classList.contains("yours") && !` + panel + `.querySelector(".feed.yours") && !` + dirTab)
 }
 
 // macOS scrolls a text box on Home and End; in the prompt they move the caret to the start and end of the line, with
@@ -2328,4 +2329,35 @@ func TestReviewAgentIsLinkedToItsSession(t *testing.T) {
 	}
 	p.until(fmt.Sprintf(`document.querySelector(".sidebar .tile[data-chain='%s'] .state").textContent === "Waiting for comments"`, agent))
 	p.shot("review-arrow")
+}
+
+func TestSessionHeadGroupsRows(t *testing.T) {
+	e := newEnv(t)
+	p := e.openPage(1400, 800)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	p.openSession(id)
+	p.until(`[...document.querySelectorAll(".conv-head .actions button")].some((b) => b.textContent.includes("Close"))`)
+	var rows []struct {
+		Left, Top float64
+		Labels    []string
+	}
+	p.eval(`[...document.querySelectorAll(".conv-head .actions > *")].filter((g) => g.offsetParent).map((g) => {
+		const r = g.getBoundingClientRect();
+		const tops = new Set([...g.querySelectorAll("button")].map((b) => b.getBoundingClientRect().top));
+		return { left: r.left, top: tops.size === 1 ? r.top : -1, labels: [...g.querySelectorAll("button")].map((b) => b.textContent.trim()) };
+	})`, &rows)
+	p.shot("session-head")
+	if len(rows) != 3 {
+		t.Fatalf("want views, controls and panel in three rows, got %+v", rows)
+	}
+	for i, r := range rows {
+		if r.Top < 0 || r.Left != rows[0].Left || (i > 0 && r.Top <= rows[i-1].Top) {
+			t.Fatalf("rows are not stacked and aligned to the left: %+v", rows)
+		}
+	}
+	var red bool
+	p.eval(`(() => { const b = [...document.querySelectorAll(".conv-head .actions button")].find((b) => b.textContent.includes("Close")); return getComputedStyle(b).color !== getComputedStyle(b.previousElementSibling || document.body).color })()`, &red)
+	if !red {
+		t.Fatal("Close is not red")
+	}
 }

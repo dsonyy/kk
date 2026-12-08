@@ -702,7 +702,7 @@ type DirTabProps = { n?: string; name: string; title: string; mono?: boolean; li
 // The tooltip of a directory tab names the state of its loudest session, like a collapsed group.
 function DirTab({ n, name, title, mono, list, konduktor, on, onPick, onClose }: DirTabProps) {
   const loud = loudest(list);
-  const cls = ["tab", "dir", on && "on", dirMark(list, konduktor)];
+  const cls = ["tab", "dir", on && "on", dirMark(list, konduktor), list.some((c) => !c.closed && blinks(c)) && "yours"];
   return (
     <div class={cls.filter(Boolean).join(" ")} title={loud ? `${title}\n${stateLabel(loud)}` : title} data-n={n} onClick={onPick}>
       <span class={mono ? "mono" : undefined}>{name}</span>
@@ -772,10 +772,11 @@ function MoreDirs({ live, hidden, finished, label, count, konduktor, onPick }: M
   };
   const marks = hidden.map((d) => dirMark(count(d), konduktor(d)));
   const mark = marks.includes("attention") ? "attention" : marks.includes("unread") ? "unread" : "";
+  const yours = hidden.some((d) => count(d).some((c) => !c.closed && blinks(c)));
   return (
     <div class="more" ref={ref}>
       <a
-        class={["tab", "more-tab", at && "on", mark].filter(Boolean).join(" ")}
+        class={["tab", "more-tab", at && "on", mark, yours && "yours"].filter(Boolean).join(" ")}
         title={mark === "attention" ? "A directory with a hidden tab needs you" : undefined}
         aria-expanded={!!at}
         onClick={(e) => {
@@ -1280,46 +1281,54 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
             </a>
           )}
           <div class="actions">
-            {!queued && (
-              <div class="modes">
-                <Button label="Chat" class={view === "chat" ? "small on" : "small"} onClick={() => setView("chat")} />
-                {!c.closed && !sub && <Button label="Terminal" icon="terminal" class={view === "terminal" ? "small on" : "small"} onClick={() => setView("terminal")} />}
-                <Button
-                  label="Media"
-                  icon="image"
-                  class={view === "media" ? "small on" : "small"}
-                  data-count={images.length || undefined}
-                  title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
-                  onClick={() => setView("media")}
-                />
-                {diagrams.length > 0 && (
+            <div class="button-row">
+              {!queued && (
+                <div class="modes">
+                  <Button label="Chat" class={view === "chat" ? "small on" : "small"} onClick={() => setView("chat")} />
+                  {!c.closed && !sub && <Button label="Terminal" icon="terminal" class={view === "terminal" ? "small on" : "small"} onClick={() => setView("terminal")} />}
                   <Button
-                    label="Diagrams"
-                    icon="diagram"
-                    class={view === "diagrams" ? "small on" : "small"}
-                    data-count={diagrams.length}
-                    title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
-                    onClick={() => setView("diagrams")}
+                    label="Media"
+                    icon="image"
+                    class={view === "media" ? "small on" : "small"}
+                    data-count={images.length || undefined}
+                    title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
+                    onClick={() => setView("media")}
                   />
+                  {diagrams.length > 0 && (
+                    <Button
+                      label="Diagrams"
+                      icon="diagram"
+                      class={view === "diagrams" ? "small on" : "small"}
+                      data-count={diagrams.length}
+                      title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
+                      onClick={() => setView("diagrams")}
+                    />
+                  )}
+                </div>
+              )}
+              {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={onReview} />}
+            </div>
+            {!sub && (
+              <div class="button-row">
+                {(exited || c.closed) && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
+                <Controls c={c} reload={reload} />
+                {!side && !c.closed && !queued && (
+                  <Button label="Schedule" icon="clock" class={c.schedule ? "small on" : "small"} title="Resume the session with a prompt on set days and times" onClick={() => setScheduling(true)} />
                 )}
               </div>
             )}
-            {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={onReview} />}
-            {(exited || c.closed) && !sub && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
-            {!sub && <Controls c={c} reload={reload} />}
-            {!side && !c.closed && !queued && !sub && (
-              <Button label="Schedule" icon="clock" class={c.schedule ? "small on" : "small"} title="Resume the session with a prompt on set days and times" onClick={() => setScheduling(true)} />
-            )}
-            {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
-              <Button
-                label={confirmClose ? "Confirm close" : "Close"}
-                icon="close"
-                class="small"
-                title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
-                onClick={close}
-              />
-            )}
-            {onHide && <Button label="Hide" icon="hide" class="small" title="Hide this panel, the agent keeps running" onClick={onHide} />}
+            <div class="button-row">
+              {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
+                <Button
+                  label={confirmClose ? "Confirm close" : "Close"}
+                  icon="close"
+                  class="small danger"
+                  title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
+                  onClick={close}
+                />
+              )}
+              {onHide && <Button label="Hide" icon="hide" class="small" title="Hide this panel, the agent keeps running" onClick={onHide} />}
+            </div>
           </div>
           <div class="meta">
             {sub ? (

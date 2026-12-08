@@ -290,14 +290,14 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .tile.called { border-color: var(--schedule); animation: called 1s ease-in-out infinite alternate; }
 .tile.called .state { color: var(--schedule); }
 @keyframes called { from { background-color: var(--bg); } to { background-color: var(--schedule-bg); } }
-.tile.yours:not(.attention, .called), .feed.yours .feed-inner > :nth-last-child(1 of .msg) { outline: 1px solid transparent; outline-offset: -1px; animation: turn 2s ease-in-out infinite; }
+.tile.yours:not(.attention, .called), .tabs .tab.yours:not(.attention), .feed.yours .feed-inner > :nth-last-child(1 of .msg) { outline: 1px solid transparent; outline-offset: -1px; animation: turn 2s ease-in-out infinite; }
 .tile.yours.on { outline-offset: -4px; }
 /* The fade in stays in the list, so the message does not fade in again when the blink stops. */
 .feed.yours .feed-inner > :nth-last-child(1 of .msg) { outline-offset: 6px; animation: enter .18s ease-out, turn 2s ease-in-out infinite; }
 /* A message has no padding of its own, so the glow spreads past it up to the outline. */
 .feed.yours .feed-inner > :nth-last-child(1 of .msg) { --turn-spread: 6px; }
 @keyframes turn { 50% { outline-color: var(--text-strong); background-color: var(--turn-bg); box-shadow: 0 0 0 var(--turn-spread) var(--turn-bg); } }
-@media (prefers-reduced-motion: reduce) { .tile.yours:not(.attention, .called), .feed.yours .feed-inner > :nth-last-child(1 of .msg) { animation: none; outline-color: var(--text-strong); background-color: var(--turn-bg); box-shadow: 0 0 0 var(--turn-spread) var(--turn-bg); } }
+@media (prefers-reduced-motion: reduce) { .tile.yours:not(.attention, .called), .tabs .tab.yours:not(.attention), .feed.yours .feed-inner > :nth-last-child(1 of .msg) { animation: none; outline-color: var(--text-strong); background-color: var(--turn-bg); box-shadow: 0 0 0 var(--turn-spread) var(--turn-bg); } }
 @media (prefers-reduced-motion: reduce) { .tile.working, .tile.attention, .tile.called, .group.attention > summary, .group.called > summary { animation: none; } .tile.attention, .group.attention > summary { background-color: var(--warn-bg); } .tile.called, .group.called > summary { background-color: var(--schedule-bg); } }
 
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
@@ -372,9 +372,12 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .modes { display: flex; }
 .modes button + button { margin-left: -1px; }
 .modes button.on { background: var(--surface-2); border-color: var(--text-strong); color: var(--text-strong); position: relative; }
-.conv-head .actions > button[data-count]::after { content: attr(data-count); margin-left: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.modes button[data-count]::after { content: attr(data-count); margin-left: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.conv-head .actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.conv-head .actions button[data-count]::after { content: attr(data-count); margin-left: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.conv-head .actions { flex: 0 0 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.conv-head .actions > * { display: flex; flex-wrap: wrap; gap: 6px; }
+.conv-head .actions > .button-row:empty { display: none; }
+button.danger { border-color: var(--err-line); color: var(--err-text); }
+button.danger:hover { background: var(--err-bg); border-color: var(--err-text); color: var(--err-text); }
 .status { color: var(--text-strong); }
 .status.conductor { color: var(--text); }
 .status.attention { color: var(--warn-text); }
