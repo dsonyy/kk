@@ -544,7 +544,8 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .diagram-stage { overflow: hidden; padding: 12px; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: zoom-in; }
 .diagram-stage.moved { touch-action: none; cursor: grab; }
 .diagram-stage:active { cursor: grabbing; }
-.diagram-canvas { transform-origin: 0 0; }
+.diagram-canvas.placed { position: relative; }
+.diagram-canvas.placed svg { position: absolute; left: var(--x); top: var(--y); width: var(--w); height: var(--h); max-width: none !important; max-height: none; margin: 0; }
 .diagram-canvas svg { display: block; height: auto; max-height: 70vh; margin-inline: auto; }
 /* Square corners like the rest of the app, and a halo that keeps the numbers on light and dark pie slices readable. */
 .diagram-stage svg rect, .diagrams .thumb svg rect { rx: 0; ry: 0; }
