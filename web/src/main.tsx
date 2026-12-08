@@ -115,7 +115,7 @@ function Markdown({ text, images = [], partial, tasks }: { text: string; images?
 // opens, so at most one panel is unpinned.
 type Panel = { id: string; pinned: boolean };
 
-// Where the page is: the tab, the directory (empty for All), that directory's open panels and the session under review.
+// Where the page is: the tab, the directory (empty until there is one), that directory's open panels and the session under review.
 // The hash holds it as tab/directory/panels/review. A hash from before the directories holds only the panels.
 type Place = { tab: Tab; dir: string; panels: Panel[]; review: string };
 
@@ -183,16 +183,12 @@ function App() {
   // A directory opens with the view the user looked at last.
   const lastView = useRef<Tab>(isView(tab) ? tab : "Agents");
   if (isView(tab)) lastView.current = tab;
-  // Inside a directory the directory filter has nothing to choose; it stays saved for All.
-  const mine = dir ? sessions.filter((c) => c.project === dir) : sessions;
-  const scoped = dir ? { ...filter, dirs: [] } : filter;
-  const shown = mine.filter((c) => matches(scoped, c)).sort(compare(sort));
+  const mine = sessions.filter((c) => c.project === dir);
+  const shown = mine.filter((c) => matches(filter, c)).sort(compare(sort));
   // Closed sessions come after the open ones in the sidebar; both keep the chosen order.
   const list = [...shown.filter((c) => !c.closed), ...shown.filter((c) => c.closed)];
-  const empty = mine.length ? "No sessions match the filters." : dir ? "No sessions in this directory." : "No sessions yet.";
-  const filters = () => (
-    <Filters sessions={mine} shown={shown.length} filter={scoped} dirs={!dir} onChange={(f) => setFilter(dir ? { ...f, dirs: filter.dirs } : f)} sort={sort} onSort={setSort} />
-  );
+  const empty = mine.length ? "No sessions match the filters." : dir ? "No sessions in this directory." : sessions.length ? "Pick a directory in More." : "No sessions yet.";
+  const filters = () => <Filters sessions={mine} shown={shown.length} filter={filter} onChange={setFilter} sort={sort} onSort={setSort} />;
   // Groups whose sessions are all closed start collapsed; opening one lasts until the page reloads.
   const [unfolded, setUnfolded] = useState<string[]>([]);
   const unfold = (key: string, on: boolean) => setUnfolded(on ? [...unfolded, key] : unfolded.filter((k) => k !== key));
@@ -337,8 +333,12 @@ function App() {
     localStorage.setItem("kk.hiddenTabs", JSON.stringify(next));
     setHidden(next);
   };
+  // Closing the shown tab goes to the one beside it.
   const hideTab = (d: string) => {
-    if (d === placeRef.current.dir) go({ dir: "" });
+    if (d === placeRef.current.dir) {
+      const rest = tabDirs.filter((x) => x !== d);
+      pick(rest[Math.min(tabDirs.indexOf(d), rest.length - 1)] ?? "");
+    }
     storeHidden([...hidden, d]);
   };
   useEffect(() => {
@@ -354,12 +354,16 @@ function App() {
     localStorage.setItem("kk.tabs", JSON.stringify(tabDirs));
     setKept(tabDirs);
   }, [konduktors, tabDirs.join("\n")]);
+  // A view always shows a directory once there is one.
+  useEffect(() => {
+    if (isView(tab) && !dir && konduktors && tabDirs.length) pick(tabDirs[0]);
+  }, [tab, dir, konduktors, tabDirs.join("\n")]);
   const hiddenLive = live.filter((d) => d !== dir && hidden.includes(d)).sort((a, b) => byName(label(a), label(b)));
   const finished = projects.filter((p) => !live.includes(p)).sort((a, b) => byActivity(inDir(a), inDir(b)));
-  // The top tabs are numbered from 1 in the order they stand: All, the directories, then the global tabs. A digit opens
+  // The top tabs are numbered from 1 in the order they stand: the directories, then the global tabs. A digit opens
   // its tab, and Alt with the digit does it while typing.
   const order = useRef<(() => void)[]>([]);
-  order.current = [...["", ...tabDirs].map((d) => () => pick(d)), ...globals.map((t) => () => go({ tab: t }))];
+  order.current = [...tabDirs.map((d) => () => pick(d)), ...globals.map((t) => () => go({ tab: t }))];
   const number = (i: number) => (i < 9 ? String(i + 1) : undefined);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -400,20 +404,7 @@ function App() {
     return () => window.removeEventListener("resize", reveal);
   }, [dir, tab]);
 
-  const [collapsed, setCollapsed] = useState<string[]>(() => JSON.parse(localStorage.getItem("kk.collapsed") || "[]"));
-  const collapse = (key: string, on: boolean) => {
-    const next = on ? [...collapsed, key] : collapsed.filter((p) => p !== key);
-    localStorage.setItem("kk.collapsed", JSON.stringify(next));
-    setCollapsed(next);
-  };
-  // In All the sidebar groups sessions by directory. A group follows its first session, its name when sorting by title, and
-  // puts work in progress first when sorting by activity. Inside a directory the open sessions form one list, and the closed
-  // ones sit below it in a group that starts collapsed.
-  const groups = new Map<string, Conversation[]>();
-  for (const c of list) groups.set(c.project, [...(groups.get(c.project) ?? []), c]);
-  const keys = [...groups.keys()];
-  if (sort === "title") keys.sort((a, b) => byName(label(a), label(b)));
-  if (sort === "active") keys.sort((a, b) => byActivity(groups.get(a)!, groups.get(b)!));
+  // The open sessions form one list in the sidebar, and the closed ones sit below it in a group that starts collapsed.
   const going = list.filter((c) => !c.closed);
   const gone = list.filter((c) => c.closed);
   const goneKey = `${dir}\nclosed`;
@@ -448,11 +439,11 @@ function App() {
     document.getElementById(`panel-${focus.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
     document.querySelector(`.sidebar .tile[data-chain="${focus.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [focus]);
-  // A session opens in its own directory, unless All is shown or the directory is given.
+  // A session opens in its own directory, unless the directory is given.
   const show = (id: string, to?: string) => {
     const cur = placeRef.current;
     const project = sessions.find((c) => c.id === id.split(":")[0])?.project;
-    const target = to ?? (cur.dir && project ? project : cur.dir);
+    const target = to ?? project ?? cur.dir;
     const list = target === cur.dir ? cur.panels : (storedPanels()[target] ?? []);
     const slot = list.findIndex((p) => !p.pinned);
     const next = list.some((p) => p.id === id) ? list : slot < 0 ? [...list, { id, pinned: false }] : list.map((p, i) => (i === slot ? { id, pinned: false } : p));
@@ -467,7 +458,9 @@ function App() {
     localStorage.setItem("kk.conductor", "");
     setKonduktor(true);
     setAway(undefined);
-    if (konduktorOf(placeRef.current.dir)?.id !== id) pick(k.scope ?? "");
+    if (konduktorOf(placeRef.current.dir)?.id === id) return;
+    if (k.scope) pick(k.scope);
+    else setAway("");
   };
   useEffect(() => {
     if (!toOpen || !konduktors) return;
@@ -489,11 +482,10 @@ function App() {
           <b>k</b>ondu<b>k</b>tor
         </span>
         <div class="dirs" ref={dirsRef}>
-          <DirTab n={number(0)} name="All" title="Every directory" list={sessions} konduktor={konduktorOf("")} on={isView(tab) && !dir} onPick={() => pick("")} />
           {tabDirs.map((d, i) => (
             <DirTab
               key={d}
-              n={number(i + 1)}
+              n={number(i)}
               name={label(d)}
               title={d}
               mono
@@ -517,7 +509,7 @@ function App() {
           />
         )}
         {globals.map((t, i) => (
-          <a class={t === tab ? "tab global on" : "tab global"} data-n={number(tabDirs.length + 1 + i)} onClick={() => go({ tab: t })}>
+          <a class={t === tab ? "tab global on" : "tab global"} data-n={number(tabDirs.length + i)} onClick={() => go({ tab: t })}>
             {t}
           </a>
         ))}
@@ -541,8 +533,8 @@ function App() {
                 {views.map((v) => (
                   <Button key={v} label={v} class={v === tab ? "tab on" : "tab"} aria-pressed={v === tab} onClick={() => go({ tab: v })} />
                 ))}
-                <span class="where mono" title={dir || undefined}>
-                  {dir || "Every directory"}
+                <span class="where mono" title={dir}>
+                  {dir}
                 </span>
               </nav>
             </Scope>
@@ -556,7 +548,7 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {tab === "Review" && <Review all={sessions} sessions={dir ? inDir(dir) : sessions} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />}
+            {tab === "Review" && <Review all={sessions} sessions={mine} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />}
             {tab === "Sessions" && (
               <div class="sessions">
                 <Scope>
@@ -570,7 +562,6 @@ function App() {
                   all={sessions}
                   sort={sort}
                   empty={empty}
-                  projects={!dir}
                   folded={(project, group) => (allClosed((c) => c.project === project && c.group === group) ? !unfolded.includes(`${project}\n${group}`) : undefined)}
                   onFold={(project, group, on) => unfold(`${project}\n${group}`, !on)}
                   onOpen={(id) => show(id)}
@@ -586,40 +577,9 @@ function App() {
               </Scope>
               <div class="groups">
                 {list.length === 0 && <div class="empty">{empty}</div>}
-                {dir ? (
-                  <>
-                    {going.length > 0 && <Tiles list={going} all={sessions} open={open} onOpen={show} />}
-                    {gone.length > 0 && (
-                      <Group
-                        all={sessions}
-                        name="Closed"
-                        muted
-                        list={gone}
-                        open={open}
-                        collapsed={!unfolded.includes(goneKey)}
-                        onCollapse={(on) => unfold(goneKey, !on)}
-                        onOpen={show}
-                      />
-                    )}
-                  </>
-                ) : (
-                  keys.map((key) => {
-                    const closed = allClosed((c) => c.project === key);
-                    return (
-                      <Group
-                        key={key}
-                        all={sessions}
-                        title={key}
-                        name={label(key)}
-                        mono
-                        list={groups.get(key)!}
-                        open={open}
-                        collapsed={closed ? !unfolded.includes(key) : collapsed.includes(key)}
-                        onCollapse={(on) => (closed ? unfold(key, !on) : collapse(key, on))}
-                        onOpen={show}
-                      />
-                    );
-                  })
+                {going.length > 0 && <Tiles list={going} all={sessions} open={open} onOpen={show} />}
+                {gone.length > 0 && (
+                  <Group all={sessions} name="Closed" list={gone} open={open} collapsed={!unfolded.includes(goneKey)} onCollapse={(on) => unfold(goneKey, !on)} onOpen={show} />
                 )}
               </div>
               <Glenz page={`${tab} ${dir} ${konduktor} ${sessions.length} ${open.filter((id) => details[id]).join()}`} />
@@ -839,10 +799,7 @@ const loudest = (list: Conversation[]) => list.filter((c) => !c.closed && loudne
 
 type GroupProps = {
   all: Conversation[];
-  title?: string;
   name: string;
-  mono?: boolean;
-  muted?: boolean;
   list: Conversation[];
   open: string[];
   collapsed: boolean;
@@ -850,15 +807,15 @@ type GroupProps = {
   onOpen: (id: string) => void;
 };
 
-function Group({ all, title, name, mono, muted, list, open, collapsed, onCollapse, onOpen }: GroupProps) {
+function Group({ all, name, list, open, collapsed, onCollapse, onOpen }: GroupProps) {
   const loud = loudest(list);
   const unread = list.some((c) => c.unread && !open.includes(c.id));
   const cls = ["group", collapsed && loud && attention(loud), collapsed && unread && "unread"];
   return (
     <details class={cls.filter(Boolean).join(" ")} open={!collapsed} onToggle={(e) => e.currentTarget.open === collapsed && onCollapse(!collapsed)}>
-      <summary title={title}>
+      <summary>
         <Icon name="chevron" />
-        <span class={["name", mono && "mono", muted && "muted"].filter(Boolean).join(" ")}>{name}</span>
+        <span class="name muted">{name}</span>
         {collapsed && loud && (
           <span class={`state ${loud.waiting_for}`} title={loud.escalation || loud.attention || undefined}>
             <Dot c={loud} />
@@ -1697,7 +1654,7 @@ type PickProps = {
   onPick: (dir: string) => void;
 };
 
-// The head of the konduktor panel: a menu of All and every directory, and while the menu's choice differs from the tab,
+// The head of the konduktor panel: a menu of the main konduktor and every directory, and while the menu's choice differs from the tab,
 // the way back to the tab's directory.
 function KonduktorPick({ dirs, shown, of, label, tab, onPick }: PickProps) {
   const [at, setAt] = useState<{ top: number; left: number }>();
@@ -1715,7 +1672,7 @@ function KonduktorPick({ dirs, shown, of, label, tab, onPick }: PickProps) {
     };
   }, [at]);
   const k = of(shown);
-  const name = (d: string) => (d ? label(d) : "All");
+  const name = (d: string) => (d ? label(d) : "main");
   return (
     <div class="konduktor-pick" ref={ref}>
       <h1>
@@ -1838,7 +1795,7 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
   const [prompt, setPrompt] = useState("");
   const [harness, setHarness] = useState(localStorage.getItem("kk.harness") || "claude");
   const [models, setModels] = useState<Record<string, string>>(() => JSON.parse(localStorage.getItem("kk.models") || "{}"));
-  // The directory shown, or in All the one used last.
+  // The directory shown, or the one used last.
   const [dir, setDir] = useState(here || localStorage.getItem("kk.dir") || "");
   const [busy, setBusy] = useState(false);
   const [past, setPast] = useState<PastSession[]>([]);

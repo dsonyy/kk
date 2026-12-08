@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -244,17 +243,6 @@ func TestKonduktorPanel(t *testing.T) {
 	head := `document.querySelector(".side-panel .konduktor-name")?.textContent`
 	away := `document.querySelector(".side-panel .konduktor-away")`
 	notStarted := `(document.querySelector(".side-panel .konduktor-pick h1 .muted")?.textContent === "not started")`
-	pickRow := func(name string) {
-		p.click(`document.querySelector(".side-panel .konduktor-name")`)
-		p.click(fmt.Sprintf(`[...document.querySelectorAll(".dir-menu .dir-item")].find((b) => b.querySelector(".mono").textContent === %q)`, name))
-	}
-	// All shows the main konduktor.
-	p.until(head + ` === "All"`)
-	if n := len(p.texts(".side-panel .pin")); n != 0 {
-		t.Fatal("the konduktor panel has a pin")
-	}
-	p.shot("konduktor-all")
-
 	// A directory without a konduktor offers to start one with the first message.
 	p.dirTab("alpha")
 	p.until(`document.querySelector(".side-panel .konduktor-hint")?.textContent === "The konduktor of alpha starts with your first message."`)
@@ -274,20 +262,21 @@ func TestKonduktorPanel(t *testing.T) {
 	}
 	k := ks[1].ID
 	p.until(head + ` === "alpha" && !` + notStarted)
+	if n := len(p.texts(".side-panel .pin")); n != 0 {
+		t.Fatal("the konduktor panel has a pin")
+	}
 	p.shot("konduktor-alpha")
 
 	// It follows the tab.
 	p.dirTab("beta")
 	p.until(head + ` === "beta" && ` + notStarted + ` && document.querySelector(".side-panel .konduktor-hint")`)
-	p.dirTab("All")
-	p.until(head + ` === "All" && !` + away)
 
 	// The menu lists main and every directory, also those whose konduktor has not started.
 	// The answer shows before the konduktor's turn ends.
 	e.waitFor("the alpha konduktor's turn", k, turnEnded)
 	p.click(`document.querySelector(".side-panel .konduktor-name")`)
 	p.until(`[...document.querySelectorAll(".dir-menu .dir-item")].some((b) => b.textContent === "alphaYour turn")`)
-	if got := p.texts(".dir-menu .dir-item"); !slices.Equal(got, []string{"AllYour turn", "alphaYour turn", "betanot started", "gammanot started"}) {
+	if got := p.texts(".dir-menu .dir-item"); !slices.Equal(got, []string{"mainYour turn", "alphaYour turn", "betanot started", "gammanot started"}) {
 		t.Fatalf("konduktor menu: %q", got)
 	}
 	p.shot("konduktor-menu")
@@ -295,17 +284,17 @@ func TestKonduktorPanel(t *testing.T) {
 	p.until(`!document.querySelector(".dir-menu")`)
 
 	// A konduktor picked in the menu holds until the tab changes, and the head offers the way back.
-	pickRow("alpha")
-	p.until(head + ` === "alpha" && !` + notStarted + ` && ` + away + `?.textContent === "Showing alpha, not All.Back to All"`)
+	p.pickKonduktor("main")
+	p.until(head + ` === "main" && ` + away + `?.textContent === "Showing main, not beta.Back to beta"`)
 	p.shot("konduktor-away")
 	p.dirTab("beta")
 	p.until(head + ` === "beta" && ` + notStarted + ` && !` + away)
-	pickRow("alpha")
+	p.pickKonduktor("alpha")
 	p.until(head + ` === "alpha" && !` + notStarted)
 	p.click(`[...document.querySelectorAll(".side-panel .konduktor-away button")].find((b) => b.textContent === "Back to beta")`)
 	p.until(head + ` === "beta" && ` + notStarted + ` && !` + away)
 	// Picking the tab again also ends it, and a konduktor picked before it starts is the one a message starts.
-	pickRow("gamma")
+	p.pickKonduktor("gamma")
 	p.until(head + ` === "gamma" && ` + notStarted + ` && document.querySelector(".side-panel .konduktor-hint")?.textContent.includes("gamma")`)
 	p.shot("konduktor-away-start")
 	p.dirTab("beta")

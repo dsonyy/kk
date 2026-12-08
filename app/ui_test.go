@@ -564,7 +564,7 @@ func TestLogo(t *testing.T) {
 		p.resize(width, 900)
 		var got struct {
 			Text, Bold, Rest, Transform, Line, TabLine string
-			// Distances in pixels: of the logo from the left end of the bar and from the first tab, between their bottom edges
+			// Distances in pixels: of the logo from the left end of the bar and from where the directory tabs start, between their bottom edges
 			// and between the baselines of their texts. Hidden is how much of the logo does not fit in its box.
 			Left, ToTabs, Bottom, Baseline, Hidden float64
 		}
@@ -586,7 +586,7 @@ func TestLogo(t *testing.T) {
 			const line = (el) => { const s = getComputedStyle(el); return s.borderBottomWidth + " " + s.borderBottomColor }
 			const l = logo.getBoundingClientRect(), t = tab.getBoundingClientRect()
 			return { text: logo.textContent, ...weights, transform: getComputedStyle(logo).textTransform, line: line(logo), tabLine: line(bar.querySelector(".tab:not(.on)")),
-				left: l.left - bar.getBoundingClientRect().left, toTabs: t.left - l.right, bottom: l.bottom - t.bottom,
+				left: l.left - bar.getBoundingClientRect().left, toTabs: bar.querySelector(".dirs").getBoundingClientRect().left - l.right, bottom: l.bottom - t.bottom,
 				baseline: baseline(logo) - baseline(tab), hidden: logo.scrollWidth - logo.clientWidth }
 		})()`, &got)
 		if got.Text != "konduktor" || got.Bold != "kk" || got.Rest != "ondutor" || got.Transform != "none" {
@@ -1054,8 +1054,7 @@ func TestSendingKeepsTheScrollPosition(t *testing.T) {
 		feed := panel.root + `.querySelector(".feed")`
 		area := panel.root + `.querySelector(".composer textarea")`
 		if panel.name == "konduktor" {
-			// The panel of the All tab holds the main konduktor.
-			p.click(`document.querySelector('nav.tabs [title^="Every directory"]')`)
+			p.pickKonduktor("main")
 		}
 		p.until(feed + `?.scrollHeight > 3 * ` + feed + `?.clientHeight`)
 		typeText := func(text string) {
@@ -1366,10 +1365,10 @@ func TestStarredSessions(t *testing.T) {
 	shown(".sidebar", starred, queued)
 	p.shot("star filter")
 	// The filter combines with the state filter, as the other filters do.
-	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ dirs: [], states: ["Queued"], starred: true }))`, nil)
+	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ states: ["Queued"], starred: true }))`, nil)
 	p.call("Page.reload", nil)
 	shown(".sidebar", queued)
-	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ dirs: [], states: [], starred: true }))`, nil)
+	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ states: [], starred: true }))`, nil)
 	p.call("Page.reload", nil)
 	shown(".sidebar", starred, queued)
 
@@ -1731,7 +1730,7 @@ func TestShownMessagesAppearAtOnce(t *testing.T) {
 	p.shownAtOnce("load")
 
 	p.eval(`phase = "directory tab"`, nil)
-	p.click(`document.querySelector('nav.tabs [title^="Every directory"]')`)
+	p.click(`[...document.querySelectorAll("nav.tabs .tab.global")].find((a) => a.textContent === "Logs")`)
 	sendAndWait("third")
 	p.eval(work+".click()", nil)
 	p.until(answers + `?.length === 3`)

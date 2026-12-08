@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Conversation } from "./api";
 import { Button, Check } from "./mnemonic";
 
-export type Filter = { dirs: string[]; states: string[]; starred: boolean };
+export type Filter = { states: string[]; starred: boolean };
 
 const yourTurn = (c: Conversation) => !c.closed && c.waiting_for === "user";
 // A konduktor waits for the user whenever it is idle; only an agent stopped mid-task awaits an answer.
@@ -34,14 +34,14 @@ const states: Record<string, (c: Conversation) => boolean> = {
 };
 
 export function matches(f: Filter, c: Conversation) {
-  return (!f.dirs.length || f.dirs.includes(c.project)) && (!f.states.length || f.states.some((s) => states[s]?.(c))) && (!f.starred || !!c.starred);
+  return (!f.states.length || f.states.some((s) => states[s]?.(c))) && (!f.starred || !!c.starred);
 }
 
 export function useFilter(): [Filter, (f: Filter) => void] {
   const [filter, setFilter] = useState<Filter>(() => {
-    const f: Filter = { dirs: [], states: [], starred: false, ...JSON.parse(localStorage.getItem("kk.filter") || "{}") };
+    const f: Filter = { states: [], starred: false, ...JSON.parse(localStorage.getItem("kk.filter") || "{}") };
     // A filter saved before the rebrand.
-    return { ...f, states: f.states.map((s) => (s === "Conductor's turn" ? "konduktor's turn" : s)) };
+    return { states: f.states.map((s) => (s === "Conductor's turn" ? "konduktor's turn" : s)), starred: f.starred };
   });
   return [
     filter,
@@ -116,9 +116,9 @@ export function shortName(project: string, all: string[]) {
   return all.filter((p) => p.endsWith(`/${last}`)).length > 1 ? parts.slice(-2).join("/") : last;
 }
 
-type MenuProps = { label: string; options: [string, string][]; selected: string[]; mono?: boolean; single?: boolean; onChange: (selected: string[]) => void };
+type MenuProps = { label: string; options: [string, string][]; selected: string[]; single?: boolean; onChange: (selected: string[]) => void };
 
-function Menu({ label, options, selected, mono, single, onChange }: MenuProps) {
+function Menu({ label, options, selected, single, onChange }: MenuProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -143,9 +143,9 @@ function Menu({ label, options, selected, mono, single, onChange }: MenuProps) {
     <div class="menu" ref={ref}>
       <Button label={text} class={selected.length && !single ? "small on" : "small"} aria-expanded={open} onClick={() => setOpen(!open)} />
       {open && (
-        <div class={mono ? "menu-list mono" : "menu-list"}>
+        <div class="menu-list">
           {options.map(([value, text]) => (
-            <div key={value} title={mono ? value : undefined}>
+            <div key={value}>
               {single ? (
                 <Check label={text} type="radio" checked={selected.includes(value)} onClick={() => pick(value)} />
               ) : (
@@ -159,15 +159,12 @@ function Menu({ label, options, selected, mono, single, onChange }: MenuProps) {
   );
 }
 
-// dirs shows the directory menu, which only All needs.
-type FiltersProps = { sessions: Conversation[]; shown: number; filter: Filter; dirs: boolean; onChange: (f: Filter) => void; sort: Sort; onSort: (s: Sort) => void };
+type FiltersProps = { sessions: Conversation[]; shown: number; filter: Filter; onChange: (f: Filter) => void; sort: Sort; onSort: (s: Sort) => void };
 
-export function Filters({ sessions, shown, filter, dirs, onChange, sort, onSort }: FiltersProps) {
-  const projects = [...new Set([...sessions.map((c) => c.project), ...filter.dirs])].sort();
-  const active = filter.dirs.length + filter.states.length > 0 || filter.starred;
+export function Filters({ sessions, shown, filter, onChange, sort, onSort }: FiltersProps) {
+  const active = filter.states.length > 0 || filter.starred;
   return (
     <div class="filters">
-      {dirs && <Menu label="Directory" mono options={projects.map((p) => [p, shortName(p, projects)])} selected={filter.dirs} onChange={(d) => onChange({ ...filter, dirs: d })} />}
       <Menu label="State" options={Object.keys(states).map((s) => [s, s])} selected={filter.states} onChange={(s) => onChange({ ...filter, states: s })} />
       <Button
         label="Starred"
@@ -178,7 +175,7 @@ export function Filters({ sessions, shown, filter, dirs, onChange, sort, onSort 
         onClick={() => onChange({ ...filter, starred: !filter.starred })}
       />
       <Menu label="Sort" single options={Object.entries(sorts)} selected={[sort]} onChange={([s]) => onSort(s as Sort)} />
-      {active && <Button label="Clear" class="small" title="Show all sessions" onClick={() => onChange({ dirs: [], states: [], starred: false })} />}
+      {active && <Button label="Clear" class="small" title="Show all sessions" onClick={() => onChange({ states: [], starred: false })} />}
       {active && (
         <span class="muted">
           {shown} of {sessions.length}

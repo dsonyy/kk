@@ -306,7 +306,6 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .menu-list { position: absolute; z-index: 3; top: calc(100% + 2px); left: 0; min-width: 100%; max-width: 276px; max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line-strong); background: var(--surface); }
 .menu-list .check { white-space: nowrap; }
 .menu-list .check > span { overflow: hidden; text-overflow: ellipsis; }
-.menu-list.mono .check { font-family: var(--font-mono); }
 .sessions { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .sessions-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: var(--gap) var(--gap) 0; }
 
@@ -319,7 +318,6 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .day-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); align-items: start; gap: 8px; }
 .column { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); background: var(--surface); }
 .column header { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-.column .project { font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .column h1 { font-size: 15px; color: var(--text-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .column h1.muted { color: var(--text-dim); }
 .column .name { display: flex; align-items: center; gap: 6px; min-width: 0; }
