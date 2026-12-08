@@ -1969,3 +1969,49 @@ func TestYourTurnGlowsUntilTyping(t *testing.T) {
 	p.call("Input.insertText", map[string]any{"text": "o"})
 	p.until(`!` + tile + `.classList.contains("yours") && !` + panel + `.querySelector(".feed.yours")`)
 }
+
+func TestChatListsPullRequests(t *testing.T) {
+	e := newEnv(t, "KK_PR_INTERVAL=0s")
+	prs := []map[string]any{fakePR(7, "CSV export endpoint", "OPEN", "export")}
+	cmd := "gh pr create --title x"
+	for n := 20; n < 30; n++ {
+		prs = append(prs, fakePR(n, fmt.Sprintf("Other %d", n), "MERGED", fmt.Sprintf("b%d", n)))
+		cmd += fmt.Sprintf(" && gh pr view %d", n)
+	}
+	e.ghPRs(prs...)
+	exec.Command("git", "-C", e.work, "init", "-q", "-b", "export").Run()
+	id := e.mustKK("new", "claude", "-C", e.work, "run: "+cmd)
+	e.waitFor("pull requests", id, func(c convView) bool { return len(c.PRs) == 11 && c.PRs[10].State == "merged" })
+	p := e.openPage(1400, 900)
+	p.openSession(id)
+	p.until(`document.querySelectorAll(".conv-head .prs .pr").length === 9`)
+	var row struct {
+		Texts []string
+		Hrefs []string
+		Label string
+		Fits  bool
+	}
+	read := `(() => { const prs = [...document.querySelectorAll(".conv-head .prs .pr, .conv-head .prs button")], head = document.querySelector(".conv-head").getBoundingClientRect();
+		return { texts: prs.map((a) => [...a.children].map((s) => s.textContent).join("|") || a.textContent), hrefs: prs.map((a) => a.getAttribute("href") || ""),
+			label: document.querySelector(".conv-head .prs .label").textContent, fits: prs.every((a) => { const r = a.getBoundingClientRect(); return r.left >= head.left && r.right <= head.right; }) }; })()`
+	p.eval(read, &row)
+	if row.Texts[0] != "#7|CSV export endpoint|open" || row.Hrefs[0] != "https://github.com/acme/app/pull/7" || row.Label != "Mentions" {
+		t.Fatalf("the pull request the session works on: %+v", row)
+	}
+	if row.Texts[1] != "#20" || row.Hrefs[8] != "https://github.com/acme/app/pull/27" || row.Texts[9] != "2 more" || !row.Fits {
+		t.Fatalf("the mentioned pull requests: %+v", row)
+	}
+	p.shot("prs")
+	p.click(`document.querySelector(".conv-head .prs button")`)
+	p.until(`document.querySelectorAll(".conv-head .prs .pr").length === 11`)
+	p.eval(read, &row)
+	if row.Texts[10] != "#29" || row.Texts[11] != "Fewer" {
+		t.Fatalf("every mentioned pull request: %+v", row)
+	}
+	// Narrow, the row wraps inside the chat.
+	p.resize(700, 900)
+	p.eval(read, &row)
+	if !row.Fits {
+		t.Fatalf("the row leaves the chat when it is narrow: %+v", row)
+	}
+}

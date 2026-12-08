@@ -93,10 +93,12 @@ type Tail struct {
 	// codexTotal is the last running total of a Codex thread, and model the model of its current turn.
 	codexTotal codexCount
 	model      string
+	// PRs holds the pull requests the transcript names, by reference, with whether the agent works on each.
+	PRs map[string]bool
 }
 
 func newTail(path string) *Tail {
-	return &Tail{path: path, tools: map[string]int{}, forks: map[string]int{}, tasks: map[string]time.Time{}, metered: map[string]metered{}, agents: map[string]string{}}
+	return &Tail{path: path, tools: map[string]int{}, forks: map[string]int{}, tasks: map[string]time.Time{}, metered: map[string]metered{}, agents: map[string]string{}, PRs: map[string]bool{}}
 }
 
 func (t *Tail) read(parse func(*Tail, []byte)) (bool, error) {
@@ -174,6 +176,7 @@ func (t *Tail) fork(l claudeLine) {
 
 func (t *Tail) add(e Event) {
 	t.Events = append(t.Events, e)
+	t.notePRs(e)
 	switch e.Kind {
 	case kindUser:
 		t.Activity.Turns++
@@ -239,6 +242,7 @@ func (t *Tail) toolResult(ref, output string, failed bool) {
 	if i, ok := t.tools[ref]; ok {
 		t.Events[i].Output = output
 		t.Events[i].Failed = failed
+		t.notePRs(t.Events[i])
 		delete(t.tools, ref)
 	}
 }

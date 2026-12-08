@@ -55,6 +55,8 @@ type Conversation struct {
 	Escalation string `yaml:"escalation,omitempty" json:"escalation,omitempty"`
 	// Group names the feature the agent works on, shared by the agents of one project that work on the same thing.
 	Group string `yaml:"group,omitempty" json:"group,omitempty"`
+	// PRs are the pull requests the agent works on, then the ones it only mentions.
+	PRs []PullRequest `yaml:"prs,omitempty" json:"prs,omitempty"`
 	// Starred marks a conversation the user wants to find again.
 	Starred bool `yaml:"starred,omitempty" json:"starred,omitempty"`
 	// Sleeping marks an agent kk stopped after a long time without activity. It waits for nobody.

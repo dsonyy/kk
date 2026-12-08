@@ -95,7 +95,8 @@ Only when the user mentions kk, konduktor, sessions or other agents, read first:
 - {{BIN}} help - the CLI: list, read and message other sessions
 - {{SOURCE}}/docs/agents.md - how kk works, for an agent working inside it
 - {{SOURCE}}/AGENTS.md - the code, only when changing kk itself
-State is in {{HOME}}, read-only. Otherwise ignore kk.
+State is in {{HOME}}, read-only. Otherwise ignore kk, with one exception: after you open a pull request or push to
+one, run "{{BIN}} pr <its link or number>" once, so kk lists it with this session.
 `
 
 // placeholders maps each placeholder of the prompts to its value.

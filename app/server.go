@@ -67,6 +67,15 @@ type Server struct {
 	starting sync.Mutex
 	// roster holds, per konduktor, the lines about other konduktors that started or closed, until it hears of them.
 	roster map[string][]string
+	// prWork queues the conversations whose pull requests GitHub is asked about, and prAsked holds when each was queued last.
+	prWork  chan string
+	prAsked map[string]time.Time
+	// prLater marks the conversations whose next refresh waits for the interval to pass.
+	prLater map[string]bool
+	// prRefs holds, per conversation, the numbers and branches its transcript names that GitHub has to turn into pull
+	// requests, with whether the agent works on each. prSeen holds every one that was ever taken.
+	prRefs map[string]map[string]bool
+	prSeen map[string]bool
 }
 
 type convView struct {
@@ -147,6 +156,7 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/reset", s.handleReset)
 	api("POST /api/conversations/{id}/escalate", s.handleEscalate)
 	api("POST /api/conversations/{id}/group", s.handleSetGroup)
+	api("POST /api/conversations/{id}/prs", s.handleReportPR)
 	api("PUT /api/conversations/{id}/star", s.handleStar)
 	api("DELETE /api/conversations/{id}/star", s.handleStar)
 	api("PUT /api/conversations/{id}/title", s.handleTitle)
@@ -334,8 +344,12 @@ func (s *Server) handleShow(r *http.Request) (any, error) {
 	}
 	if c.Closed {
 		// The tick leaves closed conversations alone, so their transcript is read when someone opens them.
-		s.readTail(c)
+		if t := s.readTail(c); t != nil && c.Role == "" {
+			s.takePRs(c.ID, t.PRs)
+			c, _ = s.store.get(c.ID)
+		}
 	}
+	s.queuePRs(c.ID)
 	return s.view(c, true), nil
 }
 
@@ -1073,6 +1087,9 @@ func (s *Server) handleHook(r *http.Request) (any, error) {
 	if changed {
 		s.publish(id)
 	}
+	if event == "Stop" {
+		s.queuePRs(id)
+	}
 	return map[string]bool{"ok": true}, nil
 }
 
@@ -1139,6 +1156,9 @@ func (s *Server) tick() {
 			continue
 		}
 		events := s.readTail(c)
+		if events != nil && c.Role == "" {
+			s.takePRs(c.ID, events.PRs)
+		}
 		activity, agents := s.activity(c)
 		open, settled := s.background(c)
 		_, changed := s.store.update(c.ID, func(c *Conversation) bool {
@@ -1236,6 +1256,7 @@ func (s *Server) readTail(c Conversation) *Tail {
 		return nil
 	}
 	cp := *t
+	cp.PRs = maps.Clone(t.PRs)
 	return &cp
 }
 

@@ -58,6 +58,8 @@ export type Conversation = {
   // A scheduled run finished and the user has not seen it yet.
   run_done: boolean;
   context_tokens: number;
+  // The pull requests the agent works on, then the ones it only mentions.
+  prs?: PullRequest[];
   // What the models used over every transcript of the conversation; null for a harness that does not report it.
   usage: Usage | null;
   unread: boolean;
@@ -70,6 +72,9 @@ export type Conversation = {
   // Set when this is a subagent, which is shown read only.
   subagent?: Subagent;
 };
+
+// A pull request of a session. State is open, draft, merged or closed, and empty until GitHub was asked.
+export type PullRequest = { url: string; repo: string; number: number; title: string; state: string; mention: boolean };
 
 // A subagent of a session. Its id is the session's id and the subagent's, joined by a colon; parent is the id of the
 // subagent that started it, empty when the session's agent did. Its usage is part of the session's.

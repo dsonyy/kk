@@ -345,6 +345,14 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .conv-head .dir, .conv-head .branch { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 60px; font-size: 12px; }
 .conv-head .dir .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
 .conv-head .dir .icon { flex: none; width: 12px; height: 12px; }
+.conv-head .prs { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; font-size: 12px; }
+.prs .label { margin-left: 4px; color: var(--text-dim); }
+.pr { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 1px 6px; border: 1px solid var(--line); color: var(--text); text-decoration: none; cursor: pointer; }
+.pr:hover { border-color: var(--line-strong); color: var(--text-strong); }
+.pr .mono { font-size: 12px; }
+.pr .name { min-width: 0; max-width: 32em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr .state, .pr.mention { color: var(--text-dim); }
+.pr.mention:hover { color: var(--text-strong); }
 .modes { display: flex; }
 .modes button + button { margin-left: -1px; }
 .modes button.on { background: var(--surface-2); border-color: var(--text-strong); color: var(--text-strong); position: relative; }

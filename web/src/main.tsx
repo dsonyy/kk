@@ -24,6 +24,7 @@ import { Media, media } from "./media";
 import { Logs, reportErrors } from "./logs";
 import { ScheduleDialog, scheduleText } from "./schedule";
 import { Stats } from "./stats";
+import { PullRequests } from "./prs";
 import { deliver, type Alert } from "./notify";
 import "./app.css";
 
@@ -1272,6 +1273,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
               </span>
             )}
           </div>
+          {!sub && <PullRequests c={c} />}
         </header>
         {view === "terminal" && <Terminal path={`/api/conversations/${c.id}/terminal`} />}
         {view === "media" && <Media items={images} />}

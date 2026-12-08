@@ -51,7 +51,7 @@ func TestMain(m *testing.M) {
 			panic(string(out))
 		}
 	}
-	for _, name := range []string{"claude", "codex", "cursor-agent"} {
+	for _, name := range []string{"claude", "codex", "cursor-agent", "gh"} {
 		os.Symlink(filepath.Join(fakeBin, "fakeagent"), filepath.Join(fakeBin, name))
 	}
 	code := m.Run()
@@ -1423,4 +1423,133 @@ func TestNoKonduktorTurn(t *testing.T) {
 		t.Fatalf("create: %d %s", code, body)
 	}
 	e.waitFor("a handed over stop for the user", handed.ID, func(c convView) bool { return c.Status == statusIdle && c.WaitingFor == waitingUser })
+}
+
+// ghPRs writes the pull requests the fake gh knows.
+func (e *env) ghPRs(prs ...map[string]any) {
+	e.t.Helper()
+	data, _ := json.Marshal(prs)
+	if err := os.WriteFile(filepath.Join(e.fake, "gh.json"), data, 0o644); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func fakePR(n int, title, state, head string) map[string]any {
+	return map[string]any{"number": n, "title": title, "url": fmt.Sprintf("https://github.com/acme/app/pull/%d", n), "state": state, "isDraft": false, "headRefName": head, "baseRefName": "trunk"}
+}
+
+func prList(c convView) string {
+	var out []string
+	for _, p := range c.PRs {
+		rel := "works"
+		if p.Mention {
+			rel = "mentions"
+		}
+		out = append(out, fmt.Sprintf("%s#%d %s %s %q", p.Repo, p.Number, rel, p.State, p.Title))
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestPullRequestsFromTranscript(t *testing.T) {
+	e := newEnv(t, "KK_PR_INTERVAL=0s")
+	e.ghPRs(fakePR(7, "CSV export endpoint", "OPEN", "export"), fakePR(8, "Export button", "MERGED", "button"), fakePR(9, "Old fix", "CLOSED", "old"), fakePR(10, "Pushed", "OPEN", "pushed"))
+	exec.Command("git", "-C", e.work, "init", "-q", "-b", "export").Run()
+	id := e.mustKK("new", "claude", "-C", e.work, "run: gh pr create --title x")
+	e.waitFor("created pull request", id, func(c convView) bool { return prList(c) == `acme/app#7 works open "CSV export endpoint"` })
+
+	e.mustKK("send", id, "run: gh pr view 8 && gh pr checks https://github.com/acme/app/pull/9")
+	want := "acme/app#7 works open \"CSV export endpoint\"\nacme/app#8 mentions merged \"Export button\"\nacme/app#9 mentions closed \"Old fix\""
+	e.waitFor("mentioned pull requests", id, func(c convView) bool { return prList(c) == want })
+
+	e.mustKK("send", id, "run: echo 'To github.com:acme/app.git' && echo '   1a2b3c4..5d6e7f8  pushed -> pushed' && : git push")
+	e.waitFor("pushed pull request", id, func(c convView) bool {
+		return prList(c) == strings.Replace(want, "\nacme/app#8", "\nacme/app#10 works open \"Pushed\"\nacme/app#8", 1)
+	})
+
+	// A pull request the session first only named becomes one it works on, and never the other way round.
+	e.mustKK("send", id, "run: gh pr edit 8 --title y")
+	e.waitFor("edited pull request", id, func(c convView) bool { return strings.Contains(prList(c), "acme/app#8 works merged") })
+	e.mustKK("send", id, "run: gh pr view 7")
+	e.waitFor("turn", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: run: gh pr view 7") })
+	if got := prList(e.conv(id)); !strings.Contains(got, "acme/app#7 works open") {
+		t.Fatalf("a look at a pull request the session works on: %s", got)
+	}
+
+	// The list survives a restart.
+	e.stop()
+	e.start()
+	if got := prList(e.conv(id)); !strings.Contains(got, "acme/app#10 works open") {
+		t.Fatalf("after a restart: %s", got)
+	}
+}
+
+func TestPullRequestOfWorktreeBranch(t *testing.T) {
+	e := newEnv(t, "KK_PR_INTERVAL=0s")
+	for _, args := range [][]string{{"init", "-q", "-b", "trunk"}, {"-c", "user.name=kk", "-c", "user.email=kk@example.com", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", append([]string{"-C", e.work}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	e.ghPRs(fakePR(3, "Trunk", "OPEN", "trunk"))
+	plain := e.mustKK("new", "claude", "-C", e.work, "hello")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Fix the login page")
+	e.waitFor("answer", id, turnEnded)
+	pr := fakePR(4, "Fix the login page", "OPEN", "fix-the-login-page-"+id)
+	pr["isDraft"] = true
+	e.ghPRs(fakePR(3, "Trunk", "OPEN", "trunk"), pr)
+	e.mustKK("send", id, "again")
+	e.waitFor("pull request of the branch", id, func(c convView) bool { return prList(c) == `acme/app#4 works draft "Fix the login page"` })
+	// A checkout shared with other sessions says nothing about whose branch it is on.
+	e.mustKK("send", plain, "again")
+	e.waitFor("turn", plain, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: again") })
+	time.Sleep(500 * time.Millisecond)
+	if got := prList(e.conv(plain)); got != "" {
+		t.Fatalf("a session in the shared checkout got the pull request of its branch: %s", got)
+	}
+
+	pr["state"], pr["isDraft"] = "MERGED", false
+	e.ghPRs(pr)
+	e.conv(id)
+	e.waitFor("new state", id, func(c convView) bool { return prList(c) == `acme/app#4 works merged "Fix the login page"` })
+}
+
+func TestAgentReportsPullRequests(t *testing.T) {
+	e := newEnv(t, "KK_PR_INTERVAL=0s")
+	e.ghPRs(fakePR(7, "CSV export endpoint", "OPEN", "export"), fakePR(8, "Export button", "OPEN", "button"))
+	if out, err := e.kk("pr", "7"); err == nil || !strings.Contains(out, "inside a kk session") {
+		t.Fatalf("kk pr outside a session: %v %s", err, out)
+	}
+	id := e.mustKK("new", "claude", "-C", e.work, "run: "+kkBin+" pr 7 && "+kkBin+" pr --mention https://github.com/acme/app/pull/8")
+	want := "acme/app#7 works open \"CSV export endpoint\"\nacme/app#8 mentions open \"Export button\""
+	e.waitFor("reported pull requests", id, func(c convView) bool { return prList(c) == want })
+
+	// What the agent says wins over what kk reads from its commands.
+	e.mustKK("send", id, "run: gh pr edit 8 --title y")
+	e.waitFor("turn", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: run: gh pr edit 8 --title y") })
+	time.Sleep(500 * time.Millisecond)
+	if got := prList(e.conv(id)); got != want {
+		t.Fatalf("after a command on a pull request the agent reported as mentioned: %s", got)
+	}
+	cmd := exec.Command(kkBin, "pr")
+	cmd.Env = append(e.environ(), "KK_CONVERSATION="+id)
+	out, _ := cmd.CombinedOutput()
+	if !strings.Contains(string(out), "#7") || !strings.Contains(string(out), "https://github.com/acme/app/pull/8") {
+		t.Fatalf("kk pr: %s", out)
+	}
+	if out, err := e.kk("pr", "nonsense"); err == nil {
+		t.Fatalf("kk pr with no pull request: %s", out)
+	}
+	if !strings.Contains(e.mustKK("help"), "kk pr") {
+		t.Fatal("help does not name kk pr")
+	}
+}
+
+func TestPullRequestRefreshWaitsForItsInterval(t *testing.T) {
+	e := newEnv(t, "KK_PR_INTERVAL=2s")
+	e.ghPRs(fakePR(7, "CSV export endpoint", "OPEN", "export"))
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	// Opening the chat asks GitHub, so the command that follows comes within the interval.
+	e.waitFor("answer", id, turnEnded)
+	e.mustKK("send", id, "run: gh pr edit 7 --title y")
+	e.waitFor("pull request named within the interval", id, func(c convView) bool { return prList(c) == `acme/app#7 works open "CSV export endpoint"` })
 }
