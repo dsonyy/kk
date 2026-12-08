@@ -289,6 +289,31 @@ func TestSavedFilterSurvivesRebrand(t *testing.T) {
 	p.until(fmt.Sprintf(`document.querySelector('.tile[data-chain=%q]') && !document.querySelector('.tile[data-chain=%q]')`, theirs, mine))
 }
 
+func TestClosedFilterKeepsAWeek(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "to close")
+	e.waitFor("answer", id, turnEnded)
+	e.mustKK("close", id)
+	open := e.mustKK("new", "claude", "-C", e.work, "open")
+	e.waitFor("idle", open, func(c convView) bool { return c.Status == statusIdle })
+	shown := func(days int) bool {
+		t.Helper()
+		p := e.openPage(1600, 900, fmt.Sprintf(`{ const now = Date.now; Date.now = () => now() + %d * 86400e3 }`, days))
+		p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ states: ["Closed < 48h", "Idle"] }))`, nil)
+		p.call("Page.reload", nil)
+		p.until(fmt.Sprintf(`document.querySelector('.tile[data-chain=%q]')`, open))
+		var found bool
+		p.eval(fmt.Sprintf(`!!document.querySelector('.tile[data-chain=%q]')`, id), &found)
+		return found
+	}
+	if !shown(3) {
+		t.Fatal("a session closed 3 days ago is hidden")
+	}
+	if shown(8) {
+		t.Fatal("a session closed 8 days ago is shown")
+	}
+}
+
 func TestKonduktorToggle(t *testing.T) {
 	e := newEnv(t)
 	p := e.openPage(1600, 900)
@@ -511,7 +536,7 @@ func TestWorktreeIcon(t *testing.T) {
 		// Start is how far below the top of the title its text begins, past the mark of an unread card.
 		Width, Height, Lines, Start float64
 	}
-	for _, view := range []struct{ tab, cards string }{{"Agents", ".sidebar .tile"}, {"Sessions", ".board .tile"}} {
+	for _, view := range []struct{ tab, cards string }{{"Agents", ".sidebar .tile"}} {
 		p.click(fmt.Sprintf(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === %q)`, view.tab))
 		p.until(fmt.Sprintf(`document.querySelectorAll(%q).length === %d`, view.cards, len(ids)))
 		var cards []card
@@ -610,6 +635,8 @@ func TestNoAccentStripes(t *testing.T) {
 	escalated := e.asKonduktor("new", "claude", "-C", e.work, "escalated work")
 	e.waitFor("a stop to escalate", escalated, turnEnded)
 	e.asKonduktor("escalate", escalated, "Pick a database")
+	held := e.asKonduktor("new", "claude", "-C", e.work, "held work")
+	e.waitFor("the konduktor's turn", held, turnEnded)
 	quoting := e.mustKK("new", "claude", "-C", e.work, "> a quoted line\n\nmy reply")
 	e.waitFor("answer to the quote", quoting, turnEnded)
 
@@ -618,12 +645,12 @@ func TestNoAccentStripes(t *testing.T) {
 	p.click(`document.querySelector(".panels textarea")`)
 	p.eval(`document.querySelector(".panels textarea").focus()`, nil)
 	p.call("Input.insertText", map[string]any{"text": "/"})
-	p.until(`document.querySelectorAll(".suggest li").length === 2 && document.querySelector(".msg.user blockquote") && document.querySelector(".sidebar .tile.unread .reason")`)
+	p.until(`document.querySelectorAll(".suggest li").length === 2 && document.querySelector(".msg.user blockquote") && document.querySelector(".sidebar .tile.unread:not(.yours)")`)
 
 	var got struct {
-		Stripes                                                     []string
-		Rules                                                       int
-		Dot, Shadow, Reason, Quote, Selected, SelectedShadow, Other string
+		Stripes                                             []string
+		Rules                                               int
+		Dot, Shadow, Quote, Selected, SelectedShadow, Other string
 		// The space between the frame of the quote and its text, above it and below it.
 		Above, Below float64
 	}
@@ -654,9 +681,8 @@ func TestNoAccentStripes(t *testing.T) {
 			above: quote.firstElementChild.getBoundingClientRect().top - box.top,
 			below: box.bottom - quote.lastElementChild.getBoundingClientRect().bottom,
 			stripes, rules,
-			dot: style(".sidebar .tile.unread .title", "::before").content,
-			shadow: style(".sidebar .tile.unread").boxShadow,
-			reason: frame(style(".sidebar .tile .reason")),
+			dot: style(".sidebar .tile.unread:not(.yours) .title", "::before").content,
+			shadow: style(".sidebar .tile.unread:not(.yours)").boxShadow,
 			quote: frame(style(".msg.user blockquote")),
 			selected: outline(style(".suggest li.on")),
 			selectedShadow: style(".suggest li.on").boxShadow,
@@ -670,8 +696,8 @@ func TestNoAccentStripes(t *testing.T) {
 	if !strings.HasPrefix(got.Dot, `"●`) || got.Shadow != "none" {
 		t.Errorf("unread card: dot %q, shadow %q", got.Dot, got.Shadow)
 	}
-	if got.Reason != framed || got.Quote != framed {
-		t.Errorf("escalation reason %q and quote %q are not framed", got.Reason, got.Quote)
+	if got.Quote != framed {
+		t.Errorf("quote %q is not framed", got.Quote)
 	}
 	if math.Abs(got.Above-got.Below) > 0.5 {
 		t.Errorf("the quote has %.0f px above its text and %.0f px below", got.Above, got.Below)
@@ -882,18 +908,40 @@ func TestLocalImagesInChat(t *testing.T) {
 	}
 }
 
-func TestCardTokensLeaveOutCacheReads(t *testing.T) {
+// The card names only the session and its state; the tokens, cost, harness, model and last message are in the head.
+func TestHeadTokensLeaveOutCacheReads(t *testing.T) {
 	e := newEnv(t)
 	id := e.mustKK("new", "claude", "-m", "opus", "-C", e.work, "ask a subagent")
 	waitUsage(e, id, answerTokens+1100, opusAnswer+haikuAgent)
 	p := e.openPage(1600, 900)
-	sel := fmt.Sprintf(`document.querySelector('.sidebar .tile[data-chain=%q] .meta > span[title]')`, id)
-	p.until(sel)
-	var card struct{ Text, Title string }
-	p.eval(fmt.Sprintf(`(() => { const s = %s; return { text: s.textContent, title: s.title } })()`, sel), &card)
-	if card.Text != "1.2k tokens · <$0.01" {
-		t.Errorf("card: %q, want the tokens without the 990 cache reads", card.Text)
+	tile := fmt.Sprintf(`document.querySelector('.sidebar .tile[data-chain=%q]')`, id)
+	p.until(tile)
+	var lines []string
+	p.eval(tile+`.innerText.split("\n").filter(Boolean)`, &lines)
+	if len(lines) < 2 || lines[0] != "Title: ask a subagent" || lines[1] != "Your turn" || strings.Contains(strings.Join(lines, " "), "tokens") {
+		t.Errorf("card: %q, want the title and the state and no usage", lines)
 	}
+	p.until(tile + `.classList.contains("yours")`)
+	var dot bool
+	p.eval(`!!`+tile+`.querySelector(".state .dot") || getComputedStyle(`+tile+`.querySelector(".title"), "::before").content !== "none"`, &dot)
+	if dot {
+		t.Error("a blinking card also shows a dot by its state or its title")
+	}
+	p.shot("card")
+	p.openSession(id)
+	sel := fmt.Sprintf(`[...document.querySelectorAll('#panel-%s .conv-head .meta > span')].find((s) => s.textContent.includes("tokens"))`, id)
+	p.until(sel)
+	var head struct{ Text, Title, Meta string }
+	p.eval(fmt.Sprintf(`(() => { const s = %s; return { text: s.textContent, title: s.title, meta: s.parentElement.textContent } })()`, sel), &head)
+	if head.Text != "1.2k tokens · <$0.01" {
+		t.Errorf("head: %q, want the tokens without the 990 cache reads", head.Text)
+	}
+	for _, part := range []string{"Claude Code · opus", "Last "} {
+		if !strings.Contains(head.Meta, part) {
+			t.Errorf("head lacks %q: %q", part, head.Meta)
+		}
+	}
+	card := head
 	for _, line := range []string{"1,160 tokens without cache reads", "New input 1,010", "Cache writes 0", "Output 150", "Cache reads 990, the context read again on each request", "Cost <$0.01 at API list prices"} {
 		if !strings.Contains(card.Title, line) {
 			t.Errorf("tooltip lacks %q:\n%s", line, card.Title)
@@ -1373,18 +1421,14 @@ func TestStarredSessions(t *testing.T) {
 	p.call("Page.reload", nil)
 	shown(".sidebar", starred, queued)
 
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Sessions")`)
-	shown(".board", starred, queued)
-	p.tap(star(".board", queued))
-	shown(".board", starred)
+	p.tap(star(".sidebar", queued))
+	shown(".sidebar", starred)
 	if e.conv(queued).Starred {
-		t.Error("the board did not remove the star")
+		t.Error("the card did not remove the star")
 	}
-	p.click(`[...document.querySelectorAll(".sessions .filters button")].find((b) => b.textContent === "Clear")`)
-	shown(".board", starred, plain, queued)
-	p.shot("star sessions")
+	p.click(`[...document.querySelectorAll(".sidebar .filters button")].find((b) => b.textContent === "Clear")`)
+	shown(".sidebar", starred, plain, queued)
 
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Agents")`)
 	p.openSession(plain)
 	head := fmt.Sprintf(`document.querySelector("#panel-%s .conv-head .star")`, plain)
 	p.tap(head)
@@ -1468,6 +1512,8 @@ func TestSessionBadges(t *testing.T) {
 	e.mustKK("send", first, "/rename", "Billing export")
 	p.until(md + `.querySelector("p .session-ref").textContent === "Billing export"`)
 
+	// The cards are short enough for all eight to fit a tall window.
+	p.resize(1600, 500)
 	p.eval(`document.querySelector(".sidebar .groups").scrollTop = 1e6`, nil)
 	var hidden string
 	p.eval(`(() => {
@@ -1557,11 +1603,6 @@ func TestRenameInHeader(t *testing.T) {
 	e.waitFor("title saved on blur", id, func(c convView) bool { return c.Title == "Tasky refactor, part two" })
 	p.call("Page.reload", nil)
 	p.until(head + `?.textContent === "Tasky refactor, part two"`)
-
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Sessions")`)
-	p.until(fmt.Sprintf(`document.querySelector(".board .tile[data-chain='%s'] .title")?.textContent === "Tasky refactor, part two"`, id))
-	p.shot("title-renamed-board")
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Agents")`)
 
 	edit()
 	p.press("Backspace", 8, "")
@@ -1738,7 +1779,7 @@ func TestShownMessagesAppearAtOnce(t *testing.T) {
 	p.shownAtOnce("directory tab")
 
 	p.eval(`phase = "views"`, nil)
-	p.click(view("Sessions"))
+	p.click(view("Stats"))
 	sendAndWait("fourth")
 	p.eval(view("Agents")+".click()", nil)
 	p.until(answers + `?.length === 4`)
@@ -1907,12 +1948,38 @@ func TestMnemonicWithOptionWhileTyping(t *testing.T) {
 	e.waitFor("the message sent with Option", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: from option") })
 }
 
+// Esc leaves the reply box, so a digit pressed next opens its tab.
+func TestEscLeavesInputForDigits(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("idle", id, turnEnded)
+	p := e.openPage(1600, 900)
+	p.openSession(id)
+	area := `document.querySelector(".composer textarea")`
+	p.until(area)
+	press := func(key, code string, vk int) {
+		t.Helper()
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "key": key, "code": code, "windowsVirtualKeyCode": vk})
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk})
+	}
+	on := func(name string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .tab.on")].some((t) => t.textContent.trim() === %q)`, name)
+	}
+	for _, s := range []struct{ digit, tab string }{{"2", "work"}, {"1", "All"}} {
+		p.eval(area+`.focus()`, nil)
+		press("Escape", "Escape", 27)
+		p.until(`document.activeElement === document.body`)
+		press(s.digit, "Digit"+s.digit, int(s.digit[0]))
+		p.until(on(s.tab))
+	}
+}
+
 const inApp = `window.webkit = { messageHandlers: { kk: { postMessage() {} } } }`
 
 func TestAppTakesTheBrowserSettings(t *testing.T) {
 	e := newEnv(t)
 	app := e.openPage(1600, 900, inApp)
-	app.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ app: "1" })); localStorage.setItem("kk.sort", "created"); window.loaded = 1`, nil)
+	app.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ app: "1" })); localStorage.setItem("kk.sample", "created"); window.loaded = 1`, nil)
 	time.Sleep(6 * time.Second)
 	if _, mine := e.request("GET", "/api/browser-settings", nil); string(mine) != "{}\n" {
 		t.Fatalf("the app sent its own settings: %s", mine)
@@ -1921,29 +1988,29 @@ func TestAppTakesTheBrowserSettings(t *testing.T) {
 	browser := e.openPage(1600, 900)
 	browser.click(`document.querySelector("nav.tabs .konduktor-toggle")`)
 	browser.until(`!document.querySelector(".side-panel").getClientRects().length`)
-	browser.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ browser: "2" })); localStorage.setItem("kk.sort", "title")`, nil)
+	browser.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ browser: "2" })); localStorage.setItem("kk.sample", "title")`, nil)
 	browser.call("Page.reload", nil)
 
 	app.until(`window.loaded === undefined && document.querySelector("nav.tabs")`)
 	app.until(`!document.querySelector(".side-panel").getClientRects().length`)
 	var got struct{ Acknowledged, Sort, Taken string }
-	app.eval(`({ acknowledged: localStorage.getItem("kk.acknowledged"), sort: localStorage.getItem("kk.sort"), taken: localStorage.getItem("kk.fromBrowser") })`, &got)
+	app.eval(`({ acknowledged: localStorage.getItem("kk.acknowledged"), sort: localStorage.getItem("kk.sample"), taken: localStorage.getItem("kk.fromBrowser") })`, &got)
 	if got.Acknowledged != `{"app":"1","browser":"2"}` || got.Sort != "title" || got.Taken == "" {
 		t.Fatalf("the app after taking the browser's settings: %+v", got)
 	}
 
-	browser.eval(`localStorage.setItem("kk.sort", "state")`, nil)
+	browser.eval(`localStorage.setItem("kk.sample", "state")`, nil)
 	browser.call("Page.reload", nil)
 	time.Sleep(6 * time.Second)
 	app.call("Page.reload", nil)
 	app.until(`document.querySelector("nav.tabs") && performance.getEntriesByType("navigation")[0].type === "reload"`)
-	if app.eval(`localStorage.getItem("kk.sort")`, &got.Sort); got.Sort != "title" {
+	if app.eval(`localStorage.getItem("kk.sample")`, &got.Sort); got.Sort != "title" {
 		t.Fatalf("the app took the browser's settings a second time: sort %q", got.Sort)
 	}
 
 	fresh := e.openPage(1600, 900, inApp)
 	fresh.until(`!document.querySelector(".side-panel").getClientRects().length`)
-	if fresh.eval(`localStorage.getItem("kk.sort")`, &got.Sort); got.Sort != "state" {
+	if fresh.eval(`localStorage.getItem("kk.sample")`, &got.Sort); got.Sort != "state" {
 		t.Fatalf("a new app on its first load: sort %q", got.Sort)
 	}
 }
@@ -2207,11 +2274,37 @@ func TestReviewScreen(t *testing.T) {
 	p.eval(`(() => { const box = (s) => document.querySelector(".review-editor .editor." + s).getBoundingClientRect(), l = box("original"), r = box("modified");
 		const colors = new Set([...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].map((s) => getComputedStyle(s).color));
 		return { left: l.width, right: r.width, width: document.querySelector(".review-editor").getBoundingClientRect().width, colored: colors.size > 2,
-			folded: document.querySelectorAll(".review-editor .diff-hidden-lines").length, path: document.querySelector(".review-path").textContent }; })()`, &shape)
+			folded: document.querySelectorAll(".review-editor .diff-hidden-lines").length, path: document.querySelector(".review-path .mono").textContent + document.querySelector(".review-path .mark").textContent }; })()`, &shape)
 	if shape.Left < 300 || shape.Right < 300 || shape.Left+shape.Right > shape.Width+1 || !shape.Colored || shape.Folded != 0 || shape.Path != "src/billing/export.tsmodified" {
 		t.Fatalf("the two sides: %+v", shape)
 	}
 	p.shot("review")
+	// What the editor brings along is there: the map of the file, the right-click menu, and the two versions in one
+	// column on demand.
+	var has struct{ Minimap, SideBySide, Workers bool }
+	p.eval(`({ minimap: !!document.querySelector(".review-editor .editor.modified .minimap canvas"), sideBySide: !!document.querySelector(".review-editor .monaco-diff-editor.side-by-side") })`, &has)
+	if !has.Minimap || !has.SideBySide {
+		t.Fatalf("the editor's own features: %+v", has)
+	}
+	var at struct{ X, Y float64 }
+	p.eval(`(() => { const r = document.querySelector(".review-editor .editor.modified .view-line").getBoundingClientRect(); return { x: r.x + 40, y: r.y + 8 } })()`, &at)
+	for _, kind := range []string{"mousePressed", "mouseReleased"} {
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "right", "buttons": 2, "clickCount": 1})
+	}
+	p.until(`[...document.querySelectorAll(".monaco-menu .action-label")].some((a) => a.textContent.includes("Command Palette"))`)
+	p.shot("review-menu")
+	var round string
+	p.eval(`getComputedStyle(document.querySelector(".monaco-menu")).borderRadius`, &round)
+	var solid bool
+	p.eval(`(() => { const m = getComputedStyle(document.querySelector(".monaco-menu-container")).backgroundColor.match(/[\d.]+/g); return m.length < 4 || Number(m[3]) === 1; })()`, &solid)
+	if round != "0px" || !solid {
+		t.Fatalf("the editor's menu: corners %s, solid background %v", round, solid)
+	}
+	p.press("Escape", 27, "")
+	p.click(`document.querySelector(".review-head button[aria-label='Inline']")`)
+	p.until(`!document.querySelector(".review-editor .monaco-diff-editor.side-by-side") && document.querySelector(".review-head button[aria-label='Inline']").classList.contains("on")`)
+	p.click(`document.querySelector(".review-head button[aria-label='Inline']")`)
+	p.until(`document.querySelector(".review-editor .monaco-diff-editor.side-by-side")`)
 	// An unchanged file opens too, and a folder opens on a click.
 	p.click(`[...document.querySelectorAll(".review-tree .folder")].find((li) => li.textContent === "auth")`)
 	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent === "login.ts")`)
@@ -2220,7 +2313,7 @@ func TestReviewScreen(t *testing.T) {
 	p.call("Page.reload", nil)
 	p.until(`document.querySelector(".review-head h1")?.textContent === "Title: Export invoices as" && document.querySelector(".review-tree .file.on")`)
 	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
-	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .feed") && !document.querySelector(".review")`, id))
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .feed") && document.querySelector(".review-keep").hidden`, id))
 }
 
 func TestReviewCommentsInline(t *testing.T) {
@@ -2273,7 +2366,7 @@ func TestReviewCommentsInline(t *testing.T) {
 			editor: { left: ed.left, right: ed.right }, list: document.querySelector(".review-threads li").textContent }; })()`
 	p.eval(read, &thread)
 	threads := e.threads(id)
-	if len(thread.Said) != 2 || thread.Said[0] != "said user: Why streamed?" || thread.Said[1] != "said review: answer 1 to "+threads[0].ID {
+	if len(thread.Said) != 2 || thread.Said[0] != "said user: Why streamed?" || thread.Said[1] != "said review fresh: answer 1 to "+threads[0].ID {
 		t.Fatalf("the thread: %+v", thread)
 	}
 	if threads[0].Path != "export.ts" || threads[0].Side != "new" || threads[0].Line != 2 || threads[0].Quote != "streamed" {
@@ -2294,7 +2387,7 @@ func TestReviewCommentsInline(t *testing.T) {
 	p.until(`document.querySelector(".conv-head button[aria-label='Review']")?.dataset.count === "1"`)
 	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
 	p.until(`document.querySelectorAll(".review-thread .said").length === 4`)
-	p.tap(`document.querySelector(".review-thread button[aria-label='Resolve']")`)
+	p.click(`document.querySelector(".review-thread button[aria-label='Resolve']")`)
 	p.until(`document.querySelector(".review-thread.resolved") && document.querySelector(".review-threads li.resolved")`)
 	// The review agent is a session of its own in the list.
 	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
@@ -2370,4 +2463,121 @@ func TestSessionHeadGroupsRows(t *testing.T) {
 	}
 	p.click(`document.querySelector(".conv-head button[aria-label='Close']")`)
 	e.waitFor("the session closed", id, func(c convView) bool { return c.Closed })
+}
+
+func TestReviewChangesOneByOne(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filler := strings.Repeat("// filler\n", 60)
+	git(e.work, "init", "-q", "-b", "trunk")
+	write(e.work, "src/a.ts", "const first = 1;\n"+filler+"const last = 1;\n")
+	write(e.work, "src/b.ts", "export const b = 1;\n")
+	write(e.work, "config.json", "{}\n")
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	long := "const last = \"" + strings.Repeat("a very long line ", 40) + "\";\n"
+	write(c.Dir, "src/a.ts", "const first = 2;\n"+filler+long)
+	write(c.Dir, "src/b.ts", "export const b = 2;\n")
+
+	p := e.openPage(1700, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	at := `document.querySelector(".review-nav .at")?.textContent`
+	path := `document.querySelector(".review-path .mono").textContent`
+	p.until(at + ` === "Change 1 of 3"`)
+	var list []string
+	p.eval(`[...document.querySelectorAll(".review-changes li")].map((li) => li.className + "|" + li.textContent)`, &list)
+	if len(list) != 3 || list[0] != "on|a.ts:1const first = 2;" || !strings.HasPrefix(list[1], "|a.ts:62const last") || list[2] != "|b.ts:1export const b = 2;" {
+		t.Fatalf("the changes: %q", list)
+	}
+	// The files have icons by their kind, and folders one that says whether they are open.
+	var icons []string
+	p.eval(`[...document.querySelectorAll(".review-tree li")].map((li) => li.textContent + " " + li.querySelector(".kind").className.replace("icon kind icon-", ""))`, &icons)
+	if !slices.Equal(icons, []string{"src folder-open", "a.tsM code", "b.tsM code", "config.json gear"}) {
+		t.Fatalf("the icons of the tree: %q", icons)
+	}
+
+	// The arrows go through every change, from one file into the next and round again.
+	visible := func(text string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll(".review-editor .editor.modified .view-line")].some((l) => l.textContent.replaceAll("\u00a0", " ").includes(%q))`, text)
+	}
+	next := `document.querySelector(".review-nav button[aria-label='Next']")`
+	p.click(next)
+	p.until(at + ` === "Change 2 of 3" && ` + visible("const last"))
+	p.click(next)
+	p.until(at + ` === "Change 3 of 3" && ` + path + ` === "src/b.ts" && ` + visible("export const b = 2"))
+	p.click(next)
+	p.until(at + ` === "Change 1 of 3" && ` + path + ` === "src/a.ts"`)
+	p.click(`document.querySelector(".review-nav button[aria-label='Previous']")`)
+	p.until(at + ` === "Change 3 of 3"`)
+
+	// A change marked as good is counted, and the next one that is not comes up.
+	p.click(`document.querySelector(".review-changes li")`)
+	p.until(at + ` === "Change 1 of 3"`)
+	p.click(`document.querySelector(".review-nav button[aria-label='Approve']")`)
+	p.until(at + ` === "Change 2 of 3" && document.querySelector(".review-changes li.approved") && document.querySelector(".review-label span").textContent === "1 of 3 approved"`)
+
+	// Long lines wrap on demand.
+	lines := `document.querySelectorAll(".review-editor .editor.modified .view-line").length`
+	p.until(visible("a very long line"))
+	var before, after int
+	p.eval(lines, &before)
+	p.click(`document.querySelector(".review-head button[aria-label='Wrap']")`)
+	p.until(lines + ` > 0 && document.querySelector(".review-head button[aria-label='Wrap']").classList.contains("on")`)
+	time.Sleep(500 * time.Millisecond)
+	var wide bool
+	p.eval(`(() => { const l = [...document.querySelectorAll(".review-editor .editor.modified .view-line")].find((l) => l.textContent.replaceAll("\u00a0", " ").includes("a very long line")), box = document.querySelector(".review-editor .editor.modified").getBoundingClientRect(); return l.firstElementChild.getBoundingClientRect().right > box.right + 50; })()`, &wide)
+	p.eval(lines, &after)
+	if wide {
+		t.Fatalf("a long line still runs out of its side after Wrap (%d lines before, %d after)", before, after)
+	}
+
+	// Feedback on a change cites it, makes a thread and goes to the review agent, whose answer pulses until it is read.
+	p.click(`document.querySelector(".review-nav button[aria-label='Feedback']")`)
+	p.until(`document.activeElement === document.querySelector(".review-zone textarea") && document.activeElement.placeholder === "What is wrong with this change?"`)
+	p.call("Input.insertText", map[string]any{"text": "Too long, split it."})
+	p.tap(`document.querySelector(".review-zone button[aria-label='Send feedback']")`)
+	p.until(`document.querySelector(".review-thread .said.review.fresh") && document.querySelector(".review-threads li.fresh") && document.querySelector(".review-changes li.feedback.fresh")`)
+	threads := e.threads(id)
+	if len(threads) != 1 || threads[0].Change == "" || threads[0].Line != 62 || !strings.HasPrefix(threads[0].Quote, "const last = \"a very long line") {
+		t.Fatalf("the feedback thread: %+v", threads)
+	}
+	p.shot("review-changes")
+
+	// Leaving the review and coming back finds it as it was: the same change, file, thread and place.
+	var top float64
+	scroll := `document.querySelector(".review-editor").getBoundingClientRect().top - document.querySelector(".review-thread").getBoundingClientRect().top`
+	p.until(scroll + ` < -100`)
+	p.eval(scroll, &top)
+	p.click(`[...document.querySelectorAll("nav.views button")].find((b) => b.textContent === "Agents")`)
+	p.until(`document.querySelector(".review-keep").hidden && document.querySelector(".sidebar .tile")`)
+	p.click(`[...document.querySelectorAll("nav.views button")].find((b) => b.textContent === "Review")`)
+	p.until(`!document.querySelector(".review-keep").hidden && ` + at + ` === "Change 2 of 3" && document.querySelector(".review-thread .said.review")`)
+	p.until(fmt.Sprintf(`Math.abs((%s) - (%v)) <= 2`, scroll, top))
+	// Another file and back keeps the place too.
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("b.ts"))`)
+	p.until(path + ` === "src/b.ts" && ` + visible("export const b = 2"))
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("a.ts"))`)
+	p.until(path + ` === "src/a.ts" && document.querySelector(".review-thread .said.review")`)
+	// The editor puts the place back once it has compared the two sides again.
+	p.until(fmt.Sprintf(`Math.abs((%s) - (%v)) <= 2`, scroll, top))
+
+	// Typing an answer takes the pulse away.
+	p.tap(`document.querySelector(".review-thread textarea")`)
+	p.call("Input.insertText", map[string]any{"text": "ok"})
+	p.until(`!document.querySelector(".review-thread .said.fresh") && !document.querySelector(".review-threads li.fresh")`)
 }
