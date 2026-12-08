@@ -248,6 +248,9 @@ func (s *Server) worker(c *Conversation) string {
 	if c.Role != "" {
 		return ""
 	}
+	if c.Reviews != "" {
+		return strings.TrimSpace(strings.NewReplacer("{{SESSION}}", c.Reviews, "{{DIR}}", c.Dir).Replace(s.fill(reviewPrompt)))
+	}
 	return strings.TrimSpace(s.fill(cmp.Or(s.cfg().WorkerPrompt, workerPrompt)))
 }
 

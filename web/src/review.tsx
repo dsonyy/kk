@@ -1,0 +1,416 @@
+import DOMPurify from "dompurify";
+import { marked } from "marked";
+import { createPortal } from "preact/compat";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { act, api, flash, when, type Conversation } from "./api";
+import { Button, Field, Scope } from "./mnemonic";
+import type { Diff, Picked, Side, Zone } from "./diff";
+
+type Entry = { path: string; status?: "modified" | "added" | "deleted" };
+type Choice = { key: string; label: string };
+type Tree = { root: string; compare: string; compares: Choice[]; files: Entry[] };
+// Both versions of the file at path.
+type Sides = { path: string; old: string | null; new: string | null; binary: boolean; large: boolean };
+
+// A folder of the project with the folders and files right inside it. Changed counts the changed files anywhere below.
+type Folder = { name: string; path: string; folders: Folder[]; files: Entry[]; changed: number };
+
+function folders(files: Entry[]): Folder {
+  const root: Folder = { name: "", path: "", folders: [], files: [], changed: 0 };
+  const byPath = new Map<string, Folder>([["", root]]);
+  const folder = (path: string): Folder => {
+    let f = byPath.get(path);
+    if (!f) {
+      const cut = path.lastIndexOf("/");
+      f = { name: path.slice(cut + 1), path, folders: [], files: [], changed: 0 };
+      byPath.set(path, f);
+      folder(cut < 0 ? "" : path.slice(0, cut)).folders.push(f);
+    }
+    return f;
+  };
+  for (const e of files) {
+    const cut = e.path.lastIndexOf("/");
+    folder(cut < 0 ? "" : e.path.slice(0, cut)).files.push(e);
+    if (!e.status) continue;
+    for (let p = cut < 0 ? "" : e.path.slice(0, cut); ; p = p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "") {
+      byPath.get(p)!.changed++;
+      if (!p) break;
+    }
+  }
+  return root;
+}
+
+type Message = { from: "user" | "review" | "session"; text: string; time: string };
+type Thread = { id: string; path: string; side: Side; line: number; end: number; quote: string; compare: string; resolved: boolean; messages: Message[] };
+type Draft = Picked & { path: string };
+
+const FROM = { user: "You", review: "Review agent", session: "Session" };
+
+// lineOf finds where a thread belongs in a version of its file: under the lines the user selected when they still hold
+// the selected text, else under the nearest line that does. 0 means the text is gone.
+function lineOf(t: Thread, text: string | null): number {
+  const lines = (text ?? "").split("\n");
+  const quoted = t.quote.split("\n");
+  // The first line of the selection with text on it, and how far below the selection's start it is.
+  const skip = Math.max(0, quoted.findIndex((l) => l.trim()));
+  const first = quoted[skip]?.trim();
+  const last = Math.min(Math.max(t.end, t.line), lines.length);
+  if (!first || lines[t.line - 1 + skip]?.includes(first)) return last;
+  // A few characters, such as a closing brace, are found all over a file and say nothing about where the lines went.
+  if (first.length < 8) return 0;
+  let best = 0;
+  lines.forEach((l, i) => {
+    if (l.includes(first) && (!best || Math.abs(i + 1 - skip - t.line) < Math.abs(best - t.line))) best = i + 1 - skip;
+  });
+  return best > 0 ? Math.min(best + t.end - t.line, lines.length) : 0;
+}
+
+const MARK = { modified: "M", added: "A", deleted: "D" };
+const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+type ReviewProps = { all: Conversation[]; sessions: Conversation[]; id: string; onPick: (id: string) => void; onBack: (id: string) => void };
+
+// Review shows one session's whole project with the files it changed marked, and the chosen file complete, the version
+// before on the left and the one after on the right.
+export function Review({ all, sessions, id, onPick, onBack }: ReviewProps) {
+  const c = all.find((s) => s.id === id);
+  // Until the sessions are loaded, the one in the address is not missing yet.
+  if (id && !all.length) return <main class="review" />;
+  if (!c) return <Pick sessions={sessions} onPick={onPick} />;
+  return <SessionReview key={id} c={c} onBack={() => onBack(id)} onOther={() => onPick("")} />;
+}
+
+function Pick({ sessions, onPick }: { sessions: Conversation[]; onPick: (id: string) => void }) {
+  const list = sessions.filter((s) => s.reviewable && !s.closed);
+  return (
+    <main class="review-pick">
+      <h2>Review</h2>
+      {list.length ? <p>Choose the session whose changes you want to see.</p> : <p>No session here works in a git repository.</p>}
+      <ul>
+        {list.map((s) => (
+          <li key={s.id}>
+            <a onClick={() => onPick(s.id)}>
+              <span class="name">{s.title || "Untitled"}</span>
+              {(s.prs ?? []).filter((p) => !p.mention).map((p) => (
+                <span key={p.url} class="mono">
+                  #{p.number}
+                </span>
+              ))}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}
+
+function SessionReview({ c, onBack, onOther }: { c: Conversation; onBack: () => void; onOther: () => void }) {
+  const [compare, setCompare] = useState("all");
+  const [tree, setTree] = useState<Tree>();
+  const [failed, setFailed] = useState("");
+  const [path, setPath] = useState("");
+  const [sides, setSides] = useState<Sides>();
+  const [fileFailed, setFileFailed] = useState("");
+  const [refreshed, setRefreshed] = useState(0);
+  const commented = useRef(new Set<string>());
+  // The folders the user opened or shut by hand; every other one is open when something below it changed.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [picked, setPicked] = useState<Picked>();
+  const [draft, setDraft] = useState<Draft>();
+  const [jump, setJump] = useState<Thread>();
+  // The elements the threads are drawn into, which the editor places under their lines.
+  const hosts = useRef(new Map<string, HTMLElement>());
+  const host = (key: string) => {
+    let el = hosts.current.get(key);
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "review-zone";
+      hosts.current.set(key, el);
+    }
+    return el;
+  };
+  const pickHost = useMemo(() => Object.assign(document.createElement("div"), { className: "review-pick-button" }), []);
+  const box = useRef<HTMLDivElement>(null);
+  const editor = useRef<Diff | undefined>(undefined);
+
+  // The tree follows the session: a turn that ends may have changed files.
+  const stamp = `${c.turn_ended} ${(c.prs ?? []).map((p) => `${p.number}${p.branch ?? ""}`).join()} ${refreshed}`;
+  useEffect(() => {
+    let stale = false;
+    api<Tree>("GET", `/api/conversations/${c.id}/review?compare=${encodeURIComponent(compare)}`)
+      .then((t) => {
+        if (stale) return;
+        setTree(t);
+        setFailed("");
+        // A file that left the tree stays open while it has comments, which are read there.
+        setPath((p) => (t.files.some((f) => f.path === p) || (p && commented.current.has(p)) ? p : (t.files.find((f) => f.status)?.path ?? "")));
+      })
+      .catch((e) => !stale && setFailed((e as Error).message));
+    return () => {
+      stale = true;
+    };
+  }, [c.id, compare, stamp]);
+
+  // A file is read once the tree of this comparison is there, which may have moved the choice to another file.
+  const ready = tree?.compare === compare && tree.files.some((f) => f.path === path);
+  useEffect(() => {
+    setFileFailed("");
+    if (!ready) return setSides(undefined);
+    let stale = false;
+    api<Omit<Sides, "path">>("GET", `/api/conversations/${c.id}/review/file?compare=${encodeURIComponent(compare)}&path=${encodeURIComponent(path)}`)
+      // The same content keeps the editor as it is, with its scroll position and a comment being typed.
+      .then((s) => !stale && setSides((was) => (was && was.path === path && was.old === s.old && was.new === s.new && was.binary === s.binary && was.large === s.large ? was : { ...s, path })))
+      .catch((e) => {
+        if (stale) return;
+        setSides(undefined);
+        setFileFailed((e as Error).message);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [c.id, compare, path, ready, stamp]);
+
+  useEffect(() => {
+    let stale = false;
+    api<Thread[]>("GET", `/api/conversations/${c.id}/review/threads`)
+      .then((list) => !stale && setThreads(list ?? []))
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [c.id, c.review_rev]);
+  commented.current = new Set(threads.map((t) => t.path));
+
+  // The file on screen, once its content is the content of the chosen path.
+  const file = sides?.path === path ? sides : undefined;
+  const text = file && !file.binary && !file.large;
+  // The threads of the open file, each with the line it sits under, and the comment being written.
+  const here = threads.filter((t) => t.path === path);
+  const placed: Zone[] = text
+    ? [
+        ...here.map((t) => ({ key: t.id, side: t.side, line: lineOf(t, t.side === "old" ? file.old : file.new), el: host(t.id) })),
+        ...(draft && draft.path === path ? [{ key: "draft", side: draft.side, line: draft.end, el: host("draft") }] : []),
+      ]
+    : [];
+  const shown = useRef<Sides | undefined>(undefined);
+  useEffect(() => {
+    if (!text || !box.current) return;
+    let stale = false;
+    const show = () => {
+      if (shown.current !== file) {
+        editor.current!.show(path, file.old ?? "", file.new ?? "");
+        shown.current = file;
+      }
+      editor.current!.zones(placed);
+      if (jump && jump.path === path) {
+        editor.current!.reveal(jump.side, lineOf(jump, jump.side === "old" ? file.old : file.new));
+        setJump(undefined);
+      }
+    };
+    if (editor.current) show();
+    else
+      import("./diff").then((m) => {
+        if (stale || !box.current) return;
+        editor.current = m.mount(box.current);
+        editor.current.onPick(pickHost, setPicked);
+        show();
+      });
+    return () => {
+      stale = true;
+    };
+  }, [file, placed.map((z) => `${z.key} ${z.side} ${z.line}`).join(), jump]);
+  useEffect(() => () => editor.current?.dispose(), []);
+  useEffect(() => {
+    setDraft(undefined);
+    setPicked(undefined);
+  }, [path, compare]);
+
+  const comment = (text: string) =>
+    act(async () => {
+      const { path: file, ...at } = draft!;
+      const made = await api<{ warning?: string }>("POST", `/api/conversations/${c.id}/review/threads`, { ...at, path: file, compare, text });
+      setDraft(undefined);
+      setPicked(undefined);
+      if (made.warning) flash(made.warning);
+    });
+  const open = (t: Thread) => {
+    setPath(t.path);
+    setJump(t);
+  };
+  const counts = new Map<string, number>();
+  for (const t of threads) if (!t.resolved) counts.set(t.path, (counts.get(t.path) ?? 0) + 1);
+
+  const root = useMemo(() => folders(tree?.files ?? []), [tree]);
+  const entry = tree?.files.find((f) => f.path === path);
+  const changed = tree?.files.filter((f) => f.status).length ?? 0;
+  const isOpen = (f: Folder) => toggled[f.path] ?? f.changed > 0;
+
+  const rows = (f: Folder, depth: number): preact.JSX.Element[] => [
+    ...f.folders.flatMap((d) => [
+      <li key={`${d.path}/`} class={d.changed ? "folder changed" : "folder"} style={{ paddingLeft: `${depth * 12 + 6}px` }} aria-expanded={isOpen(d)} onClick={() => setToggled({ ...toggled, [d.path]: !isOpen(d) })}>
+        <i class="icon icon-chevron" />
+        <span class="name">{d.name}</span>
+        {d.changed > 0 && <i class="dot" title={`${d.changed} changed`} />}
+      </li>,
+      ...(isOpen(d) ? rows(d, depth + 1) : []),
+    ]),
+    ...f.files.map((e) => (
+      <li key={e.path} class={["file", e.status, e.path === path && "on"].filter(Boolean).join(" ")} style={{ paddingLeft: `${depth * 12 + 21}px` }} title={e.path} onClick={() => setPath(e.path)}>
+        <span class="name">{base(e.path)}</span>
+        {counts.has(e.path) && (
+          <span class="comments" title={`${counts.get(e.path)} open ${counts.get(e.path) === 1 ? "comment" : "comments"}`}>
+            {counts.get(e.path)}
+          </span>
+        )}
+        {e.status && <span class="mark">{MARK[e.status]}</span>}
+      </li>
+    )),
+  ];
+
+  return (
+    <main class="review">
+      <Scope>
+        <header class="review-head">
+          <Button label="Back to chat" class="small" onClick={onBack} />
+          <h1 title={c.title}>{c.title || "Untitled"}</h1>
+          {tree && (
+            <Field label="Compare">
+              <select value={compare} onChange={(e) => setCompare(e.currentTarget.value)}>
+                {tree.compares.map((o) => (
+                  <option key={o.key} value={o.key}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {tree && <span class="count">{changed === 1 ? "1 file changed" : `${changed} files changed`}</span>}
+          <Button label="Refresh" icon="reset" class="small" title="Read the project again" onClick={() => setRefreshed((n) => n + 1)} />
+          <Button label="Other session" class="small" title="Choose another session to review" onClick={onOther} />
+        </header>
+      </Scope>
+      {failed && <p class="review-empty">{failed}</p>}
+      {/* The editor lives in this box, so it stays in the page while a message stands in for it. */}
+      {
+        <div class="review-body" hidden={!!failed}>
+          <div class="review-side">
+            {threads.length > 0 && (
+              <ul class="review-threads">
+                {threads.map((t) => (
+                  <li key={t.id} class={t.resolved ? "resolved" : undefined} title={t.messages[0]?.text} onClick={() => open(t)}>
+                    <span class="where mono">
+                      {base(t.path)}:{t.line}
+                    </span>
+                    <span class="name">{t.messages[0]?.text}</span>
+                    <span class="state">{t.resolved ? "resolved" : t.messages[t.messages.length - 1]?.from === "user" ? "waiting" : "answered"}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <ul class="review-tree">{rows(root, 0)}</ul>
+          </div>
+          <section class="review-file">
+            <div class="review-path">
+              <span class="mono">{path}</span>
+              {entry?.status && <span class={`mark ${entry.status}`}>{entry.status}</span>}
+              {entry && !entry.status && <span class="mark">not changed</span>}
+            </div>
+            {file?.binary && <p class="review-empty">This is a binary file.</p>}
+            {file?.large && <p class="review-empty">This file is too large to show.</p>}
+            {tree && path && !entry && <p class="review-empty">This file is not in this comparison.</p>}
+            {/* Comments on a file that is not shown as text are read here. */}
+            {!text && here.length > 0 && (file || fileFailed || !entry) && (
+              <div class="review-loose">
+                {here.map((t) => (
+                  <ThreadView key={t.id} c={c} t={t} gone={false} />
+                ))}
+              </div>
+            )}
+            {fileFailed && <p class="review-empty">{fileFailed}</p>}
+            {tree && !path && <p class="review-empty">Nothing changed. Choose a file on the left to read it.</p>}
+            <div class="review-editor" ref={box} hidden={!text} />
+            {picked && !draft && createPortal(<Button label="Comment" class="small primary" onClick={() => setDraft({ ...picked, path })} />, pickHost)}
+            {text && here.map((t) => createPortal(<ThreadView key={t.id} c={c} t={t} gone={lineOf(t, t.side === "old" ? file.old : file.new) === 0} />, host(t.id)))}
+            {draft && draft.path === path && createPortal(<Compose label="Comment" onSend={comment} onCancel={() => setDraft(undefined)} />, host("draft"))}
+          </section>
+        </div>
+      }
+    </main>
+  );
+}
+
+function Compose({ label, onSend, onCancel, onResolve }: { label: string; onSend: (text: string) => void; onCancel?: () => void; onResolve?: () => void }) {
+  const [text, setText] = useState("");
+  const input = useRef<HTMLTextAreaElement>(null);
+  // The editor puts the box into the page after it is drawn, so the focus waits for that.
+  useEffect(() => {
+    if (onCancel) setTimeout(() => input.current?.focus());
+  }, []);
+  const send = () => {
+    if (!text.trim()) return;
+    onSend(text);
+    setText("");
+  };
+  return (
+    <Scope>
+      <div class="review-compose">
+        <textarea
+          ref={input}
+          rows={2}
+          value={text}
+          placeholder={onCancel ? "Ask or comment on these lines" : "Reply"}
+          onInput={(e) => setText(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
+            if (e.key === "Escape") onCancel?.();
+          }}
+        />
+        <div class="row">
+          {onCancel && <Button label="Cancel" class="small" onClick={onCancel} />}
+          {onResolve && <Button label="Resolve" class="small" onClick={onResolve} />}
+          <Button label={label} class="small primary" disabled={!text.trim()} onClick={send} />
+        </div>
+      </div>
+    </Scope>
+  );
+}
+
+// ThreadView is a comment with its answers, drawn under the lines it is about.
+function ThreadView({ c, t, gone }: { c: Conversation; t: Thread; gone: boolean }) {
+  const url = `/api/conversations/${c.id}/review/threads/${t.id}`;
+  const resolve = (resolved: boolean) => act(() => api("PUT", `${url}/resolved`, { resolved }));
+  if (t.resolved)
+    return (
+      <div class="review-thread resolved">
+        <span class="name">{t.messages[0]?.text}</span>
+        <Button label="Reopen" class="small" onClick={() => resolve(false)} />
+      </div>
+    );
+  const waiting = t.messages[t.messages.length - 1]?.from === "user";
+  return (
+    <div class="review-thread">
+      {gone && <p class="note">The lines this comment was written on have changed.</p>}
+      {t.messages.map((m, i) => (
+        <div key={i} class={`said ${m.from}`}>
+          <div class="who">
+            <b>{FROM[m.from]}</b>
+            <span>{when(m.time)}</span>
+          </div>
+          <div class="md" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(marked.parse(m.text, { async: false, gfm: true, breaks: true }) as string) }} />
+        </div>
+      ))}
+      {waiting && <p class="note">The review agent is answering…</p>}
+      <Compose
+        label="Reply"
+        onSend={(text) =>
+          act(async () => {
+            const made = await api<{ warning?: string }>("POST", `${url}/messages`, { text });
+            if (made.warning) flash(made.warning);
+          })
+        }
+        onResolve={() => resolve(true)}
+      />
+    </div>
+  );
+}

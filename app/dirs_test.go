@@ -84,7 +84,7 @@ func TestDirectoryTabs(t *testing.T) {
 	if got := p.texts("nav.tabs .tab.global"); !slices.Equal(got, []string{"Logs", "Tmux", "Settings"}) {
 		t.Fatalf("global tabs: %q", got)
 	}
-	if got := p.texts("nav.views .tab"); !slices.Equal(got, []string{"Agents", "Sessions", "Stats"}) {
+	if got := p.texts("nav.views .tab"); !slices.Equal(got, []string{"Agents", "Sessions", "Review", "Stats"}) {
 		t.Fatalf("view tabs: %q", got)
 	}
 	// All shows every open session, grouped by directory, and the directory filter.

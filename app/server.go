@@ -68,6 +68,20 @@ type Server struct {
 	starting sync.Mutex
 	// roster holds, per konduktor, the lines about other konduktors that started or closed, until it hears of them.
 	roster map[string][]string
+	// prWork queues the conversations whose pull requests GitHub is asked about, and prAsked holds when each was queued last.
+	prWork  chan string
+	prAsked map[string]time.Time
+	// prLater marks the conversations whose next refresh waits for the interval to pass.
+	prLater map[string]bool
+	// prRefs holds, per conversation, the numbers and branches its transcript names that GitHub has to turn into pull
+	// requests, with whether the agent works on each. prSeen holds every one that was ever taken.
+	prRefs  map[string]map[string]bool
+	prSeen  map[string]bool
+	reviews *reviews
+	// reviewPending holds, per review agent, the messages that wait until it takes them.
+	reviewPending map[string][]string
+	// reviewSeen holds, per review agent, the state of its session's files when it got its last message.
+	reviewSeen map[string]snapshot
 }
 
 type convView struct {
@@ -89,6 +103,12 @@ type convView struct {
 	Konduktor string `json:"konduktor,omitempty"`
 	// InWorktree says the agent works in a git worktree, apart from the main checkout.
 	InWorktree bool `json:"in_worktree"`
+	// Reviewable says the agent's directory lies in a git checkout, so its changes can be reviewed.
+	Reviewable bool `json:"reviewable"`
+	// ReviewOpen counts the comments of the session's review that are not resolved, and ReviewRev changes with every
+	// change of its comments.
+	ReviewOpen int `json:"review_open"`
+	ReviewRev  int `json:"review_rev"`
 	// RunDone marks a scheduled run that finished and waits for the user to see it.
 	RunDone bool      `json:"run_done"`
 	NextRun time.Time `json:"next_run,omitzero"`
@@ -152,6 +172,15 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/reset", s.handleReset)
 	api("POST /api/conversations/{id}/escalate", s.handleEscalate)
 	api("POST /api/conversations/{id}/group", s.handleSetGroup)
+	api("POST /api/conversations/{id}/prs", s.handleReportPR)
+	api("GET /api/conversations/{id}/review", s.handleReview)
+	api("GET /api/conversations/{id}/review/file", s.handleReviewFile)
+	api("GET /api/conversations/{id}/review/threads", s.handleThreads)
+	api("POST /api/conversations/{id}/review/threads", s.handleComment)
+	api("POST /api/conversations/{id}/review/threads/{thread}/messages", s.handleThreadMessage)
+	api("PUT /api/conversations/{id}/review/threads/{thread}/resolved", s.handleResolveThread)
+	api("GET /api/review/threads", s.handleAgentThreads)
+	api("POST /api/review/reply", s.handleAgentReply)
 	api("PUT /api/conversations/{id}/star", s.handleStar)
 	api("DELETE /api/conversations/{id}/star", s.handleStar)
 	api("PUT /api/conversations/{id}/title", s.handleTitle)
@@ -290,8 +319,13 @@ func (s *Server) conv(r *http.Request) (Conversation, error) {
 }
 
 func (s *Server) view(c Conversation) convView {
-	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
+	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Reviewable: c.Role == "" && c.Reviews == "" && inRepo(c.Dir), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
 	v.Title = c.shownTitle()
+	v.ReviewOpen, v.ReviewRev = s.reviews.state(c.ID)
+	// A review agent belongs to the feature of the session it reviews.
+	if owner, ok := s.store.get(c.Reviews); ok && c.Reviews != "" {
+		v.Group = owner.Group
+	}
 	if c.Schedule != nil {
 		v.NextRun = c.Schedule.next(time.Now())
 	}
@@ -365,8 +399,12 @@ func (s *Server) handleShow(r *http.Request) (any, error) {
 	}
 	if c.Closed {
 		// The tick leaves closed conversations alone, so their transcript is read when someone opens them.
-		s.readTail(c)
+		if t := s.readTail(c); t != nil && c.Role == "" {
+			s.takePRs(c.ID, t.PRs)
+			c, _ = s.store.get(c.ID)
+		}
 	}
+	s.queuePRs(c.ID)
 	v := s.view(c)
 	s.withEvents(&v, c, r)
 	return v, nil
@@ -607,6 +645,35 @@ func (s *Server) handleSend(r *http.Request) (any, error) {
 	}
 	if strings.TrimSpace(in.Text) == "" {
 		return nil, fail(400, "text is empty")
+	}
+	// A review agent and the session it reviews write to each other as themselves: the message says where it comes from,
+	// and the session stays whose it was.
+	if caller, ok := s.store.get(r.Header.Get(agentHeader)); ok && (caller.Reviews == c.ID || c.Reviews == caller.ID) {
+		from := fmt.Sprintf("[from the session under review (%s) via kk send - not from the user]", caller.ID)
+		if caller.Reviews == c.ID {
+			from = fmt.Sprintf("[from your review agent (%s) via kk send - not from the user. It passes on what the user asked for in a review comment of kk's Review view. When you have dealt with it, answer under that comment with: %s review reply <comment> <text|->. The answer is shown there as yours, the session's, not as a message from the user, and stays inside kk.]", caller.ID, s.bin)
+		}
+		text := from + "\n" + in.Text
+		switch {
+		case c.Status == statusQueued:
+			return nil, fail(409, "the session is queued and has not started")
+		case !s.alive(c):
+			// One that sleeps or exited comes back with the message, as it does for a comment.
+			resume := s.canResume(c)
+			if !resume {
+				c.Prompt = text
+			}
+			return map[string]bool{"ok": true}, s.launch(&c, resume, text)
+		case !ready(c):
+			return nil, fail(409, "%s is starting or in a dialog, try again in a moment", c.ID)
+		}
+		if err := midRewind(c.ID); err != nil {
+			return nil, err
+		}
+		if err := pasteText(c.Window, text); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
 	}
 	if c.Status == statusQueued {
 		return nil, fail(409, "the session is queued, start it first")
@@ -937,6 +1004,18 @@ func (s *Server) handleClose(r *http.Request) (any, error) {
 		return true
 	})
 	s.closeNotice(c.ID)
+	// A review agent has nothing to answer once its session is closed.
+	if a, ok := s.reviewAgent(c.ID); ok && !a.Closed {
+		s.controlled(a.ID)
+		if a.Window != "" {
+			killWindow(a.Window)
+		}
+		s.store.update(a.ID, func(c *Conversation) bool {
+			c.Closed, c.ClosedAt, c.Attention, c.Status, c.Sleeping = true, time.Now(), "", statusExited, false
+			return true
+		})
+		s.publish(a.ID)
+	}
 	if c.Role != "" {
 		s.writePrompts()
 		s.tellKonduktors(c, fmt.Sprintf("konduktor %s %q for %s was closed; its sessions go to the konduktor of their directory or to the main konduktor.", c.ID, konduktorName(c), c.Scope))
@@ -1106,6 +1185,9 @@ func (s *Server) handleHook(r *http.Request) (any, error) {
 	if changed {
 		s.publish(id)
 	}
+	if event == "Stop" {
+		s.queuePRs(id)
+	}
 	return map[string]bool{"ok": true}, nil
 }
 
@@ -1172,6 +1254,9 @@ func (s *Server) tick() {
 			continue
 		}
 		events := s.readTail(c)
+		if events != nil && c.Role == "" {
+			s.takePRs(c.ID, events.PRs)
+		}
 		activity, agents := s.activity(c)
 		open, settled := s.background(c)
 		_, changed := s.store.update(c.ID, func(c *Conversation) bool {
@@ -1243,6 +1328,7 @@ func (s *Server) tick() {
 			}
 		}
 		cur, _ := s.store.get(c.ID)
+		s.flushReview(cur)
 		s.alertUser(cur, now)
 		if notify {
 			s.observe(cur, events != nil, len(queued[c.ID]) > 0, now)
@@ -1269,6 +1355,7 @@ func (s *Server) readTail(c Conversation) *Tail {
 		return nil
 	}
 	cp := *t
+	cp.PRs = maps.Clone(t.PRs)
 	return &cp
 }
 
