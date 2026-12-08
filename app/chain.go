@@ -96,7 +96,7 @@ func (s *Server) handlePrompt(r *http.Request) (any, error) {
 		return nil, fail(409, "only the prompt of a queued session can change, this one is %s", c.Status)
 	}
 	s.publish(c.ID)
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
 
 // handleStart starts a queued conversation, with the handoff from its predecessor after the prepared prompt.
@@ -150,7 +150,7 @@ func (s *Server) handleStart(r *http.Request) (any, error) {
 	if c.Group == "" {
 		s.queueGroup(c.ID)
 	}
-	return s.view(c, false), nil
+	return s.view(c), nil
 }
 
 // chainNote names the queued successors of a conversation for the konduktor.

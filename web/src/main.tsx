@@ -21,6 +21,7 @@ import { SettingsView } from "./settings";
 import { Button, Check, Field, Scope } from "./mnemonic";
 import { Terminal } from "./terminal";
 import { Media, media } from "./media";
+import { Diagrams, loadDiagram, useDrawings } from "./diagrams";
 import { Logs, reportErrors } from "./logs";
 import { ScheduleDialog, scheduleText } from "./schedule";
 import { Stats } from "./stats";
@@ -30,9 +31,11 @@ import { deliver, type Alert } from "./notify";
 import "./app.css";
 
 const COORDINATOR = "coordinator";
+// How many events a conversation loads at first, and how many more each time the user scrolls up to the oldest.
+const CHUNK = 200;
 // A directory shows its sessions in the views of the second level; the global tabs are the same in every directory.
-const views = ["Agents", "Sessions", "Review"] as const;
-const globals = ["Stats", "Logs", "Tmux", "Settings"] as const;
+const views = ["Agents", "Sessions", "Review", "Stats"] as const;
+const globals = ["Logs", "Tmux", "Settings"] as const;
 type Tab = (typeof views)[number] | (typeof globals)[number];
 const isView = (t: Tab) => (views as readonly string[]).includes(t);
 
@@ -84,6 +87,7 @@ function Markdown({ text, images = [], partial, tasks }: { text: string; images?
   useLayoutEffect(() => {
     linkImages(box.current!);
     fitTables(box.current!, key);
+    if (!partial && box.current!.querySelector("code.language-mermaid")) loadDiagram().then((m) => m.mount(box.current!));
   }, [html]);
   useLayoutEffect(() => {
     for (const slot of box.current!.querySelectorAll<HTMLElement>("[data-session]")) render(<SessionRef id={slot.dataset.session!} list={list} show={show} />, slot);
@@ -239,9 +243,14 @@ function App() {
       }),
     [],
   );
-  const loadDetail = useCallback(async (id: string) => {
+  // Where the loaded events of each open conversation start; scrolling up moves it back.
+  const starts = useRef<Record<string, number>>({});
+  const loadDetail = useCallback(async (id: string, from?: number) => {
+    if (from !== undefined) starts.current[id] = from;
+    const start = starts.current[id];
     try {
-      const c = await api<Conversation>("GET", `/api/conversations/${id}`);
+      const c = await api<Conversation>("GET", `/api/conversations/${id}?tail=${CHUNK}${start === undefined ? "" : `&from=${start}`}`);
+      starts.current[id] = c.from;
       setDetails((d) => ({ ...d, [id]: c }));
       loaded.current.add(id);
       if (c.unread && (isOpen(id) || id === reading.current) && document.hasFocus()) {
@@ -311,6 +320,7 @@ function App() {
   }, []);
 
   useEffect(() => {
+    for (const id of Object.keys(starts.current)) if (!open.includes(id) && id !== reading.current) delete starts.current[id];
     for (const id of open) loadDetail(id);
   }, [open.join(",")]);
 
@@ -357,6 +367,23 @@ function App() {
       if (d === undefined) return;
       e.preventDefault();
       pick(d);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  // Page Up and Page Down go to the reply box of the session before or after the one being typed in.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const step = { PageUp: -1, PageDown: 1 }[e.key];
+      const at = e.target as HTMLElement;
+      if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || at.closest?.(".xterm, dialog, .new-session")) return;
+      const boxes = [...document.querySelectorAll<HTMLTextAreaElement>(".conversation .prompt textarea")].filter((b) => b.getClientRects().length);
+      if (!boxes.length) return;
+      e.preventDefault();
+      const i = boxes.findIndex((b) => b.closest(".conversation")!.contains(at));
+      const next = boxes[i < 0 ? (step > 0 ? 0 : boxes.length - 1) : (i + step + boxes.length) % boxes.length];
+      next.focus();
+      next.setSelectionRange(next.value.length, next.value.length);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -497,7 +524,7 @@ function App() {
             <Scope>
               <nav class="views" data-scope="views">
                 {views.map((v) => (
-                  <Button key={v} label={v} class={v === tab ? "on" : undefined} aria-pressed={v === tab} onClick={() => go({ tab: v })} />
+                  <Button key={v} label={v} class={v === tab ? "tab on" : "tab"} aria-pressed={v === tab} onClick={() => go({ tab: v })} />
                 ))}
                 <span class="where mono" title={dir || undefined}>
                   {dir || "Every directory"}
@@ -507,7 +534,7 @@ function App() {
           )}
           <div class="view-body">
             {tab === "Settings" && <SettingsView />}
-            {tab === "Stats" && <Stats />}
+            {tab === "Stats" && <Stats dir={dir} />}
             {tab === "Logs" && <Logs />}
             {tab === "Tmux" && (
               <main class="tmux">
@@ -595,7 +622,7 @@ function App() {
                     onShow={show}
                     onReview={() => go({ tab: "Review", review: id })}
                     onAcknowledge={() => acknowledge(details[id]) && setAcknowledged((n) => n + 1)}
-                    reload={() => loadDetail(id)}
+                    reload={(from) => loadDetail(id, from)}
                     onHide={() => hide(id)}
                     pinned={pinned}
                     onPin={(on) => pin(id, on)}
@@ -614,7 +641,7 @@ function App() {
             <div class="conversation placeholder">konduktor is not running.</div>
           ) : shownKonduktor ? (
             details[shownKonduktor.id] ? (
-              <ConversationView key={shownKonduktor.id} c={details[shownKonduktor.id]} reload={() => loadDetail(shownKonduktor.id)} side head={konduktorHead} />
+              <ConversationView key={shownKonduktor.id} c={details[shownKonduktor.id]} reload={(from) => loadDetail(shownKonduktor.id, from)} side head={konduktorHead} />
             ) : (
               <div class="conversation placeholder">Loading…</div>
             )
@@ -912,13 +939,14 @@ function Reveal({ text, images, tasks }: { text: string; images?: Attachment[]; 
 
 function Feed({ c, live, rewind, retry }: { c: Conversation; live: number; rewind?: Rewind; retry?: () => void }) {
   const events = c.events;
+  const total = c.from + events.length;
   const running = c.status === "working";
   const out: preact.JSX.Element[] = [];
   let steps: [Event, number][] = [];
   const flush = (key: number) => {
     if (steps.length) {
       const [last, at] = steps[steps.length - 1];
-      const active = running && at === events.length - 1 && !last.output && !last.failed;
+      const active = running && at === total - 1 && !last.output && !last.failed;
       out.push(
         <details class="steps" key={`s${key}`}>
           <summary>
@@ -933,7 +961,8 @@ function Feed({ c, live, rewind, retry }: { c: Conversation; live: number; rewin
     }
     steps = [];
   };
-  events.forEach((e, i) => {
+  events.forEach((e, j) => {
+    const i = c.from + j;
     if (e.kind === "tool" || e.kind === "thinking") {
       steps.push([e, i]);
       return;
@@ -942,7 +971,7 @@ function Feed({ c, live, rewind, retry }: { c: Conversation; live: number; rewin
     if (e.kind === "error")
       out.push(
         <div class="error" key={i}>
-          {retry && i === events.length - 1 && <Button label="Retry" icon="reset" class="small primary" title={`Send to the agent: ${RETRY}`} onClick={retry} />}
+          {retry && i === total - 1 && <Button label="Retry" icon="reset" class="small primary" title={`Send to the agent: ${RETRY}`} onClick={retry} />}
           <Icon name="alert" />
           {e.text}
         </div>,
@@ -964,7 +993,7 @@ function Feed({ c, live, rewind, retry }: { c: Conversation; live: number; rewin
         </div>,
       );
   });
-  flush(events.length);
+  flush(total);
   return <>{out}</>;
 }
 
@@ -1061,7 +1090,8 @@ type Pending = { text: string; files: Attachment[]; expect: number };
 
 type ConversationViewProps = {
   c: Conversation;
-  reload: () => Promise<void>;
+  // Loads the conversation again; from loads its events from that index on.
+  reload: (from?: number) => Promise<void>;
   side?: boolean;
   onHide?: () => void;
   pinned?: boolean;
@@ -1079,12 +1109,13 @@ type ConversationViewProps = {
 };
 
 function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, onShow, onReview, onAcknowledge, head }: ConversationViewProps) {
-  const [chosen, setView] = useState<"chat" | "terminal" | "media">("chat");
+  const [chosen, setView] = useState<"chat" | "terminal" | "media" | "diagrams">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
   // Closing kills the window, so a closed session has no terminal to show.
-  const view = chosen === "terminal" && (c.closed || sub) ? "chat" : chosen;
   const images = useMemo(() => media(c.events), [c.events]);
+  const diagrams = useDrawings(c.events);
+  const view = (chosen === "terminal" && (c.closed || sub)) || (chosen === "diagrams" && !diagrams.length) ? "chat" : chosen;
   const [confirmClose, setConfirmClose] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
@@ -1092,9 +1123,10 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
   const feed = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const live = useRef(c.events.length);
+  const total = c.from + c.events.length;
+  const live = useRef(total);
   const synced = useRef(false);
-  live.current = synced.current && !document.hidden ? Math.min(live.current, c.events.length) : c.events.length;
+  live.current = synced.current && !document.hidden ? Math.min(live.current, total) : total;
   const rewind = useRewind(c);
   const composer = useRef<((text: string) => void) | undefined>(undefined);
   const [quote, setQuote] = useState<{ text: string; x: number; y: number }>();
@@ -1106,7 +1138,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
       const node = sel?.anchorNode;
       const el = (node instanceof Element ? node : node?.parentElement)?.closest<HTMLElement>(".msg.assistant");
       if (!sel || sel.isCollapsed || !text || !el || !feed.current?.contains(el)) return setQuote(undefined);
-      const e = c.events[Number(el.dataset.event)];
+      const e = c.events[Number(el.dataset.event) - c.from];
       const rect = sel.getRangeAt(0).getBoundingClientRect();
       const box = feed.current.getBoundingClientRect();
       if (rect.bottom < box.top || rect.top > box.bottom) return setQuote(undefined);
@@ -1122,6 +1154,27 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
       el?.removeEventListener("scroll", onSelect);
     };
   }, [c.events]);
+
+  // Older events load when the user nears the top of the feed, or while the feed is too short to scroll, and the
+  // feed keeps its distance from the bottom so the messages on screen stay in place.
+  const older = useRef<number | undefined>(undefined);
+  const more = () => {
+    const el = feed.current;
+    if (!el || el.hidden || !c.from || older.current !== undefined || el.scrollTop > el.clientHeight) return;
+    older.current = el.scrollHeight - el.scrollTop;
+    reload(Math.max(0, c.from - CHUNK)).finally(() => (older.current = undefined));
+  };
+  useLayoutEffect(() => {
+    const el = feed.current;
+    if (el && older.current !== undefined) el.scrollTop = el.scrollHeight - older.current;
+  }, [c.from]);
+  useEffect(() => {
+    const el = feed.current;
+    if (el && el.scrollHeight < el.clientHeight * 2) more();
+  });
+  useEffect(() => {
+    if (view === "media" && c.from) reload(0);
+  }, [view, c.from]);
 
   const settle = () => {
     for (const a of inner.current!.getAnimations({ subtree: true })) if ((a as CSSAnimation).animationName === "enter") a.finish();
@@ -1153,7 +1206,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
 
   const exited = c.status === "exited";
   const queued = c.status === "queued" && !c.closed;
-  const users = c.events.filter((e) => e.kind === "user").length + c.queued.length;
+  const users = c.users + c.queued.length;
   const working = useRef(false);
   working.current = c.status === "working";
   const sending = pending.filter((p) => users < p.expect);
@@ -1224,6 +1277,16 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
                   title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
                   onClick={() => setView("media")}
                 />
+                {diagrams.length > 0 && (
+                  <Button
+                    label="Diagrams"
+                    icon="diagram"
+                    class={view === "diagrams" ? "small on" : "small"}
+                    data-count={diagrams.length}
+                    title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
+                    onClick={() => setView("diagrams")}
+                  />
+                )}
               </div>
             )}
             {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={onReview} />}
@@ -1287,6 +1350,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
         </header>
         {view === "terminal" && <Terminal path={`/api/conversations/${c.id}/terminal`} />}
         {view === "media" && <Media items={images} />}
+        {view === "diagrams" && <Diagrams items={diagrams} />}
         <div
           hidden={view !== "chat"}
           class={blinks(c) ? "feed yours" : "feed"}
@@ -1294,6 +1358,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
           onScroll={(e) => {
             const el = e.currentTarget;
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            more();
           }}
         >
           <div class="feed-inner" ref={inner}>

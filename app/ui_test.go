@@ -736,6 +736,7 @@ func TestMessageImages(t *testing.T) {
 		Open, OnClose, Inside bool
 		Src, Focus, Konduktor string
 		Width, Height         float64
+		Fit                   string
 	}
 	read := func() (got viewer) {
 		t.Helper()
@@ -743,7 +744,7 @@ func TestMessageImages(t *testing.T) {
 			const d = document.querySelector("dialog.viewer"), a = document.activeElement
 			const img = d?.querySelector("img"), box = img?.getBoundingClientRect()
 			return { open: !!d?.open, onClose: a?.getAttribute("aria-label") === "Close" && !!d?.contains(a), inside: a === document.body || !!d?.contains(a),
-				src: img?.getAttribute("src") ?? "", focus: a?.querySelector?.("img")?.alt ?? "", width: box?.width ?? 0, height: box?.height ?? 0,
+				src: img?.getAttribute("src") ?? "", focus: a?.querySelector?.("img")?.alt ?? "", width: box?.width ?? 0, height: box?.height ?? 0, fit: img ? getComputedStyle(img).objectFit : "",
 				konduktor: document.querySelector(".konduktor-toggle").getAttribute("aria-pressed") }
 		})()`, &got)
 		return got
@@ -768,7 +769,7 @@ func TestMessageImages(t *testing.T) {
 			t.Errorf("%s opened from the keyboard: %+v", alt, got)
 		}
 		// Large: as big as the screen allows, with its shape kept.
-		if got.Height < 700 || math.Abs(got.Width/got.Height-1.5) > 0.01 {
+		if got.Height < 700 || got.Width < 1500 || got.Fit != "contain" {
 			t.Errorf("%s is not shown large: %+v", alt, got)
 		}
 		for range 3 {
@@ -1972,6 +1973,137 @@ func TestYourTurnGlowsUntilTyping(t *testing.T) {
 	p.until(`!` + tile + `.classList.contains("yours") && !` + panel + `.querySelector(".feed.yours")`)
 }
 
+// macOS scrolls a text box on Home and End; in the prompt they move the caret to the start and end of the line, with
+// Shift they select, and with Ctrl or Cmd they go to the start and end of the text.
+func TestHomeAndEndInPrompt(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("idle", id, turnEnded)
+	p := e.openPage(1600, 900)
+	p.openSession(id)
+	area := `document.querySelector(".composer textarea")`
+	p.until(area)
+	long := strings.Repeat("word ", 2000)
+	p.eval(fmt.Sprintf(`(() => { const a = %s; a.focus(); a.value = "one two\nthree four\n%s"; a.dispatchEvent(new Event("input", { bubbles: true })); a.setSelectionRange(10, 10) })()`, area, long), nil)
+	time.Sleep(100 * time.Millisecond)
+	key := func(name string, code, modifiers int) [2]int {
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "key": name, "code": name, "windowsVirtualKeyCode": code, "modifiers": modifiers})
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": name, "code": name, "windowsVirtualKeyCode": code, "modifiers": modifiers})
+		var at [2]int
+		p.eval(fmt.Sprintf(`(() => { const a = %s; return [a.selectionStart, a.selectionEnd] })()`, area), &at)
+		return at
+	}
+	const shift, ctrl = 8, 2
+	steps := []struct {
+		name            string
+		code, modifiers int
+		want            [2]int
+	}{
+		{"End", 35, 0, [2]int{18, 18}},
+		{"Home", 36, 0, [2]int{8, 8}},
+		{"End", 35, shift, [2]int{8, 18}},
+		{"Home", 36, ctrl, [2]int{0, 0}},
+		{"End", 35, ctrl | shift, [2]int{0, 19 + len(long)}},
+	}
+	for _, s := range steps {
+		if got := key(s.name, s.code, s.modifiers); got != s.want {
+			t.Fatalf("%s with modifiers %d: selection %v, want %v", s.name, s.modifiers, got, s.want)
+		}
+	}
+	var scrolled bool
+	p.eval(fmt.Sprintf(`(() => { const a = %s; return a.scrollHeight > a.clientHeight && a.scrollTop + a.clientHeight >= a.scrollHeight - 1 })()`, area), &scrolled)
+	if !scrolled {
+		t.Fatal("the end of the text is out of view after Ctrl+End")
+	}
+	p.eval(fmt.Sprintf(`%s.setSelectionRange(19, 19)`, area), nil)
+	if got := key("End", 35, 0); got[0] <= 19 || got[0] >= 19+len(long)-1 {
+		t.Fatalf("End on a wrapped line went to %d, not to the end of its first row", got[0])
+	}
+}
+
+// A long session loads its latest messages first and the older ones as the user scrolls up to them.
+func TestLongSessionLoadsOlderMessagesOnScroll(t *testing.T) {
+	e := newEnv(t)
+	session := "11111111-2222-4333-8444-555555555555"
+	project := filepath.Join(filepath.Dir(e.home), ".claude", "projects", "-work")
+	var lines strings.Builder
+	for i := range 500 {
+		fmt.Fprintf(&lines, `{"type":"user","timestamp":"2026-11-20T10:00:00Z","cwd":%q,"message":{"content":"question %d"}}`+"\n", e.work, i)
+		fmt.Fprintf(&lines, `{"type":"assistant","timestamp":"2026-11-20T10:00:01Z","message":{"content":[{"type":"text","text":"answer %d"}]}}`+"\n", i)
+	}
+	// The fake agent writes a resumed session to a transcript of its own.
+	for _, dir := range []string{project, filepath.Join(e.fake, "claude")} {
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, session+".jsonl"), []byte(lines.String()), 0o644)
+	}
+	code, body := e.post("/api/conversations", map[string]string{"harness": "claude", "session": session})
+	var c convView
+	if err := json.Unmarshal([]byte(body), &c); code != 200 || err != nil {
+		t.Fatalf("resume: %d %s", code, body)
+	}
+	e.waitFor("the whole transcript", c.ID, func(c convView) bool { return len(c.Events) == 1000 })
+
+	_, out := e.request("GET", "/api/conversations/"+c.ID+"?tail=10", nil)
+	var tail convView
+	json.Unmarshal(out, &tail)
+	if tail.From != 990 || len(tail.Events) != 10 || tail.Events[9].Text != "answer 499" || tail.Users != 500 {
+		t.Fatalf("the last 10 events: from %d, %d events, %d users", tail.From, len(tail.Events), tail.Users)
+	}
+	_, out = e.request("GET", "/api/conversations/"+c.ID+"?tail=10&from=500", nil)
+	json.Unmarshal(out, &tail)
+	if tail.From != 500 || len(tail.Events) != 500 || tail.Events[0].Text != "question 250" {
+		t.Fatalf("the events from 500: from %d, %d events", tail.From, len(tail.Events))
+	}
+
+	p := e.openPage(1200, 800)
+	p.openSession(c.ID)
+	feed := fmt.Sprintf(`document.querySelector("#panel-%s .feed")`, c.ID)
+	oldest := feed + `.querySelector("[data-event]").dataset.event`
+	p.until(feed + ` && ` + feed + `.textContent.includes("answer 499")`)
+	var first int
+	p.eval(`+`+oldest, &first)
+	if first != 800 {
+		t.Fatalf("the oldest message shown at first is %d, want 800", first)
+	}
+	p.until(feed + `.scrollHeight - ` + feed + `.scrollTop - ` + feed + `.clientHeight < 40`)
+	p.eval(feed+`.scrollTop = 0`, nil)
+	p.until(`+` + oldest + ` < 800 && ` + feed + `.scrollTop > 0`)
+	p.until(`(` + feed + `.scrollTop = 0, ` + feed + `.textContent.includes("question 0"))`)
+}
+
+// Page Up and Page Down move the caret to the reply box of the previous or next session on screen, from anywhere but the terminal.
+func TestPageKeysMoveBetweenReplyBoxes(t *testing.T) {
+	e := newEnv(t)
+	a := e.mustKK("new", "claude", "-C", e.work, "first")
+	b := e.mustKK("new", "claude", "-C", e.work, "second")
+	e.waitFor("first answer", a, turnEnded)
+	e.waitFor("second answer", b, turnEnded)
+	p := e.openPage(1600, 900)
+	p.until(fmt.Sprintf(`document.querySelector(".tile[data-chain='%s']")`, b))
+	p.eval(fmt.Sprintf(`location.hash = "agents//%s,~%s"`, a, b), nil)
+	box := func(id string) string {
+		return fmt.Sprintf(`document.querySelector("#panel-%s .composer textarea")`, id)
+	}
+	p.until(box(a) + ` && ` + box(b))
+	press := func(key string, code int) {
+		t.Helper()
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "key": key, "code": key, "windowsVirtualKeyCode": code})
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": key, "windowsVirtualKeyCode": code})
+	}
+	focused := func(id string) {
+		t.Helper()
+		p.until(`document.activeElement === ` + box(id))
+	}
+	p.eval(box(a)+`.focus()`, nil)
+	press("PageDown", 34)
+	focused(b)
+	press("PageUp", 33)
+	focused(a)
+	p.eval(`document.activeElement.blur()`, nil)
+	press("PageDown", 34)
+	focused(a)
+}
+
 func TestChatListsPullRequests(t *testing.T) {
 	e := newEnv(t, "KK_PR_INTERVAL=0s")
 	prs := []map[string]any{fakePR(7, "CSV export endpoint", "OPEN", "export")}
@@ -2063,6 +2195,8 @@ func TestReviewScreen(t *testing.T) {
 	p.until(lines("modified") + `.includes("export const csv")`)
 	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("export.ts"))`)
 	p.until(lines("original") + `.includes("return db.all();") && ` + lines("modified") + `.includes("return csv(db.all());")`)
+	// The language of a file is loaded when it is first shown, and colors its text a moment later.
+	p.until(`new Set([...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].map((s) => getComputedStyle(s).color)).size > 2`)
 	var shape struct {
 		Left, Right, Width float64
 		Colored            bool
