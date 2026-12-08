@@ -81,8 +81,11 @@ func TestDirectoryTabs(t *testing.T) {
 	if got := p.texts("nav.tabs .dirs .tab"); !slices.Equal(got, []string{"All", "alpha", "beta"}) {
 		t.Fatalf("directory tabs: %q", got)
 	}
-	if got := p.texts("nav.tabs .tab.global"); !slices.Equal(got, []string{"Stats", "Logs", "Tmux", "Settings"}) {
+	if got := p.texts("nav.tabs .tab.global"); !slices.Equal(got, []string{"Logs", "Tmux", "Settings"}) {
 		t.Fatalf("global tabs: %q", got)
+	}
+	if got := p.texts("nav.views .tab"); !slices.Equal(got, []string{"Agents", "Sessions", "Stats"}) {
+		t.Fatalf("view tabs: %q", got)
 	}
 	// All shows every open session, grouped by directory, and the directory filter.
 	p.until(`document.querySelectorAll(".sidebar .tile").length === 4`)
@@ -337,8 +340,8 @@ func TestDirectoryTabFromMoreStays(t *testing.T) {
 	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha"`)
 	p.dirTab("All")
 	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "All"`)
-	p.click(`[...document.querySelectorAll("nav.tabs .tab.global")].find((a) => a.textContent === "Stats")`)
-	p.until(`document.querySelector("nav.tabs .tab.global.on")?.textContent === "Stats"`)
+	p.click(`[...document.querySelectorAll("nav.tabs .tab.global")].find((a) => a.textContent === "Logs")`)
+	p.until(`document.querySelector("nav.tabs .tab.global.on")?.textContent === "Logs"`)
 	if got := tabs(); !slices.Equal(got, []string{"All", "alpha", "beta", "gamma"}) {
 		t.Fatalf("tabs after moving away from gamma: %q", got)
 	}
@@ -384,4 +387,35 @@ func TestDirectoryTabFromMoreStays(t *testing.T) {
 	p.click(`document.querySelector("nav.tabs .more-tab")`)
 	p.until(fmt.Sprintf(`document.querySelector('.dir-menu .dir-item[title=%q]')`, gamma))
 	p.shot("tab-from-more-closed")
+}
+
+func TestStatsFilters(t *testing.T) {
+	e := newEnv(t)
+	e.dirSessions()
+	p := e.openPage(1600, 900)
+	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length === 3`)
+	p.view("Stats")
+	head := `document.querySelector(".stats-head p")?.textContent`
+	p.until(head + `?.startsWith("4 sessions through kk active in the last 30 days, 1 of them closed.")`)
+	p.dirTab("alpha")
+	p.until(head + `?.startsWith("2 sessions through kk active in the last 30 days in this directory, 0 of them closed.")`)
+	range_ := func(name string) {
+		p.click(fmt.Sprintf(`[...document.querySelectorAll(".stats .toggle button")].find((b) => b.textContent === %q)`, name))
+	}
+	range_("Today")
+	p.until(head + `?.startsWith("2 sessions through kk active today in this directory")`)
+	if got := p.texts(".stats-card.wide h2"); !slices.Equal(got, []string{"Per session"}) {
+		t.Fatalf("wide cards today: %q", got)
+	}
+	p.shot("stats-today")
+	range_("All time")
+	p.until(head + `?.startsWith("2 sessions through kk in this directory")`)
+	range_("7 days")
+	p.until(head + `?.startsWith("2 sessions through kk active in the last 7 days in this directory")`)
+	if got := p.texts(".stats-card.wide h2"); !slices.Equal(got, []string{"Cost per day", "Sessions started per day", "Per session"}) {
+		t.Fatalf("wide cards for 7 days: %q", got)
+	}
+	if got := p.texts(".stats-card h2"); slices.Contains(got, "Cost by project, top 10") {
+		t.Fatalf("a directory shows cost by project: %q", got)
+	}
 }

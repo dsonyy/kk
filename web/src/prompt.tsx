@@ -211,6 +211,15 @@ export function PromptInput({ value, onValue, skills, attachments, up, onEnter, 
               return;
             }
           }
+          // macOS scrolls a text box on Home and End; here they move the caret as on other systems.
+          if ((e.key === "Home" || e.key === "End") && !e.altKey) {
+            e.preventDefault();
+            const whole = e.ctrlKey || e.metaKey;
+            getSelection()?.modify(e.shiftKey ? "extend" : "move", e.key === "Home" ? "backward" : "forward", whole ? "documentboundary" : "lineboundary");
+            if (whole) e.currentTarget.scrollTop = e.key === "Home" ? 0 : e.currentTarget.scrollHeight;
+            setCaret(e.currentTarget.selectionStart);
+            return;
+          }
           if (e.key === "Enter") onEnter?.(e);
         }}
       />

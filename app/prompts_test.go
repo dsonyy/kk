@@ -116,6 +116,9 @@ func TestKonduktorPrompt(t *testing.T) {
 	if !strings.Contains(read(), "name it by its title as a link to session:<id>, for example [Billing export](session:3fa2b1c0)") {
 		t.Fatalf("the default prompt does not describe session badges:\n%s", read())
 	}
+	if !strings.Contains(read(), "as a fenced code block in Mermaid") {
+		t.Fatalf("the default prompt does not ask for diagrams:\n%s", read())
+	}
 	if data, _ := os.ReadFile(settingsPath(e.home)); strings.Contains(string(data), "coordinator_prompt") {
 		t.Fatalf("settings.yaml keeps the default:\n%s", data)
 	}
@@ -152,7 +155,7 @@ func TestWorkerPrompt(t *testing.T) {
 	// The default points to the docs about kk with this kk's paths, and does not carry the docs themselves.
 	root := filepath.Dir(e.home)
 	def := strings.TrimSpace(strings.NewReplacer("{{BIN}}", kkBin, "{{HOME}}", e.home, "{{SOURCE}}", root).Replace(workerPrompt))
-	for _, part := range []string{kkBin + " help - ", root + "/docs/agents.md - ", root + "/AGENTS.md - ", "State is in " + e.home + ", read-only."} {
+	for _, part := range []string{kkBin + " help - ", root + "/docs/agents.md - ", root + "/AGENTS.md - ", "State is in " + e.home + ", read-only.", "as a fenced code block in Mermaid"} {
 		if !strings.Contains(def, part) || strings.Contains(def, "{{") {
 			t.Fatalf("the default worker prompt lacks %q:\n%s", part, def)
 		}

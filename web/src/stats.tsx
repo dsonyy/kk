@@ -1,7 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, count, dollars, harnessLabel, newTokens, usageTokens, type Usage } from "./api";
-import { Button } from "./mnemonic";
+import { Button, Scope } from "./mnemonic";
 
 // A row is a conversation with what happened in all of its transcripts. Usage is unknown, not zero, when metered is false.
 type Row = Usage & {
@@ -25,7 +25,13 @@ type Series = { key: string; label: string; cls: string };
 type Column = { label: string; title: string; parts: Record<string, number> };
 
 const HARNESSES = ["claude", "codex", "cursor"];
-const DAYS = 30;
+// How many days back a range reaches, today included; 0 for all time.
+const RANGES = [
+  { key: "today", label: "Today", days: 1, text: "today" },
+  { key: "7", label: "7 days", days: 7, text: "in the last 7 days" },
+  { key: "30", label: "30 days", days: 30, text: "in the last 30 days" },
+  { key: "all", label: "All time", days: 0, text: "" },
+];
 const ESTIMATE = "Cost at API list prices. With a subscription it is an estimate, not what you pay.";
 
 const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -54,6 +60,32 @@ function niceMax(v: number) {
   if (v <= 0) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
   return [1, 2, 2.5, 5, 10].map((f) => f * p).find((x) => x >= v)!;
+}
+
+const ago = (days: number) => day(new Date(Date.now() - days * 86400000));
+
+function addUsage(a: Usage, b: Usage): Usage {
+  return {
+    input: a.input + b.input,
+    cache_read: a.cache_read + b.cache_read,
+    cache_write: a.cache_write + b.cache_write,
+    output: a.output + b.output,
+    cost: a.cost + b.cost,
+    unpriced: [...new Set([...(a.unpriced ?? []), ...(b.unpriced ?? [])])],
+  };
+}
+
+// within keeps the sessions active since the day `since` and counts only the usage of those days. Models, turns and tools
+// have no days, so they stay the totals of the sessions kept.
+function within(rows: Row[], since: string): Row[] {
+  if (!since) return rows;
+  const zero: Usage = { input: 0, cache_read: 0, cache_write: 0, output: 0, cost: 0 };
+  return rows
+    .filter((r) => day(new Date(r.created)) >= since || day(new Date(r.last_message)) >= since || Object.keys(r.days ?? {}).some((k) => k >= since))
+    .map((r) => {
+      const days = Object.fromEntries(Object.entries(r.days ?? {}).filter(([k]) => k >= since));
+      return { ...r, ...Object.values(days).reduce(addUsage, zero), days };
+    });
 }
 
 function Swatch({ cls }: { cls: string }) {
@@ -166,9 +198,9 @@ function Rows({ bars, series, format, empty }: { bars: Bar[]; series: Series[]; 
   );
 }
 
-function Section({ title, note, children }: { title: string; note?: string; children: ComponentChildren }) {
+function Section({ title, note, wide, children }: { title: string; note?: string; wide?: boolean; children: ComponentChildren }) {
   return (
-    <section class="stats-card">
+    <section class={wide ? "stats-card wide" : "stats-card"}>
       <h2>{title}</h2>
       {children}
       {note && <p class="note">{note}</p>}
@@ -176,9 +208,14 @@ function Section({ title, note, children }: { title: string; note?: string; chil
   );
 }
 
-export function Stats() {
-  const [rows, setRows] = useState<Row[] | null>(null);
+export function Stats({ dir }: { dir: string }) {
+  const [all, setRows] = useState<Row[] | null>(null);
   const [metric, setMetric] = useState<Metric>("cost");
+  const [range, setRange] = useState(() => RANGES.find((r) => r.key === localStorage.getItem("kk.statsRange")) ?? RANGES[2]);
+  const pickRange = (r: (typeof RANGES)[number]) => {
+    localStorage.setItem("kk.statsRange", r.key);
+    setRange(r);
+  };
   useEffect(() => {
     let stop = false;
     const load = () => api<Row[]>("GET", "/api/activity").then((r) => !stop && setRows(r), () => {});
@@ -189,11 +226,35 @@ export function Stats() {
       clearInterval(t);
     };
   }, []);
-  if (!rows) return <main class="stats" />;
+  if (!all) return <main class="stats" />;
+  const mine = dir ? all.filter((r) => r.project === dir) : all;
+  const first = mine.reduce((min, r) => Math.min(min, new Date(r.created).getTime()), Date.now());
+  const span = range.days || Math.max(1, Math.round((Date.now() - first) / 86400000) + 1);
+  const rows = within(mine, range.days ? ago(range.days - 1) : "");
+  const head = (
+    <Scope>
+      <div class="stats-head">
+        <p class="muted">
+          {[`${rows.length} ${rows.length === 1 ? "session" : "sessions"} through kk`, range.text && `active ${range.text}`, dir && "in this directory"].filter(Boolean).join(" ")},{" "}
+          {rows.filter((r) => r.closed).length} of them closed. Costs are at API list prices; with a subscription they are an estimate.
+        </p>
+        <div class="toggle">
+          {RANGES.map((r) => (
+            <Button key={r.key} label={r.label} class={r === range ? "on" : ""} aria-pressed={r === range} onClick={() => pickRange(r)} />
+          ))}
+        </div>
+        <div class="toggle">
+          <Button label="Cost" class={metric === "cost" ? "on" : ""} aria-pressed={metric === "cost"} onClick={() => setMetric("cost")} title={ESTIMATE} />
+          <Button label="Tokens" class={metric === "tokens" ? "on" : ""} aria-pressed={metric === "tokens"} onClick={() => setMetric("tokens")} />
+        </div>
+      </div>
+    </Scope>
+  );
   if (rows.length === 0)
     return (
       <main class="stats">
-        <p class="muted">No sessions yet.</p>
+        {head}
+        <p class="muted">{!mine.length ? (dir ? "No sessions in this directory." : "No sessions yet.") : "No sessions in this period."}</p>
       </main>
     );
 
@@ -205,6 +266,7 @@ export function Stats() {
   const byHarness = (pick: (r: Row) => number, list = rows) => Object.fromEntries(present.map((h) => [h, sum(list.filter((r) => r.harness === h).map(pick))]));
   const unpriced = [...new Set(metered.flatMap((r) => r.unpriced ?? []))].sort();
   const noUsage = unmetered.length ? `No data from ${unmetered.map(harnessLabel).join(" and ")}, which does not report token usage.` : "";
+  const whole = range.days ? "Counts the whole of every session active in the period." : "";
   const usageNote = (m: Metric) => [noUsage, m === "cost" && unpriced.length > 0 && `No list price for ${unpriced.join(", ")}, so its tokens add no cost.`].filter(Boolean).join(" ");
 
   // Totals
@@ -217,8 +279,8 @@ export function Stats() {
     { label: "Cost", total: dollars(sum(metered.map((r) => r.cost))), parts: byHarness((r) => r.cost, metered), format: dollars, only: unmetered, title: ESTIMATE },
   ];
 
-  // Per day over the last DAYS days, local time.
-  const keys = Array.from({ length: DAYS }, (_, i) => day(new Date(Date.now() - (DAYS - 1 - i) * 86400000)));
+  // Per day over the range, local time.
+  const keys = Array.from({ length: span }, (_, i) => ago(span - 1 - i));
   const usageDays: Column[] = keys.map((k) => ({
     label: dayLabel(k),
     title: dayLabel(k),
@@ -277,18 +339,18 @@ export function Stats() {
     ["12-48 h", 48 * 3600000],
     ["> 48 h", Infinity],
   ];
-  const span = (r: Row) => new Date(r.last_message).getTime() - new Date(r.created).getTime();
-  const timed = rows.filter((r) => new Date(r.last_message).getFullYear() > 2000 && span(r) >= 0);
+  const length = (r: Row) => new Date(r.last_message).getTime() - new Date(r.created).getTime();
+  const timed = rows.filter((r) => new Date(r.last_message).getFullYear() > 2000 && length(r) >= 0);
   const lengths: Column[] = buckets.map(([label, upTo], i) => {
     const from = i ? buckets[i - 1][1] : 0;
-    return { label, title: label, parts: Object.fromEntries(present.map((h) => [h, timed.filter((r) => r.harness === h && span(r) >= from && span(r) < upTo).length])) };
+    return { label, title: label, parts: Object.fromEntries(present.map((h) => [h, timed.filter((r) => r.harness === h && length(r) >= from && length(r) < upTo).length])) };
   });
 
   // Per session, by harness
   const perSession = present.map((h) => {
     const list = rows.filter((r) => r.harness === h);
     const priced = metered.filter((r) => r.harness === h && !r.unpriced?.length);
-    const length = timed.filter((r) => r.harness === h).map(span);
+    const times = timed.filter((r) => r.harness === h).map(length);
     const tools = sum(list.map((r) => sum(Object.values(r.tools ?? {}))));
     const turns = sum(list.map((r) => r.turns));
     return {
@@ -296,7 +358,7 @@ export function Stats() {
       sessions: list.length,
       turns: list.length ? median(list.map((r) => r.turns)).toFixed(0) : "-",
       tools: turns ? (tools / turns).toFixed(1) : "-",
-      length: length.length ? duration(median(length)) : "-",
+      length: times.length ? duration(median(times)) : "-",
       cost: priced.length ? dollars(sum(priced.map((r) => r.cost)) / priced.length) : "no data",
     };
   });
@@ -316,15 +378,7 @@ export function Stats() {
 
   return (
     <main class="stats">
-      <div class="stats-head">
-        <p class="muted">
-          {rows.length} sessions through kk, {rows.filter((r) => r.closed).length} of them closed. Costs are at API list prices; with a subscription they are an estimate.
-        </p>
-        <div class="toggle">
-          <Button label="Cost" class={metric === "cost" ? "on" : ""} onClick={() => setMetric("cost")} title={ESTIMATE} />
-          <Button label="Tokens" class={metric === "tokens" ? "on" : ""} onClick={() => setMetric("tokens")} />
-        </div>
-      </div>
+      {head}
       <div class="tiles-row">
         {tiles.map((t) => (
           <div class="stat" key={t.label} title={t.title}>
@@ -339,25 +393,40 @@ export function Stats() {
         ))}
       </div>
       <div class="stats-grid">
-        <Section title={`${metric === "cost" ? "Cost" : "Tokens and cache reads"} per day, last ${DAYS} days`} note={usageNote(metric)}>
-          {metered.length ? <Columns columns={usageDays} series={harnesses.filter((s) => !unmetered.includes(s.key))} format={f} /> : <p class="muted">No harness here reports usage.</p>}
-        </Section>
-        <Section title={`Sessions started per day, last ${DAYS} days`}>
-          <Columns columns={sessionDays} series={harnesses} format={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))} />
-        </Section>
-        <Section title={`${metric === "cost" ? "Cost" : "Tokens and cache reads"} by model`} note={usageNote(metric)}>
+        {span > 1 && (
+          <>
+            <Section wide title={`${metric === "cost" ? "Cost" : "Tokens and cache reads"} per day`} note={usageNote(metric)}>
+              {metered.length ? <Columns columns={usageDays} series={harnesses.filter((s) => !unmetered.includes(s.key))} format={f} /> : <p class="muted">No harness here reports usage.</p>}
+            </Section>
+            <Section wide title="Sessions started per day">
+              <Columns columns={sessionDays} series={harnesses} format={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))} />
+            </Section>
+          </>
+        )}
+        <Section title={`${metric === "cost" ? "Cost" : "Tokens and cache reads"} by model`} note={[usageNote(metric), whole].filter(Boolean).join(" ")}>
           <Rows bars={modelBars} series={harnesses} format={f} empty="No harness here reports usage." />
         </Section>
-        <Section title={`${metric === "cost" ? "Cost" : "Tokens and cache reads"} by project, top 10`} note={usageNote(metric)}>
-          <Rows bars={projectBars} series={harnesses} format={f} empty="No harness here reports usage." />
-        </Section>
-        <Section title="Token mix" note={noUsage}>
-          <Rows bars={mix} series={kinds} format={count} empty="No harness here reports usage." />
-        </Section>
+        {dir ? (
+          <Section title="Token mix" note={noUsage}>
+            <Rows bars={mix} series={kinds} format={count} empty="No harness here reports usage." />
+          </Section>
+        ) : (
+          <Section title={`${metric === "cost" ? "Cost" : "Tokens and cache reads"} by project, top 10`} note={usageNote(metric)}>
+            <Rows bars={projectBars} series={harnesses} format={f} empty="No harness here reports usage." />
+          </Section>
+        )}
         <Section title="Session length" note="From the start of a session to its last message.">
           <Columns columns={lengths} series={harnesses} format={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))} />
         </Section>
-        <Section title="Per session" note={["Medians, except tool calls per turn. Average cost counts the sessions whose models all have a list price.", noUsage].filter(Boolean).join(" ")}>
+        <Section title="Most used tools" note={whole}>
+          <Rows bars={toolBars} series={harnesses} format={count} empty="No tool calls yet." />
+        </Section>
+        {!dir && (
+          <Section title="Token mix" note={noUsage}>
+            <Rows bars={mix} series={kinds} format={count} empty="No harness here reports usage." />
+          </Section>
+        )}
+        <Section wide={!!dir} title="Per session" note={["Medians, except tool calls per turn. Average cost counts the sessions whose models all have a list price.", whole, noUsage].filter(Boolean).join(" ")}>
           <table class="stats-table">
             <thead>
               <tr>
@@ -382,9 +451,6 @@ export function Stats() {
               ))}
             </tbody>
           </table>
-        </Section>
-        <Section title="Most used tools">
-          <Rows bars={toolBars} series={harnesses} format={count} empty="No tool calls yet." />
         </Section>
       </div>
     </main>
