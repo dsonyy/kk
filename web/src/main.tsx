@@ -1279,21 +1279,27 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
                 )}
               </div>
             )}
-            {(exited || c.closed) && !sub && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
-            {!sub && <Controls c={c} reload={reload} />}
-            {!side && !c.closed && !queued && !sub && (
-              <Button label="Schedule" icon="clock" class={c.schedule ? "small on" : "small"} title="Resume the session with a prompt on set days and times" onClick={() => setScheduling(true)} />
+            {!sub && (
+              <div class="group">
+                {(exited || c.closed) && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
+                <Controls c={c} reload={reload} />
+                {!side && !c.closed && !queued && (
+                  <Button label="Schedule" icon="clock" class={c.schedule ? "small on" : "small"} title="Resume the session with a prompt on set days and times" onClick={() => setScheduling(true)} />
+                )}
+              </div>
             )}
-            {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
-              <Button
-                label={confirmClose ? "Confirm close" : "Close"}
-                icon="close"
-                class="small"
-                title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
-                onClick={close}
-              />
-            )}
-            {onHide && <Button label="Hide" icon="hide" class="small" title="Hide this panel, the agent keeps running" onClick={onHide} />}
+            <div class="group">
+              {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
+                <Button
+                  label={confirmClose ? "Confirm close" : "Close"}
+                  icon="close"
+                  class="small danger"
+                  title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
+                  onClick={close}
+                />
+              )}
+              {onHide && <Button label="Hide" icon="hide" class="small" title="Hide this panel, the agent keeps running" onClick={onHide} />}
+            </div>
           </div>
           <div class="meta">
             {sub ? (

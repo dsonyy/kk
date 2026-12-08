@@ -2101,3 +2101,31 @@ func TestPageKeysMoveBetweenReplyBoxes(t *testing.T) {
 	press("PageDown", 34)
 	focused(a)
 }
+
+func TestSessionHeadGroupsRows(t *testing.T) {
+	e := newEnv(t)
+	p := e.openPage(1400, 800)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	p.openSession(id)
+	p.until(`[...document.querySelectorAll(".conv-head .actions button")].some((b) => b.textContent.includes("Close"))`)
+	var rows []struct{ Left, Top float64; Labels []string }
+	p.eval(`[...document.querySelectorAll(".conv-head .actions > *")].filter((g) => g.offsetParent).map((g) => {
+		const r = g.getBoundingClientRect();
+		const tops = new Set([...g.querySelectorAll("button")].map((b) => b.getBoundingClientRect().top));
+		return { left: r.left, top: tops.size === 1 ? r.top : -1, labels: [...g.querySelectorAll("button")].map((b) => b.textContent.trim()) };
+	})`, &rows)
+	p.shot("session-head")
+	if len(rows) != 3 {
+		t.Fatalf("want views, controls and panel in three rows, got %+v", rows)
+	}
+	for i, r := range rows {
+		if r.Top < 0 || r.Left != rows[0].Left || (i > 0 && r.Top <= rows[i-1].Top) {
+			t.Fatalf("rows are not stacked and aligned to the left: %+v", rows)
+		}
+	}
+	var red bool
+	p.eval(`(() => { const b = [...document.querySelectorAll(".conv-head .actions button")].find((b) => b.textContent.includes("Close")); return getComputedStyle(b).color !== getComputedStyle(b.previousElementSibling || document.body).color })()`, &red)
+	if !red {
+		t.Fatal("Close is not red")
+	}
+}
