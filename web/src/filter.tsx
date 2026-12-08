@@ -30,7 +30,7 @@ const states: Record<string, (c: Conversation) => boolean> = {
   Sleeping: (c) => !c.closed && !!c.sleeping,
   Scheduled: (c) => !!c.schedule,
   Closed: (c) => !!c.closed,
-  "Closed < 48h": (c) => !!c.closed && !!c.closed_at && Date.now() - Date.parse(c.closed_at) < 48 * 3600e3,
+  "Closed < 7d": (c) => !!c.closed && !!c.closed_at && Date.now() - Date.parse(c.closed_at) < 7 * 86400e3,
 };
 
 export function matches(f: Filter, c: Conversation) {
@@ -40,8 +40,8 @@ export function matches(f: Filter, c: Conversation) {
 export function useFilter(): [Filter, (f: Filter) => void] {
   const [filter, setFilter] = useState<Filter>(() => {
     const f: Filter = { dirs: [], states: [], starred: false, ...JSON.parse(localStorage.getItem("kk.filter") || "{}") };
-    // A filter saved before the rebrand.
-    return { ...f, states: f.states.map((s) => (s === "Conductor's turn" ? "konduktor's turn" : s)) };
+    const renamed: Record<string, string> = { "Conductor's turn": "konduktor's turn", "Closed < 48h": "Closed < 7d" };
+    return { ...f, states: f.states.map((s) => renamed[s] ?? s) };
   });
   return [
     filter,

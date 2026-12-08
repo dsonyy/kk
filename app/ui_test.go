@@ -289,6 +289,31 @@ func TestSavedFilterSurvivesRebrand(t *testing.T) {
 	p.until(fmt.Sprintf(`document.querySelector('.tile[data-chain=%q]') && !document.querySelector('.tile[data-chain=%q]')`, theirs, mine))
 }
 
+func TestClosedFilterKeepsAWeek(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "to close")
+	e.waitFor("answer", id, turnEnded)
+	e.mustKK("close", id)
+	open := e.mustKK("new", "claude", "-C", e.work, "open")
+	e.waitFor("idle", open, func(c convView) bool { return c.Status == statusIdle })
+	shown := func(days int) bool {
+		t.Helper()
+		p := e.openPage(1600, 900, fmt.Sprintf(`{ const now = Date.now; Date.now = () => now() + %d * 86400e3 }`, days))
+		p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ states: ["Closed < 48h", "Idle"] }))`, nil)
+		p.call("Page.reload", nil)
+		p.until(fmt.Sprintf(`document.querySelector('.tile[data-chain=%q]')`, open))
+		var found bool
+		p.eval(fmt.Sprintf(`!!document.querySelector('.tile[data-chain=%q]')`, id), &found)
+		return found
+	}
+	if !shown(3) {
+		t.Fatal("a session closed 3 days ago is hidden")
+	}
+	if shown(8) {
+		t.Fatal("a session closed 8 days ago is shown")
+	}
+}
+
 func TestKonduktorToggle(t *testing.T) {
 	e := newEnv(t)
 	p := e.openPage(1600, 900)
