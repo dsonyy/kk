@@ -1969,3 +1969,51 @@ func TestYourTurnGlowsUntilTyping(t *testing.T) {
 	p.call("Input.insertText", map[string]any{"text": "o"})
 	p.until(`!` + tile + `.classList.contains("yours") && !` + panel + `.querySelector(".feed.yours")`)
 }
+
+// macOS scrolls a text box on Home and End; in the prompt they move the caret to the start and end of the line, with
+// Shift they select, and with Ctrl or Cmd they go to the start and end of the text.
+func TestHomeAndEndInPrompt(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("idle", id, turnEnded)
+	p := e.openPage(1600, 900)
+	p.openSession(id)
+	area := `document.querySelector(".composer textarea")`
+	p.until(area)
+	long := strings.Repeat("word ", 2000)
+	p.eval(fmt.Sprintf(`(() => { const a = %s; a.focus(); a.value = "one two\nthree four\n%s"; a.dispatchEvent(new Event("input", { bubbles: true })); a.setSelectionRange(10, 10) })()`, area, long), nil)
+	time.Sleep(100 * time.Millisecond)
+	key := func(name string, code, modifiers int) [2]int {
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "key": name, "code": name, "windowsVirtualKeyCode": code, "modifiers": modifiers})
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": name, "code": name, "windowsVirtualKeyCode": code, "modifiers": modifiers})
+		var at [2]int
+		p.eval(fmt.Sprintf(`(() => { const a = %s; return [a.selectionStart, a.selectionEnd] })()`, area), &at)
+		return at
+	}
+	const shift, ctrl = 8, 2
+	steps := []struct {
+		name            string
+		code, modifiers int
+		want            [2]int
+	}{
+		{"End", 35, 0, [2]int{18, 18}},
+		{"Home", 36, 0, [2]int{8, 8}},
+		{"End", 35, shift, [2]int{8, 18}},
+		{"Home", 36, ctrl, [2]int{0, 0}},
+		{"End", 35, ctrl | shift, [2]int{0, 19 + len(long)}},
+	}
+	for _, s := range steps {
+		if got := key(s.name, s.code, s.modifiers); got != s.want {
+			t.Fatalf("%s with modifiers %d: selection %v, want %v", s.name, s.modifiers, got, s.want)
+		}
+	}
+	var scrolled bool
+	p.eval(fmt.Sprintf(`(() => { const a = %s; return a.scrollHeight > a.clientHeight && a.scrollTop + a.clientHeight >= a.scrollHeight - 1 })()`, area), &scrolled)
+	if !scrolled {
+		t.Fatal("the end of the text is out of view after Ctrl+End")
+	}
+	p.eval(fmt.Sprintf(`%s.setSelectionRange(19, 19)`, area), nil)
+	if got := key("End", 35, 0); got[0] <= 19 || got[0] >= 19+len(long)-1 {
+		t.Fatalf("End on a wrapped line went to %d, not to the end of its first row", got[0])
+	}
+}
