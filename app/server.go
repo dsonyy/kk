@@ -93,6 +93,8 @@ type convView struct {
 	Konduktor string `json:"konduktor,omitempty"`
 	// InWorktree says the agent works in a git worktree, apart from the main checkout.
 	InWorktree bool `json:"in_worktree"`
+	// Reviewable says the agent's directory lies in a git checkout, so its changes can be reviewed.
+	Reviewable bool `json:"reviewable"`
 	// RunDone marks a scheduled run that finished and waits for the user to see it.
 	RunDone bool      `json:"run_done"`
 	NextRun time.Time `json:"next_run,omitzero"`
@@ -157,6 +159,8 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/escalate", s.handleEscalate)
 	api("POST /api/conversations/{id}/group", s.handleSetGroup)
 	api("POST /api/conversations/{id}/prs", s.handleReportPR)
+	api("GET /api/conversations/{id}/review", s.handleReview)
+	api("GET /api/conversations/{id}/review/file", s.handleReviewFile)
 	api("PUT /api/conversations/{id}/star", s.handleStar)
 	api("DELETE /api/conversations/{id}/star", s.handleStar)
 	api("PUT /api/conversations/{id}/title", s.handleTitle)
@@ -295,7 +299,7 @@ func (s *Server) conv(r *http.Request) (Conversation, error) {
 }
 
 func (s *Server) view(c Conversation, events bool) convView {
-	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
+	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Reviewable: c.Role == "" && inRepo(c.Dir), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
 	v.Title = c.shownTitle()
 	if c.Schedule != nil {
 		v.NextRun = c.Schedule.next(time.Now())

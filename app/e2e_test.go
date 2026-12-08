@@ -1553,3 +1553,151 @@ func TestPullRequestRefreshWaitsForItsInterval(t *testing.T) {
 	e.mustKK("send", id, "run: gh pr edit 7 --title y")
 	e.waitFor("pull request named within the interval", id, func(c convView) bool { return prList(c) == `acme/app#7 works open "CSV export endpoint"` })
 }
+
+func (e *env) review(id, query string, out any) int {
+	e.t.Helper()
+	resp, body := e.request("GET", "/api/conversations/"+id+"/review"+query, nil)
+	if resp.StatusCode == 200 {
+		if err := json.Unmarshal(body, out); err != nil {
+			e.t.Fatalf("review%s: %v\n%s", query, err, body)
+		}
+	}
+	return resp.StatusCode
+}
+
+func TestReviewTreeAndFiles(t *testing.T) {
+	e := newEnv(t, "KK_PR_INTERVAL=0s")
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain := e.mustKK("new", "claude", "-C", e.work, "hello")
+	var view reviewView
+	if code := e.review(plain, "", &view); code != 409 || e.conv(plain).Reviewable {
+		t.Fatalf("review outside a repository: %d, reviewable %v", code, e.conv(plain).Reviewable)
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	for name, text := range map[string]string{"a.txt": "one\n", "dir/b.txt": "same\n", "gone.txt": "old\n", "bin.dat": "a\x00b", ".gitignore": "ignored.txt\n"} {
+		write(e.work, name, text)
+	}
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Fix the login page")
+	c := e.waitFor("answer", id, turnEnded)
+	if !c.Reviewable {
+		t.Fatal("a session in a repository is not reviewable")
+	}
+	write(c.Dir, "a.txt", "two\n")
+	os.Remove(filepath.Join(c.Dir, "gone.txt"))
+	git(c.Dir, "commit", "-q", "-am", "change")
+	write(c.Dir, "dir/new.txt", "fresh\n")
+	write(c.Dir, "ignored.txt", "x\n")
+	// The main checkout moves on, which is no change of the session.
+	write(e.work, "later.txt", "later\n")
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "later")
+
+	files := func(v reviewView) string {
+		var out []string
+		for _, f := range v.Files {
+			out = append(out, strings.TrimSpace(f.Path+" "+f.Status))
+		}
+		return strings.Join(out, ", ")
+	}
+	if code := e.review(id, "", &view); code != 200 {
+		t.Fatalf("review: %d", code)
+	}
+	if got := files(view); got != ".gitignore, a.txt modified, bin.dat, dir/b.txt, dir/new.txt added, gone.txt deleted" {
+		t.Fatalf("everything the session changed: %s", got)
+	}
+	if view.Compare != "all" || len(view.Compares) != 2 || view.Compares[1].Key != "uncommitted" {
+		t.Fatalf("what can be compared: %+v", view)
+	}
+	view = reviewView{}
+	e.review(id, "?compare=uncommitted", &view)
+	if got := files(view); got != ".gitignore, a.txt, bin.dat, dir/b.txt, dir/new.txt added" {
+		t.Fatalf("not committed yet: %s", got)
+	}
+
+	file := func(query string) (f reviewFile) {
+		t.Helper()
+		if code := e.review(id, "/file"+query, &f); code != 200 {
+			t.Fatalf("file%s: %d", query, code)
+		}
+		return f
+	}
+	text := func(s *string) string {
+		if s == nil {
+			return "<none>"
+		}
+		return *s
+	}
+	for _, tc := range []struct{ query, old, new string }{
+		{"?path=a.txt", "one\n", "two\n"},
+		{"?path=a.txt&compare=uncommitted", "two\n", "two\n"},
+		{"?path=dir/b.txt", "same\n", "same\n"},
+		{"?path=dir/new.txt", "<none>", "fresh\n"},
+		{"?path=gone.txt", "old\n", "<none>"},
+	} {
+		if f := file(tc.query); text(f.Old) != tc.old || text(f.New) != tc.new || f.Binary {
+			t.Errorf("file%s: old %q new %q binary %v", tc.query, text(f.Old), text(f.New), f.Binary)
+		}
+	}
+	if f := file("?path=bin.dat"); !f.Binary || f.Old != nil || f.New != nil {
+		t.Errorf("a binary file: %+v", f)
+	}
+	os.Symlink("/etc", filepath.Join(c.Dir, "outside"))
+	os.MkdirAll(filepath.Join(c.Dir, "nested"), 0o755)
+	git(filepath.Join(c.Dir, "nested"), "init", "-q")
+	for _, path := range []string{"../later.txt", "/etc/hosts", "nothing.txt", ".git/config", "./.git/config", "dir/../.git/config", ".GIT/config", "ignored.txt", "outside/hosts", "dir", "nested/"} {
+		var f reviewFile
+		if code := e.review(id, "/file?path="+url.QueryEscape(path), &f); code == 200 {
+			t.Errorf("file %s was served", path)
+		}
+	}
+
+	view = reviewView{}
+	e.review(id, "", &view)
+	if got := files(view); !strings.Contains(got, "outside added") || strings.Contains(got, "nested") {
+		t.Fatalf("a link and a nested repository in the tree: %s", got)
+	}
+	if f := file("?path=outside"); text(f.New) != "/etc" {
+		t.Errorf("a link: %+v", f)
+	}
+	os.Remove(filepath.Join(c.Dir, "outside"))
+	os.RemoveAll(filepath.Join(c.Dir, "nested"))
+
+	// A pull request of the session is compared by its own branch, without what is not committed.
+	e.ghPRs(fakePR(4, "Fix the login page", "OPEN", "fix-the-login-page-"+id))
+	e.mustKK("send", id, "again")
+	e.waitFor("pull request", id, func(c convView) bool { return len(c.PRs) == 1 })
+	view = reviewView{}
+	e.review(id, "?compare=pr:4", &view)
+	if got := files(view); got != ".gitignore, a.txt modified, bin.dat, dir/b.txt, gone.txt deleted" || len(view.Compares) != 3 || view.Compares[2].Label != "#4 Fix the login page" {
+		t.Fatalf("the pull request: %s, %+v", got, view.Compares)
+	}
+	if f := file("?path=a.txt&compare=pr:4"); text(f.Old) != "one\n" || text(f.New) != "two\n" {
+		t.Errorf("a file of the pull request: %+v", f)
+	}
+	if code := e.review(id, "?compare=pr:9", &view); code != 400 {
+		t.Fatalf("a pull request the session does not have: %d", code)
+	}
+
+	// A removed worktree leaves nothing to review.
+	os.RemoveAll(c.Dir)
+	if code := e.review(id, "", &view); code != 409 || e.conv(id).Reviewable {
+		t.Fatalf("review of a removed directory: %d", code)
+	}
+}

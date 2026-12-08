@@ -2015,3 +2015,73 @@ func TestChatListsPullRequests(t *testing.T) {
 		t.Fatalf("the row leaves the chat when it is narrow: %+v", row)
 	}
 }
+
+func TestReviewScreen(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	long := strings.Repeat("// filler\n", 80)
+	write(e.work, "src/billing/export.ts", "import { db } from \"../db\";\n\nexport function rows() {\n  return db.all();\n}\n"+long)
+	write(e.work, "src/billing/invoice.ts", "export const invoice = 1;\n")
+	write(e.work, "src/auth/login.ts", "export const login = 1;\n")
+	write(e.work, "README.md", "# App\n")
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	write(c.Dir, "src/billing/export.ts", "import { db } from \"../db\";\nimport { csv } from \"./csv\";\n\nexport function rows() {\n  return csv(db.all());\n}\n"+long+"// the end\n")
+	write(c.Dir, "src/billing/csv.ts", "export const csv = (rows: unknown[]) => rows.join(\",\");\n")
+
+	p := e.openPage(1500, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	p.until(`document.querySelector(".review-tree .file.on")`)
+	var tree []string
+	p.eval(`[...document.querySelectorAll(".review-tree li")].map((li) => li.className.replace(" on", "") + " " + li.textContent)`, &tree)
+	want := []string{"folder changed src", "folder auth", "folder changed billing", "file added csv.tsA", "file modified export.tsM", "file invoice.ts", "file README.md"}
+	if !slices.Equal(tree, want) {
+		t.Fatalf("the project tree: %q", tree)
+	}
+	// The first changed file is open, both versions whole and side by side.
+	lines := func(side string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll(".review-editor .editor.%s .view-line")].map((l) => l.textContent.replaceAll(" ", " ")).join("\n")`, side)
+	}
+	p.until(lines("modified") + `.includes("export const csv")`)
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("export.ts"))`)
+	p.until(lines("original") + `.includes("return db.all();") && ` + lines("modified") + `.includes("return csv(db.all());")`)
+	var shape struct {
+		Left, Right, Width float64
+		Colored            bool
+		Folded             int
+		Path               string
+	}
+	p.eval(`(() => { const box = (s) => document.querySelector(".review-editor .editor." + s).getBoundingClientRect(), l = box("original"), r = box("modified");
+		const colors = new Set([...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].map((s) => getComputedStyle(s).color));
+		return { left: l.width, right: r.width, width: document.querySelector(".review-editor").getBoundingClientRect().width, colored: colors.size > 2,
+			folded: document.querySelectorAll(".review-editor .diff-hidden-lines").length, path: document.querySelector(".review-path").textContent }; })()`, &shape)
+	if shape.Left < 300 || shape.Right < 300 || shape.Left+shape.Right > shape.Width+1 || !shape.Colored || shape.Folded != 0 || shape.Path != "src/billing/export.tsmodified" {
+		t.Fatalf("the two sides: %+v", shape)
+	}
+	p.shot("review")
+	// An unchanged file opens too, and a folder opens on a click.
+	p.click(`[...document.querySelectorAll(".review-tree .folder")].find((li) => li.textContent === "auth")`)
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent === "login.ts")`)
+	p.until(lines("original") + `.includes("export const login") && ` + lines("modified") + `.includes("export const login")`)
+	// The address keeps the session, so a reload stays on its review.
+	p.call("Page.reload", nil)
+	p.until(`document.querySelector(".review-head h1")?.textContent === "Title: Export invoices as" && document.querySelector(".review-tree .file.on")`)
+	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .feed") && !document.querySelector(".review")`, id))
+}

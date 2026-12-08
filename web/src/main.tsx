@@ -25,12 +25,13 @@ import { Logs, reportErrors } from "./logs";
 import { ScheduleDialog, scheduleText } from "./schedule";
 import { Stats } from "./stats";
 import { PullRequests } from "./prs";
+import { Review } from "./review";
 import { deliver, type Alert } from "./notify";
 import "./app.css";
 
 const COORDINATOR = "coordinator";
 // A directory shows its sessions in the views of the second level; the global tabs are the same in every directory.
-const views = ["Agents", "Sessions"] as const;
+const views = ["Agents", "Sessions", "Review"] as const;
 const globals = ["Stats", "Logs", "Tmux", "Settings"] as const;
 type Tab = (typeof views)[number] | (typeof globals)[number];
 const isView = (t: Tab) => (views as readonly string[]).includes(t);
@@ -110,18 +111,18 @@ function Markdown({ text, images = [], partial, tasks }: { text: string; images?
 // opens, so at most one panel is unpinned.
 type Panel = { id: string; pinned: boolean };
 
-// Where the page is: the tab, the directory (empty for All) and that directory's open panels. The hash holds it as
-// tab/directory/panels. A hash from before the directories holds only the panels.
-type Place = { tab: Tab; dir: string; panels: Panel[] };
+// Where the page is: the tab, the directory (empty for All), that directory's open panels and the session under review.
+// The hash holds it as tab/directory/panels/review. A hash from before the directories holds only the panels.
+type Place = { tab: Tab; dir: string; panels: Panel[]; review: string };
 
 function readHash(): Place & { legacy: boolean } {
   const hash = location.hash.slice(1);
-  if (!hash.includes("/")) return { tab: "Agents", dir: "", panels: parsePanels(decodeURIComponent(hash)), legacy: !!hash };
-  const [tab, dir, panels = ""] = hash.split("/");
-  return { tab: [...views, ...globals].find((t) => t.toLowerCase() === tab) ?? "Agents", dir: decodeURIComponent(dir), panels: parsePanels(panels), legacy: false };
+  if (!hash.includes("/")) return { tab: "Agents", dir: "", panels: parsePanels(decodeURIComponent(hash)), review: "", legacy: !!hash };
+  const [tab, dir, panels = "", review = ""] = hash.split("/");
+  return { tab: [...views, ...globals].find((t) => t.toLowerCase() === tab) ?? "Agents", dir: decodeURIComponent(dir), panels: parsePanels(panels), review, legacy: false };
 }
 
-const hashOf = (p: Place) => `${p.tab.toLowerCase()}/${encodeURIComponent(p.dir)}/${p.panels.map((x) => (x.pinned ? x.id : `~${x.id}`)).join(",")}`;
+const hashOf = (p: Place) => `${p.tab.toLowerCase()}/${encodeURIComponent(p.dir)}/${p.panels.map((x) => (x.pinned ? x.id : `~${x.id}`)).join(",")}${p.review ? `/${p.review}` : ""}`;
 
 // The panels each directory had open, so coming back to it shows them again.
 function storedPanels(): Record<string, Panel[]> {
@@ -206,6 +207,8 @@ function App() {
     const cur = placeRef.current;
     const p = { ...cur, ...next };
     if (next.dir !== undefined && next.dir !== cur.dir && !next.panels) p.panels = storedPanels()[p.dir] ?? [];
+    // The session under review belongs to the directory it was opened in.
+    if (next.dir !== undefined && next.dir !== cur.dir && next.review === undefined) p.review = "";
     placeRef.current = p;
     setPlace(p);
     const stored = { ...storedPanels(), [p.dir]: p.panels };
@@ -511,6 +514,7 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
+            {tab === "Review" && <Review all={sessions} sessions={dir ? inDir(dir) : sessions} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />}
             {tab === "Sessions" && (
               <div class="sessions">
                 <Scope>
@@ -589,6 +593,7 @@ function App() {
                     before={sessions.find((x) => x.id === details[id].after)}
                     of={sessions.find((x) => x.id === details[id].subagent?.of)}
                     onShow={show}
+                    onReview={() => go({ tab: "Review", review: id })}
                     onAcknowledge={() => acknowledge(details[id]) && setAcknowledged((n) => n + 1)}
                     reload={() => loadDetail(id)}
                     onHide={() => hide(id)}
@@ -1064,12 +1069,14 @@ type ConversationViewProps = {
   // The session that started this subagent.
   of?: Conversation;
   onShow?: (id: string) => void;
+  // Opens the review of the session's changes.
+  onReview?: () => void;
   onAcknowledge?: () => void;
   // What the konduktor panel shows in place of the title.
   head?: preact.ComponentChildren;
 };
 
-function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, onShow, onAcknowledge, head }: ConversationViewProps) {
+function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, onShow, onReview, onAcknowledge, head }: ConversationViewProps) {
   const [chosen, setView] = useState<"chat" | "terminal" | "media">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
@@ -1217,6 +1224,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
                 />
               </div>
             )}
+            {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" title="See the whole project with what this session changed, side by side" onClick={onReview} />}
             {(exited || c.closed) && !sub && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
             {!sub && <Controls c={c} reload={reload} />}
             {!side && !c.closed && !queued && !sub && (
