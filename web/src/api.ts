@@ -68,7 +68,11 @@ export type Conversation = {
   actions: string[];
   // Messages the agent holds until it gets to them.
   queued: Event[];
+  // The latest events, from the index from on; older ones load when the user scrolls up to them.
   events: Event[];
+  from: number;
+  // The user messages of the whole conversation, also those before from.
+  users: number;
   // The agents the session's agent started, oldest first.
   subagents: Subagent[];
   // Set when this is a subagent, which is shown read only.
