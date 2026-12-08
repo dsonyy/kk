@@ -1932,6 +1932,32 @@ func TestMnemonicWithOptionWhileTyping(t *testing.T) {
 	e.waitFor("the message sent with Option", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: from option") })
 }
 
+// Esc leaves the reply box, so a digit pressed next opens its tab.
+func TestEscLeavesInputForDigits(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("idle", id, turnEnded)
+	p := e.openPage(1600, 900)
+	p.openSession(id)
+	area := `document.querySelector(".composer textarea")`
+	p.until(area)
+	press := func(key, code string, vk int) {
+		t.Helper()
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "key": key, "code": code, "windowsVirtualKeyCode": vk})
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk})
+	}
+	on := func(name string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .tab.on")].some((t) => t.textContent.trim() === %q)`, name)
+	}
+	for _, s := range []struct{ digit, tab string }{{"2", "work"}, {"1", "All"}} {
+		p.eval(area+`.focus()`, nil)
+		press("Escape", "Escape", 27)
+		p.until(`document.activeElement === document.body`)
+		press(s.digit, "Digit"+s.digit, int(s.digit[0]))
+		p.until(on(s.tab))
+	}
+}
+
 const inApp = `window.webkit = { messageHandlers: { kk: { postMessage() {} } } }`
 
 func TestAppTakesTheBrowserSettings(t *testing.T) {
