@@ -1701,3 +1701,155 @@ func TestReviewTreeAndFiles(t *testing.T) {
 		t.Fatalf("review of a removed directory: %d", code)
 	}
 }
+
+func (e *env) threads(id string) []ReviewThread {
+	e.t.Helper()
+	_, body := e.request("GET", "/api/conversations/"+id+"/review/threads", nil)
+	var out []ReviewThread
+	json.Unmarshal(body, &out)
+	return out
+}
+
+func (e *env) reviewAgents(of string) []convView {
+	e.t.Helper()
+	_, body := e.request("GET", "/api/conversations?all=1", nil)
+	var all, out []convView
+	json.Unmarshal(body, &all)
+	for _, c := range all {
+		if c.Reviews == of {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestReviewComments(t *testing.T) {
+	e := newEnv(t)
+	for _, args := range [][]string{{"init", "-q", "-b", "trunk"}, {"-c", "user.name=kk", "-c", "user.email=kk@example.com", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", append([]string{"-C", e.work}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	id := e.mustKK("new", "claude", "-C", e.work, "Export invoices")
+	e.waitFor("answer", id, turnEnded)
+	wait := func(what string, ok func(list []ReviewThread) bool) []ReviewThread {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if list := e.threads(id); ok(list) {
+				return list
+			}
+		}
+		t.Fatalf("timed out waiting for %s: %+v", what, e.threads(id))
+		return nil
+	}
+	comment := map[string]any{"path": "src/export.ts", "side": "new", "line": 4, "end": 6, "quote": "return csv(db.all());", "compare": "all", "text": "Why not stream this?"}
+	code, body := e.post("/api/conversations/"+id+"/review/threads", comment)
+	if code != 200 {
+		t.Fatalf("comment: %d %s", code, body)
+	}
+	var first ReviewThread
+	json.Unmarshal([]byte(body), &first)
+	list := wait("the review agent's answer", func(list []ReviewThread) bool { return len(list) == 1 && len(list[0].Messages) == 2 })
+	if m := list[0].Messages; m[0].From != fromUser || m[0].Text != "Why not stream this?" || m[1].From != fromReview || m[1].Text != "answer 1 to "+first.ID {
+		t.Fatalf("the thread: %+v", list[0])
+	}
+	agents := e.reviewAgents(id)
+	if len(agents) != 1 || agents[0].Title != "Review of Title: Export invoices" || agents[0].Harness != "claude" || agents[0].Model != "opus" || agents[0].Dir != e.work {
+		t.Fatalf("the review agent: %+v", agents)
+	}
+	agent := e.waitFor("the review agent's turn end", agents[0].ID, func(c convView) bool { return c.Status == statusIdle })
+	got := slices.ContainsFunc(agent.Events, func(ev Event) bool {
+		return ev.Kind == kindUser && strings.HasPrefix(ev.Text, "[review comment "+first.ID+"] src/export.ts, lines 4-6 of the new version") && strings.Contains(ev.Text, "> return csv(db.all());")
+	})
+	if agent.WaitingFor != "" || !got {
+		t.Fatalf("the review agent waits for %q, events %+v", agent.WaitingFor, agent.Events)
+	}
+	argv, _ := os.ReadFile(filepath.Join(e.fake, "argv.log"))
+	if !strings.Contains(string(argv), "You are the review agent of kk (konduktor) for the session "+id) {
+		t.Fatalf("the review agent got no prompt of its own: %s", argv)
+	}
+
+	// A second comment and a follow-up go to the same agent.
+	comment["text"], comment["line"], comment["side"] = "And this?", 1, "old"
+	e.post("/api/conversations/"+id+"/review/threads", comment)
+	if code, body := e.post("/api/conversations/"+id+"/review/threads/"+first.ID+"/messages", map[string]string{"text": "How large can it get?"}); code != 200 {
+		t.Fatalf("follow-up: %d %s", code, body)
+	}
+	list = wait("both answers", func(list []ReviewThread) bool { return len(list) == 2 && len(list[0].Messages) == 4 && len(list[1].Messages) == 2 })
+	if list[0].Messages[3].Text != "answer 2 to "+first.ID || len(e.reviewAgents(id)) != 1 {
+		t.Fatalf("after a follow-up: %+v, %d review agents", list[0], len(e.reviewAgents(id)))
+	}
+	if c := e.conv(id); c.ReviewOpen != 2 {
+		t.Fatalf("open comments: %d", c.ReviewOpen)
+	}
+
+	// The session under review answers on a thread too, and both agents read the threads.
+	if out, err := e.as(id, "review", "reply", list[1].ID, "Changed", "it."); err != nil {
+		t.Fatalf("reply of the session: %v %s", err, out)
+	}
+	list = wait("the session's reply", func(list []ReviewThread) bool { return len(list[1].Messages) == 3 })
+	if m := list[1].Messages[2]; m.From != fromSession || m.Text != "Changed it." {
+		t.Fatalf("the session's reply: %+v", m)
+	}
+	out, err := e.as(agents[0].ID, "review")
+	if err != nil || !strings.Contains(out, "["+first.ID+"] src/export.ts line 4, new version, open") || !strings.Contains(out, "user: Why not stream this?") || !strings.Contains(out, "session: Changed it.") {
+		t.Fatalf("kk review: %v %s", err, out)
+	}
+	if out, err := e.kk("review", "reply", first.ID, "x"); err == nil {
+		t.Fatalf("a reply from outside a session: %s", out)
+	}
+	if out, err := e.as(id, "review", "reply", "nothing", "x"); err == nil {
+		t.Fatalf("a reply to no comment: %s", out)
+	}
+
+	resp, _ := e.request("PUT", "/api/conversations/"+id+"/review/threads/"+first.ID+"/resolved", strings.NewReader(`{"resolved":true}`))
+	if c := e.conv(id); resp.StatusCode != 200 || c.ReviewOpen != 1 {
+		t.Fatalf("resolve: %d, open comments %d", resp.StatusCode, c.ReviewOpen)
+	}
+
+	// The comments are kk's state and survive a restart. A review agent that exited comes back for the next comment.
+	e.mustKK("stop", agents[0].ID)
+	e.waitFor("the review agent's exit", agents[0].ID, func(c convView) bool { return c.Status == statusExited })
+	e.stop()
+	e.start()
+	if list := e.threads(id); len(list) != 2 || !list[0].Resolved || len(list[0].Messages) != 4 {
+		t.Fatalf("after a restart: %+v", list)
+	}
+	if _, err := os.Stat(filepath.Join(e.home, "reviews", id+".yaml")); err != nil {
+		t.Fatal(err)
+	}
+	e.post("/api/conversations/"+id+"/review/threads/"+list[1].ID+"/messages", map[string]string{"text": "Thanks."})
+	wait("an answer after the restart", func(list []ReviewThread) bool { return len(list[1].Messages) == 5 })
+	if n := len(e.reviewAgents(id)); n != 1 {
+		t.Fatalf("%d review agents after a resume", n)
+	}
+
+	// A review agent has no review of its own, and the setting names its program and model.
+	if code, _ := e.post("/api/conversations/"+agents[0].ID+"/review/threads", comment); code != 400 {
+		t.Fatalf("a comment on a review agent: %d", code)
+	}
+	var st settingsView
+	_, raw := e.request("GET", "/api/settings", nil)
+	json.Unmarshal(raw, &st)
+	if st.Settings.ReviewHarness != "claude" || st.Settings.ReviewModel != "opus" {
+		t.Fatalf("the default review agent: %+v", st.Settings)
+	}
+	st.Settings.ReviewHarness, st.Settings.ReviewModel = "codex", "nothing"
+	data, _ := json.Marshal(st.Settings)
+	if resp, _ := e.request("PUT", "/api/settings", bytes.NewReader(data)); resp.StatusCode != 400 {
+		t.Fatalf("an unknown review model was saved: %d", resp.StatusCode)
+	}
+	st.Settings.ReviewModel = "gpt-test"
+	data, _ = json.Marshal(st.Settings)
+	if resp, body := e.request("PUT", "/api/settings", bytes.NewReader(data)); resp.StatusCode != 200 {
+		t.Fatalf("saving the review agent: %d %s", resp.StatusCode, body)
+	}
+	other := e.mustKK("new", "claude", "-C", e.work, "Another task")
+	e.waitFor("answer", other, turnEnded)
+	e.post("/api/conversations/"+other+"/review/threads", comment)
+	for end := time.Now().Add(10 * time.Second); len(e.reviewAgents(other)) == 0 && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	}
+	if a := e.reviewAgents(other); len(a) != 1 || a[0].Harness != "codex" || a[0].Model != "gpt-test" {
+		t.Fatalf("the review agent after the setting changed: %+v", a)
+	}
+}

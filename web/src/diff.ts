@@ -82,7 +82,20 @@ function theme() {
   });
 }
 
-export type Diff = { show: (path: string, before: string, after: string) => void; dispose: () => void };
+export type Side = "old" | "new";
+// A zone is room under a line of one side for an element of the page, such as a comment thread.
+export type Zone = { key: string; side: Side; line: number; el: HTMLElement };
+export type Picked = { side: Side; line: number; end: number; quote: string };
+export type Diff = {
+  show: (path: string, before: string, after: string) => void;
+  // zones replaces the zones of the file that is shown.
+  zones: (list: Zone[]) => void;
+  // picked is called with the text the user selected on either side, and with nothing once the selection is gone. The
+  // element sits at the end of the selection while there is one.
+  onPick: (el: HTMLElement, picked: (p?: Picked) => void) => void;
+  reveal: (side: Side, line: number) => void;
+  dispose: () => void;
+};
 
 // mount puts a read-only editor into el that shows two versions of a file side by side, each of them whole.
 export function mount(el: HTMLElement): Diff {
@@ -105,8 +118,55 @@ export function mount(el: HTMLElement): Diff {
     lineDecorationsWidth: 18,
     bracketPairColorization: { enabled: false },
     contextmenu: false,
+    minimap: { enabled: false },
   });
+  const sides = { old: editor.getOriginalEditor(), new: editor.getModifiedEditor() };
+  // The zones in place, by what they are. One that stays keeps its element in the page, with the text typed into it.
+  const live = new Map<string, () => void>();
+  const zones = (list: Zone[]) => {
+    const name = (z: Zone) => `${z.side} ${z.key} ${z.line}`;
+    const keep = new Set(list.map(name));
+    for (const [k, remove] of live) {
+      if (keep.has(k)) continue;
+      remove();
+      live.delete(k);
+    }
+    for (const z of list) {
+      if (live.has(name(z))) continue;
+      const ed = sides[z.side];
+      // The zone only keeps the lines apart. The element lies over it as a widget, where it takes clicks and typing.
+      const room = document.createElement("div");
+      const widget = { getId: () => `kk.zone.${z.side}.${z.key}`, getDomNode: () => z.el, getPosition: () => null };
+      let id: string | undefined;
+      const place = () => {
+        const info = ed.getLayoutInfo();
+        z.el.style.position = "absolute";
+        z.el.style.left = `${info.contentLeft}px`;
+        z.el.style.width = `${Math.max(160, info.contentWidth - info.verticalScrollbarWidth - 16)}px`;
+      };
+      const fit = () =>
+        ed.changeViewZones((a) => {
+          if (id) a.removeZone(id);
+          id = a.addZone({ afterLineNumber: z.line, heightInPx: Math.max(1, z.el.offsetHeight), domNode: room, onDomNodeTop: (top) => (z.el.style.top = `${top}px`) });
+        });
+      ed.addOverlayWidget(widget);
+      place();
+      fit();
+      const grown = new ResizeObserver(fit);
+      grown.observe(z.el);
+      const laid = ed.onDidLayoutChange(place);
+      live.set(name(z), () => {
+        grown.disconnect();
+        laid.dispose();
+        ed.removeOverlayWidget(widget);
+        ed.changeViewZones((a) => id && a.removeZone(id));
+      });
+    }
+  };
+  let unpick = () => {};
   const drop = () => {
+    zones([]);
+    unpick();
     const m = editor.getModel();
     editor.setModel(null);
     m?.original.dispose();
@@ -118,6 +178,40 @@ export function mount(el: HTMLElement): Diff {
       // The file's name picks the language of both sides.
       const model = (side: string, text: string) => monaco.editor.createModel(text, undefined, monaco.Uri.from({ scheme: side, path: `/${path}` }));
       editor.setModel({ original: model("before", before), modified: model("after", after) });
+    },
+    zones,
+    onPick(el, picked) {
+      let at: monaco.Position | undefined;
+      let on: monaco.editor.ICodeEditor | undefined;
+      const widget = {
+        getId: () => "kk.pick",
+        getDomNode: () => el,
+        getPosition: () => (at ? { position: at, preference: [monaco.editor.ContentWidgetPositionPreference.ABOVE, monaco.editor.ContentWidgetPositionPreference.BELOW] } : null),
+      };
+      unpick = () => {
+        on?.removeContentWidget(widget);
+        on = at = undefined;
+        picked();
+      };
+      for (const side of ["old", "new"] as const) {
+        const ed = sides[side];
+        ed.onDidChangeCursorSelection(({ selection: s }) => {
+          if (s.isEmpty()) return void (on === ed && unpick());
+          if (on !== ed) {
+            on?.removeContentWidget(widget);
+            ed.addContentWidget(widget);
+            on = ed;
+          }
+          at = s.getEndPosition();
+          ed.layoutContentWidget(widget);
+          // A selection that ends at the start of a line does not take that line in.
+          const end = s.endColumn === 1 && s.endLineNumber > s.startLineNumber ? s.endLineNumber - 1 : s.endLineNumber;
+          picked({ side, line: s.startLineNumber, end, quote: ed.getModel()?.getValueInRange(s) ?? "" });
+        });
+      }
+    },
+    reveal(side, line) {
+      sides[side].revealLineInCenter(Math.max(1, line));
     },
     dispose() {
       drop();

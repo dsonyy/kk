@@ -74,8 +74,11 @@ type Server struct {
 	prLater map[string]bool
 	// prRefs holds, per conversation, the numbers and branches its transcript names that GitHub has to turn into pull
 	// requests, with whether the agent works on each. prSeen holds every one that was ever taken.
-	prRefs map[string]map[string]bool
-	prSeen map[string]bool
+	prRefs  map[string]map[string]bool
+	prSeen  map[string]bool
+	reviews *reviews
+	// reviewPending holds, per review agent, the messages that wait until it takes them.
+	reviewPending map[string][]string
 }
 
 type convView struct {
@@ -95,6 +98,10 @@ type convView struct {
 	InWorktree bool `json:"in_worktree"`
 	// Reviewable says the agent's directory lies in a git checkout, so its changes can be reviewed.
 	Reviewable bool `json:"reviewable"`
+	// ReviewOpen counts the comments of the session's review that are not resolved, and ReviewRev changes with every
+	// change of its comments.
+	ReviewOpen int `json:"review_open"`
+	ReviewRev  int `json:"review_rev"`
 	// RunDone marks a scheduled run that finished and waits for the user to see it.
 	RunDone bool      `json:"run_done"`
 	NextRun time.Time `json:"next_run,omitzero"`
@@ -161,6 +168,12 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/prs", s.handleReportPR)
 	api("GET /api/conversations/{id}/review", s.handleReview)
 	api("GET /api/conversations/{id}/review/file", s.handleReviewFile)
+	api("GET /api/conversations/{id}/review/threads", s.handleThreads)
+	api("POST /api/conversations/{id}/review/threads", s.handleComment)
+	api("POST /api/conversations/{id}/review/threads/{thread}/messages", s.handleThreadMessage)
+	api("PUT /api/conversations/{id}/review/threads/{thread}/resolved", s.handleResolveThread)
+	api("GET /api/review/threads", s.handleAgentThreads)
+	api("POST /api/review/reply", s.handleAgentReply)
 	api("PUT /api/conversations/{id}/star", s.handleStar)
 	api("DELETE /api/conversations/{id}/star", s.handleStar)
 	api("PUT /api/conversations/{id}/title", s.handleTitle)
@@ -299,8 +312,13 @@ func (s *Server) conv(r *http.Request) (Conversation, error) {
 }
 
 func (s *Server) view(c Conversation, events bool) convView {
-	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Reviewable: c.Role == "" && inRepo(c.Dir), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
+	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Reviewable: c.Role == "" && c.Reviews == "" && inRepo(c.Dir), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
 	v.Title = c.shownTitle()
+	v.ReviewOpen, v.ReviewRev = s.reviews.state(c.ID)
+	// A review agent belongs to the feature of the session it reviews.
+	if owner, ok := s.store.get(c.Reviews); ok && c.Reviews != "" {
+		v.Group = owner.Group
+	}
 	if c.Schedule != nil {
 		v.NextRun = c.Schedule.next(time.Now())
 	}
@@ -922,6 +940,18 @@ func (s *Server) handleClose(r *http.Request) (any, error) {
 		return true
 	})
 	s.closeNotice(c.ID)
+	// A review agent has nothing to answer once its session is closed.
+	if a, ok := s.reviewAgent(c.ID); ok && !a.Closed {
+		s.controlled(a.ID)
+		if a.Window != "" {
+			killWindow(a.Window)
+		}
+		s.store.update(a.ID, func(c *Conversation) bool {
+			c.Closed, c.ClosedAt, c.Attention, c.Status, c.Sleeping = true, time.Now(), "", statusExited, false
+			return true
+		})
+		s.publish(a.ID)
+	}
 	if c.Role != "" {
 		s.writePrompts()
 		s.tellKonduktors(c, fmt.Sprintf("konduktor %s %q for %s was closed; its sessions go to the konduktor of their directory or to the main konduktor.", c.ID, konduktorName(c), c.Scope))
@@ -1234,6 +1264,7 @@ func (s *Server) tick() {
 			}
 		}
 		cur, _ := s.store.get(c.ID)
+		s.flushReview(cur)
 		s.alertUser(cur, now)
 		if notify {
 			s.observe(cur, events != nil, len(queued[c.ID]) > 0, now)

@@ -37,6 +37,9 @@ const usage = `kk - konduktor, run and steer coding agents in tmux from the web
   kk pr [--mention] <link|number>
                               inside a session: add a pull request it works on, or with --mention one it only
                               looked at, to the session's list; without arguments print the list
+  kk review                   inside a review agent or the session under review: list the review comments
+  kk review reply <comment> <text|->
+                              inside one of the two: put an answer under a review comment
   kk star <id>                star a conversation
   kk unstar <id>              remove the star
   kk title <id> [text]        name a conversation; without text it gets its automatic title back
@@ -116,7 +119,7 @@ func serve() error {
 		store: store, bin: bin, token: token, settings: loadSettings(store.dir),
 		tails: map[string]*Tail{}, subagents: map[string]*Tail{}, metas: map[string]metaFile{}, peeks: map[string]*peek{}, subs: map[chan string]bool{}, grouping: make(chan string, 4096), asked: map[string]int{},
 		controls: map[string]time.Time{}, raises: map[string]int{}, watches: map[string]*watch{}, alerted: map[string]alertState{}, claims: map[string]time.Time{}, notices: map[string]notice{}, handovers: map[string]string{}, roster: map[string][]string{},
-		prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{},
+		reviews: newReviews(store.dir), reviewPending: map[string][]string{}, prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{},
 	}
 	os.Remove(sockPath())
 	unixLn, err := net.Listen("unix", sockPath())
@@ -460,6 +463,36 @@ func runCLI(cmd string, args []string) error {
 			fmt.Printf("%-9s #%d %s %s %s\n", rel, p.Number, p.State, p.URL, p.Title)
 		}
 		return nil
+	case "review":
+		if len(args) == 0 || args[0] == "list" {
+			var threads []ReviewThread
+			if err := call("GET", "/api/review/threads", nil, &threads); err != nil {
+				return err
+			}
+			for _, t := range threads {
+				state := "open"
+				if t.Resolved {
+					state = "resolved"
+				}
+				fmt.Printf("[%s] %s line %d, %s version, %s\n", t.ID, t.Path, t.Line, t.Side, state)
+				for _, m := range t.Messages {
+					fmt.Printf("  %s: %s\n", m.From, strings.ReplaceAll(m.Text, "\n", "\n    "))
+				}
+			}
+			return nil
+		}
+		if args[0] != "reply" || len(args) < 3 {
+			return errors.New("usage: kk review [list] | kk review reply <comment> <text|->")
+		}
+		text := strings.Join(args[2:], " ")
+		if text == "-" {
+			data, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				return err
+			}
+			text = string(data)
+		}
+		return call("POST", "/api/review/reply", map[string]string{"thread": args[1], "text": text}, nil)
 	case "escalate":
 		if err := need(2); err != nil {
 			return err

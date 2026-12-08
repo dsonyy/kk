@@ -141,6 +141,30 @@ export function SettingsView() {
           </Field>
           <DirField label="Source directory" hint={noteText("source", "Where the kk source is. konduktor is told to change kk there.")} value={draft.source} onValue={(dir) => set("source", dir)} />
 
+          <h1>Review agent</h1>
+          <Field label="Program">
+            {note("review_harness", "Answers the comments you write in Review. Used the next time a review agent starts.")}
+            <select
+              value={draft.review_harness}
+              onChange={(e) => setDraft({ ...draft, review_harness: e.currentTarget.value, review_model: harnesses.find((h) => h.name === e.currentTarget.value)?.models[0] ?? "" })}
+            >
+              {harnesses.map((h) => (
+                <option value={h.name} key={h.name}>
+                  {harnessLabel(h.name)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Review model">
+            <select value={draft.review_model} onChange={(e) => set("review_model", e.currentTarget.value)}>
+              {(harnesses.find((h) => h.name === draft.review_harness)?.models ?? [draft.review_model]).map((m) => (
+                <option value={m} key={m}>
+                  {m || "Default"}
+                </option>
+              ))}
+            </select>
+          </Field>
+
           <h1>Prompts</h1>
           {prompt(
             "coordinator_prompt",

@@ -60,6 +60,11 @@ export type Conversation = {
   context_tokens: number;
   // The agent's directory lies in a git checkout, so its changes can be reviewed.
   reviewable: boolean;
+  // The session whose review comments this agent answers.
+  reviews?: string;
+  // The comments of the session's review that are not resolved, and a number that changes with every change of them.
+  review_open: number;
+  review_rev: number;
   // The pull requests the agent works on, then the ones it only mentions.
   prs?: PullRequest[];
   // What the models used over every transcript of the conversation; null for a harness that does not report it.
@@ -115,6 +120,8 @@ export type Settings = {
   coordinator_model: string;
   coordinator_prompt: string;
   worker_prompt: string;
+  review_harness: string;
+  review_model: string;
   source: string;
   start_timeout_seconds: number;
   compact_after_minutes: number;

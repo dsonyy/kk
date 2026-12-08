@@ -123,6 +123,8 @@ func main() {
 	}
 }
 
+var reviewComment = regexp.MustCompile(`Answer with: (\S+) review reply (\S+) -`)
+
 // fakeGH imitates the pull request commands of the GitHub CLI over the pull requests in FAKE_HOME/gh.json.
 func fakeGH(args []string) {
 	var prs []map[string]any
@@ -719,7 +721,13 @@ func handle(prompt string) {
 	if strings.Contains(prompt, "big") {
 		tokens = 60000
 	}
-	if cmd, ok := strings.CutPrefix(prompt, "run: "); ok {
+	if m := reviewComment.FindStringSubmatch(prompt); m != nil {
+		// A review agent answers a comment with the command kk names in it.
+		reply := exec.Command(m[1], "review", "reply", m[2], "-")
+		reply.Stdin = strings.NewReader(fmt.Sprintf("answer %d to %s", strings.Count(prompt, "follow-up")+1, m[2]))
+		out, _ := reply.CombinedOutput()
+		toolCall(m[1]+" review reply "+m[2]+" -", string(out))
+	} else if cmd, ok := strings.CutPrefix(prompt, "run: "); ok {
 		out, _ := exec.Command("sh", "-c", cmd).CombinedOutput()
 		toolCall(cmd, string(out))
 	} else {

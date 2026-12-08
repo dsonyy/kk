@@ -1224,7 +1224,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
                 />
               </div>
             )}
-            {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" title="See the whole project with what this session changed, side by side" onClick={onReview} />}
+            {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={onReview} />}
             {(exited || c.closed) && !sub && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
             {!sub && <Controls c={c} reload={reload} />}
             {!side && !c.closed && !queued && !sub && (

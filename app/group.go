@@ -126,7 +126,7 @@ func (s *Server) groupLoop() {
 	for id := range s.grouping {
 		c, ok := s.store.get(id)
 		// A queued conversation takes its predecessor's group.
-		if !ok || c.Role != "" || c.Group != "" || c.Status == statusQueued {
+		if !ok || c.Role != "" || c.Reviews != "" || c.Group != "" || c.Status == statusQueued {
 			continue
 		}
 		log.Printf("grouping %s", id)

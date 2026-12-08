@@ -57,6 +57,8 @@ type Conversation struct {
 	Group string `yaml:"group,omitempty" json:"group,omitempty"`
 	// PRs are the pull requests the agent works on, then the ones it only mentions.
 	PRs []PullRequest `yaml:"prs,omitempty" json:"prs,omitempty"`
+	// Reviews is the session whose review comments this conversation's agent answers. Such an agent waits for nobody.
+	Reviews string `yaml:"reviews,omitempty" json:"reviews,omitempty"`
 	// Starred marks a conversation the user wants to find again.
 	Starred bool `yaml:"starred,omitempty" json:"starred,omitempty"`
 	// Sleeping marks an agent kk stopped after a long time without activity. It waits for nobody.
@@ -102,6 +104,10 @@ const (
 
 // Waiting reports whether the agent has stopped and someone has to act: its turn ended, it needs input, or it exited.
 func (c *Conversation) Waiting() bool {
+	// A review agent answers in the review, so its turn end asks nobody to act. A dialog it is stuck in does.
+	if c.Reviews != "" && c.Attention == "" {
+		return false
+	}
 	return !c.Closed && !c.Sleeping && (c.Attention != "" || c.Status == statusIdle || c.Status == statusExited)
 }
 
