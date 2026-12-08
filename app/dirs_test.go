@@ -225,10 +225,16 @@ func TestNewSessionInDirectory(t *testing.T) {
 	p.until(`[...document.querySelectorAll(".panels .conversation h1")].some((h) => h.textContent === "Started from alpha")`)
 	p.until(`document.querySelector(".views button.on")?.textContent === "Agents"`)
 
-	// A link to a session of another directory takes the page there.
-	queued := e.mustKK("new", "claude", "-C", beta, "-after", ids["Export invoices"], "Follow up in beta")
-	p.eval(fmt.Sprintf(`location.hash = %q`, "agents/"+url.PathEscape(beta)+"/~"+queued), nil)
-	p.click(fmt.Sprintf(`document.querySelector('#panel-%s .queued-card button.link')`, queued))
+	// A card names a session of another directory it talks to, and the name takes the page there.
+	talker := e.mustKK("new", "claude", "-C", beta, "Follow up in beta")
+	e.waitFor("answer", talker, turnEnded)
+	if _, err := e.as(talker, "send", ids["Export invoices"], "how is the export"); err != nil {
+		t.Fatal(err)
+	}
+	p.eval(fmt.Sprintf(`location.hash = %q`, "agents/"+url.PathEscape(beta)+"/~"+talker), nil)
+	p.until(fmt.Sprintf(`document.querySelector('.sidebar .tile[data-chain="%s"] .chain-ref')?.textContent.startsWith("Talks with")`, talker))
+	p.shot("talk-ref")
+	p.click(fmt.Sprintf(`document.querySelector('.sidebar .tile[data-chain="%s"] .chain-ref')`, talker))
 	p.until(fmt.Sprintf(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha" && document.querySelector('#panel-%s')`, ids["Export invoices"]))
 }
 

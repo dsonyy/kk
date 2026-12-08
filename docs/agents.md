@@ -10,7 +10,7 @@ You are a session of kk (konduktor). This is what you need to know about kk whil
 
 ## Sessions and konduktors
 
-- A session is one agent conversation in one directory. Status: queued, starting, working, background, idle, exited. Sleeping means kk stopped it after a day without activity.
+- A session is one agent conversation in one directory. Status: starting, working, background, idle, exited. Sleeping means kk stopped it after a day without activity.
 - A konduktor is a long-running Claude Code agent that drives the sessions of one directory. The main one runs in the window `coordinator` and takes every directory without its own; the others are named by their id.
 
 ## Who a stopped session waits for

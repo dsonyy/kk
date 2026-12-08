@@ -632,7 +632,6 @@ function App() {
                   <ConversationView
                     key={id}
                     c={details[id]}
-                    before={sessions.find((x) => x.id === details[id].after)}
                     of={sessions.find((x) => x.id === details[id].subagent?.of)}
                     onShow={show}
                     onReview={() => go({ tab: "Review", review: id })}
@@ -806,7 +805,6 @@ let konduktorNames = new Map<string, string>();
 function stateLabel(c: Conversation) {
   if (c.closed) return "Closed";
   if (c.sleeping) return "Sleeping";
-  if (c.status === "queued") return "Queued";
   if (c.waiting_for === "conductor") {
     const turn = `${(c.konduktor && konduktorNames.get(c.konduktor)) || "konduktor"}'s turn`;
     return c.status === "exited" ? `Exited · ${turn}` : turn;
@@ -815,7 +813,7 @@ function stateLabel(c: Conversation) {
   if (c.waiting_for === "user") return c.status === "exited" ? "Exited · your turn" : "Your turn";
   // A review agent that is done waits for the next comment, not for the user.
   if (c.reviews && c.status === "idle") return "Waiting for comments";
-  return { starting: "Starting", working: "Working", background: "Background working", idle: "Your turn", exited: "Exited", queued: "Queued" }[c.status];
+  return { starting: "Starting", working: "Working", background: "Background working", idle: "Your turn", exited: "Exited" }[c.status];
 }
 
 function Dot({ c }: { c: Conversation }) {
@@ -882,7 +880,7 @@ function Tiles({ list, all, open, onOpen }: { list: Conversation[]; all: Convers
           r.a ? (
             <AgentTile key={r.id} row={r} on={open.includes(r.id)} onOpen={() => onOpen(r.id)} />
           ) : (
-            <Tile key={r.id} c={r.c} chains={chains} on={open.includes(r.id)} onOpen={() => onOpen(r.id)} />
+            <Tile key={r.id} c={r.c} chains={chains} on={open.includes(r.id)} onOpen={onOpen} />
           ),
         )}
       </ul>
@@ -890,12 +888,12 @@ function Tiles({ list, all, open, onOpen }: { list: Conversation[]; all: Convers
   );
 }
 
-function Tile({ c, chains, on, onOpen }: { c: Conversation; chains: Chains; on: boolean; onOpen: () => void }) {
-  const cls = ["tile", on && "on", attention(c) || (["working", "background", "queued"].includes(c.status) && c.status), c.unread && !on && "unread", c.closed ? "closed" : c.status === "exited" && "exited", blinks(c) && "yours"];
+function Tile({ c, chains, on, onOpen }: { c: Conversation; chains: Chains; on: boolean; onOpen: (id: string) => void }) {
+  const cls = ["tile", on && "on", attention(c) || (["working", "background"].includes(c.status) && c.status), c.unread && !on && "unread", c.closed ? "closed" : c.status === "exited" && "exited", blinks(c) && "yours"];
   return (
-    <li class={cls.filter(Boolean).join(" ")} data-chain={c.id} onClick={onOpen} title={c.attention || c.escalation || undefined}>
+    <li class={cls.filter(Boolean).join(" ")} data-chain={c.id} onClick={() => onOpen(c.id)} title={c.attention || c.escalation || undefined}>
       <CardTitle c={c} />
-      <ChainRefs chains={chains} id={c.id} />
+      <ChainRefs chains={chains} id={c.id} onOpen={onOpen} />
       {c.escalation && <div class="reason">{c.escalation}</div>}
       <div class="meta">
         <span>
@@ -907,14 +905,8 @@ function Tile({ c, chains, on, onOpen }: { c: Conversation; chains: Chains; on: 
         </span>
       </div>
       <div class="meta">
-        {c.status === "queued" ? (
-          <span>Not started</span>
-        ) : (
-          <>
-            <span title={usageTitle(c.usage, c.harness)}>{usageLabel(c.usage)}</span>
-            <span>Last {when(c.last_message)}</span>
-          </>
-        )}
+        <span title={usageTitle(c.usage, c.harness)}>{usageLabel(c.usage)}</span>
+        <span>Last {when(c.last_message)}</span>
       </div>
       <AgentsFold c={c} hidden={chains.folded.get(c.id)} />
     </li>
@@ -1112,8 +1104,6 @@ type ConversationViewProps = {
   onHide?: () => void;
   pinned?: boolean;
   onPin?: (on: boolean) => void;
-  // The session this one follows in a chain.
-  before?: Conversation;
   // The session that started this subagent.
   of?: Conversation;
   onShow?: (id: string) => void;
@@ -1124,7 +1114,7 @@ type ConversationViewProps = {
   head?: preact.ComponentChildren;
 };
 
-function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, onShow, onReview, onAcknowledge, head }: ConversationViewProps) {
+function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head }: ConversationViewProps) {
   const [chosen, setView] = useState<"chat" | "terminal" | "media" | "diagrams">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
@@ -1221,14 +1211,13 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
   }, [confirmClose]);
 
   const exited = c.status === "exited";
-  const queued = c.status === "queued" && !c.closed;
   const users = c.users + c.queued.length;
   const working = useRef(false);
   working.current = c.status === "working";
   const sending = pending.filter((p) => users < p.expect);
   // A rewind lowers the count again, which must not bring back messages that already arrived.
   if (sending.length < pending.length) setPending(sending);
-  const busy = !exited && !c.attention && c.status !== "queued" && (c.status !== "idle" || sending.length > 0);
+  const busy = !exited && !c.attention && (c.status !== "idle" || sending.length > 0);
   const last = c.events[c.events.length - 1];
 
   const send = async (text: string, files: Attachment[]) => {
@@ -1282,37 +1271,35 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
           )}
           <div class="actions">
             <div class="button-row">
-              {!queued && (
-                <div class="modes">
-                  <Button label="Chat" class={view === "chat" ? "small on" : "small"} onClick={() => setView("chat")} />
-                  {!c.closed && !sub && <Button label="Terminal" icon="terminal" class={view === "terminal" ? "small on" : "small"} onClick={() => setView("terminal")} />}
+              <div class="modes">
+                <Button label="Chat" class={view === "chat" ? "small on" : "small"} onClick={() => setView("chat")} />
+                {!c.closed && !sub && <Button label="Terminal" icon="terminal" class={view === "terminal" ? "small on" : "small"} onClick={() => setView("terminal")} />}
+                <Button
+                  label="Media"
+                  icon="image"
+                  class={view === "media" ? "small on" : "small"}
+                  data-count={images.length || undefined}
+                  title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
+                  onClick={() => setView("media")}
+                />
+                {diagrams.length > 0 && (
                   <Button
-                    label="Media"
-                    icon="image"
-                    class={view === "media" ? "small on" : "small"}
-                    data-count={images.length || undefined}
-                    title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
-                    onClick={() => setView("media")}
+                    label="Diagrams"
+                    icon="diagram"
+                    class={view === "diagrams" ? "small on" : "small"}
+                    data-count={diagrams.length}
+                    title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
+                    onClick={() => setView("diagrams")}
                   />
-                  {diagrams.length > 0 && (
-                    <Button
-                      label="Diagrams"
-                      icon="diagram"
-                      class={view === "diagrams" ? "small on" : "small"}
-                      data-count={diagrams.length}
-                      title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
-                      onClick={() => setView("diagrams")}
-                    />
-                  )}
-                </div>
-              )}
+                )}
+              </div>
               {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={onReview} />}
             </div>
             {!sub && (
               <div class="button-row">
                 {(exited || c.closed) && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
                 <Controls c={c} reload={reload} />
-                {!side && !c.closed && !queued && (
+                {!side && !c.closed && (
                   <Button label="Schedule" icon="clock" class={c.schedule ? "small on" : "small"} title="Resume the session with a prompt on set days and times" onClick={() => setScheduling(true)} />
                 )}
               </div>
@@ -1323,7 +1310,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
                   label={confirmClose ? "Confirm close" : "Close"}
                   icon="close"
                   class="small danger"
-                  title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
+                  title={side ? "Stop this konduktor, your next message to it starts it again" : "Stop the agent and move the session to the closed ones"}
                   onClick={close}
                 />
               )}
@@ -1386,8 +1373,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
           }}
         >
           <div class="feed-inner" ref={inner}>
-            {queued && <Queued c={c} before={before} onShow={onShow} reload={reload} />}
-            {c.events.length === 0 && !c.attention && !busy && !queued && <div class="empty">No messages yet.</div>}
+            {c.events.length === 0 && !c.attention && !busy && <div class="empty">No messages yet.</div>}
             <Feed c={c} live={live.current} rewind={sub ? undefined : rewind} retry={c.status === "idle" && !sending.length && !sub ? () => send(RETRY, []) : undefined} />
             {c.queued.map((e, i) => (
               <div class="msg user queued" key={`q${i}`} title="The agent reads this message at its next step">
@@ -1454,7 +1440,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
             ))}
           </div>
         )}
-        {view === "chat" && !queued && !sub && <Composer c={c} exited={exited || !!c.closed} onResume={resume} onSend={send} insert={composer} />}
+        {view === "chat" && !sub && <Composer c={c} exited={exited || !!c.closed} onResume={resume} onSend={send} insert={composer} />}
         {scheduling && <ScheduleDialog c={c} onClose={() => setScheduling(false)} />}
       </Scope>
     </Tag>
@@ -1505,94 +1491,6 @@ function Title({ c }: { c: Conversation }) {
         }}
       />
     </h1>
-  );
-}
-
-// Queued shows the prepared prompt of a session that waits for its start, for the user to edit or start it.
-function Queued({ c, before, onShow, reload }: { c: Conversation; before?: Conversation; onShow?: (id: string) => void; reload: () => void }) {
-  const saved = c.prompt ?? "";
-  const [text, setText] = useState(saved);
-  const [base, setBase] = useState(saved);
-  const [busy, setBusy] = useState(false);
-  const area = useRef<HTMLTextAreaElement>(null);
-  const skills = useSkills(c.harness, c.dir);
-  const attachments = useAttachments();
-  // A prompt changed elsewhere replaces the one shown, unless the user has edited it here.
-  if (saved !== base) {
-    setBase(saved);
-    if (text === base) setText(saved);
-  }
-  const prompt = withPaths(text, attachments.items as Attachment[]);
-  const dirty = prompt !== saved;
-  const empty = !prompt.trim();
-  useLayoutEffect(() => {
-    const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight + 2, 420)}px`;
-  }, [text]);
-  const run = (start: boolean) => {
-    if (busy || empty || attachments.uploading) return;
-    setBusy(true);
-    act(async () => {
-      try {
-        if (dirty) {
-          await api("POST", `/api/conversations/${c.id}/prompt`, { prompt });
-          setText(prompt);
-          attachments.setItems([]);
-        }
-        if (start) await api("POST", `/api/conversations/${c.id}/start`, {});
-        reload();
-      } finally {
-        setBusy(false);
-      }
-    });
-  };
-  return (
-    <section class="queued-card">
-      <header>
-        <Icon name="chain" />
-        {before ? (
-          <span class="after">
-            Queued after{" "}
-            <button type="button" class="link" title="Open that session" onClick={() => onShow?.(before.id)}>
-              {before.title || "Untitled"}
-            </button>
-            <span class={`state ${before.waiting_for}`}>
-              <Dot c={before} />
-              {stateLabel(before)}
-            </span>
-          </span>
-        ) : (
-          <span class="after">Queued</span>
-        )}
-      </header>
-      <p class="hint">
-        Nothing starts by itself. When the session before it has finished, konduktor checks the work and starts this one with a handoff added to the prompt. You can
-        start it yourself any time.
-      </p>
-      <Field label="Prepared prompt">
-        <PromptInput
-          inputRef={area}
-          value={text}
-          onValue={setText}
-          skills={skills}
-          attachments={attachments}
-          onEnter={(e) => {
-            if (e.ctrlKey || e.metaKey) {
-              e.preventDefault();
-              run(false);
-            }
-          }}
-        />
-      </Field>
-      <div class="row">
-        {dirty && <Button label="Revert" class="small" title="Go back to the saved prompt" onClick={() => (setText(saved), attachments.setItems([]))} />}
-        <Button label="Attach" icon="file" class="small" title="Attach files, or paste or drop them" onClick={attachments.pick} />
-        <Button label="Save prompt" class="small" disabled={!dirty || empty || busy || attachments.uploading} onClick={() => run(false)} />
-        <Button label="Start" icon="play" class="small primary" title="Start the agent with this prompt now" disabled={empty || busy || attachments.uploading} onClick={() => run(true)} />
-      </div>
-    </section>
   );
 }
 

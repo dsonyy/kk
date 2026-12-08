@@ -13,7 +13,7 @@ function state(c: Conversation): [string, string] {
   if (c.run_done) return ["called", "Scheduled run done"];
   if (c.sleeping) return ["sleeping", "Sleeping"];
   if (c.reviews && c.status === "idle") return ["idle", "Waiting for comments"];
-  return [c.status, { queued: "Queued", starting: "Starting", working: "Working", background: "Background working", idle: "Idle", exited: "Exited" }[c.status]];
+  return [c.status, { starting: "Starting", working: "Working", background: "Background working", idle: "Idle", exited: "Exited" }[c.status]];
 }
 
 // A column follows its first session in the chosen order. By title it follows its group name, the sessions without a group
@@ -92,7 +92,7 @@ function days(list: Conversation[], sort: Sort): [string, Column[]][] {
 
 type BoardProps = {
   list: Conversation[];
-  // Every session, for the chain neighbours of a shown one that are filtered out.
+  // Every session, for the neighbours of a shown one that are filtered out.
   all: Conversation[];
   sort: Sort;
   empty: string;
@@ -143,7 +143,7 @@ export function Board({ list, all, sort, empty, projects, folded, onFold, onOpen
                           return (
                             <li key={c.id} class={`tile ${cls}${blinks(c) ? " yours" : ""}`} data-chain={c.id} onClick={() => onOpen(c.id)} title={c.attention || undefined}>
                               <CardTitle c={c} />
-                              <ChainRefs chains={chains} id={c.id} />
+                              <ChainRefs chains={chains} id={c.id} onOpen={onOpen} />
                               <div class="meta">
                                 <span>{harnessLabel(c.harness)}</span>
                                 <span class="state">

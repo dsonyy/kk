@@ -1300,7 +1300,7 @@ func TestStarredSessions(t *testing.T) {
 	plain := e.mustKK("new", "codex", "-C", e.work, "Short one")
 	e.waitFor("answer", starred, turnEnded)
 	e.waitFor("answer", plain, turnEnded)
-	queued := e.mustKK("new", "codex", "-C", e.work, "-after", plain, "Queued follow-up")
+	followUp := e.mustKK("new", "codex", "-C", e.work, "Follow-up")
 	p := e.openPage(1600, 900)
 	card := func(view, id string) string {
 		return fmt.Sprintf(`document.querySelector("%s .tile[data-chain='%s']")`, view, id)
@@ -1327,7 +1327,7 @@ func TestStarredSessions(t *testing.T) {
 		return
 	}
 
-	shown(".sidebar", starred, plain, queued)
+	shown(".sidebar", starred, plain, followUp)
 	before := size(starred)
 	p.tap(star(".sidebar", starred))
 	p.until(star(".sidebar", starred) + `.classList.contains("on")`)
@@ -1340,8 +1340,8 @@ func TestStarredSessions(t *testing.T) {
 		t.Errorf("starring opened the session: %q", opened)
 	}
 	e.waitFor("star saved", starred, func(c convView) bool { return c.Starred })
-	p.tap(star(".sidebar", queued))
-	e.waitFor("queued star saved", queued, func(c convView) bool { return c.Starred })
+	p.tap(star(".sidebar", followUp))
+	e.waitFor("follow-up star saved", followUp, func(c convView) bool { return c.Starred })
 
 	// The star sits at the card's inner edge, centered on the first line of the title, and the long title still takes two lines.
 	var got struct{ Edge, Middle, Gap, Lines float64 }
@@ -1363,25 +1363,27 @@ func TestStarredSessions(t *testing.T) {
 
 	filter := `[...document.querySelectorAll(".sidebar .filters button")].find((b) => b.getAttribute("aria-label") === "Starred")`
 	p.click(filter)
-	shown(".sidebar", starred, queued)
+	shown(".sidebar", starred, followUp)
 	p.shot("star filter")
 	// The filter combines with the state filter, as the other filters do.
-	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ dirs: [], states: ["Queued"], starred: true }))`, nil)
+	e.mustKK("stop", followUp)
+	e.waitFor("the follow-up exited", followUp, func(c convView) bool { return c.Status == statusExited })
+	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ dirs: [], states: ["Exited"], starred: true }))`, nil)
 	p.call("Page.reload", nil)
-	shown(".sidebar", queued)
+	shown(".sidebar", followUp)
 	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ dirs: [], states: [], starred: true }))`, nil)
 	p.call("Page.reload", nil)
-	shown(".sidebar", starred, queued)
+	shown(".sidebar", starred, followUp)
 
 	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Sessions")`)
-	shown(".board", starred, queued)
-	p.tap(star(".board", queued))
+	shown(".board", starred, followUp)
+	p.tap(star(".board", followUp))
 	shown(".board", starred)
-	if e.conv(queued).Starred {
+	if e.conv(followUp).Starred {
 		t.Error("the board did not remove the star")
 	}
 	p.click(`[...document.querySelectorAll(".sessions .filters button")].find((b) => b.textContent === "Clear")`)
-	shown(".board", starred, plain, queued)
+	shown(".board", starred, plain, followUp)
 	p.shot("star sessions")
 
 	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Agents")`)
