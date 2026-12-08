@@ -32,8 +32,8 @@ const COORDINATOR = "coordinator";
 // How many events a conversation loads at first, and how many more each time the user scrolls up to the oldest.
 const CHUNK = 200;
 // A directory shows its sessions in the views of the second level; the global tabs are the same in every directory.
-const views = ["Agents", "Sessions"] as const;
-const globals = ["Stats", "Logs", "Tmux", "Settings"] as const;
+const views = ["Agents", "Sessions", "Stats"] as const;
+const globals = ["Logs", "Tmux", "Settings"] as const;
 type Tab = (typeof views)[number] | (typeof globals)[number];
 const isView = (t: Tab) => (views as readonly string[]).includes(t);
 
@@ -520,7 +520,7 @@ function App() {
             <Scope>
               <nav class="views" data-scope="views">
                 {views.map((v) => (
-                  <Button key={v} label={v} class={v === tab ? "on" : undefined} aria-pressed={v === tab} onClick={() => go({ tab: v })} />
+                  <Button key={v} label={v} class={v === tab ? "tab on" : "tab"} aria-pressed={v === tab} onClick={() => go({ tab: v })} />
                 ))}
                 <span class="where mono" title={dir || undefined}>
                   {dir || "Every directory"}
@@ -530,7 +530,7 @@ function App() {
           )}
           <div class="view-body">
             {tab === "Settings" && <SettingsView />}
-            {tab === "Stats" && <Stats />}
+            {tab === "Stats" && <Stats dir={dir} />}
             {tab === "Logs" && <Logs />}
             {tab === "Tmux" && (
               <main class="tmux">
