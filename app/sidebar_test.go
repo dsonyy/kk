@@ -2,12 +2,13 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 // The sidebar shows the sessions that need action the longest waiting first, then the starred ones the oldest first,
-// then the others the last active first, then the closed ones the last closed first.
+// then the others the last active first, and below them the closed ones the last closed first.
 func TestSidebarOrder(t *testing.T) {
 	e := newEnv(t)
 	turn := func(prompt string) string {
@@ -33,6 +34,8 @@ func TestSidebarOrder(t *testing.T) {
 	e.mustKK("close", closed2)
 
 	p := e.openPage(1600, 900)
+	p.dirTab(filepath.Base(e.work))
+	p.click(`document.querySelector(".sidebar .group:not([open]) summary")`)
 	want := strings.Join([]string{ask1, ask2, star1, star2, plain2, plain1, closed2, closed1}, ",")
 	p.until(fmt.Sprintf(`[...document.querySelectorAll(".sidebar .tile")].map((t) => t.dataset.chain).join() === %q`, want))
 	var sort bool

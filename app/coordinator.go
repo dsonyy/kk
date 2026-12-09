@@ -202,7 +202,7 @@ func konduktorsSection(k Conversation, ks []Conversation) string {
 	self := fmt.Sprintf("You are the konduktor of %s, id %s.", k.Scope, k.ID)
 	main := ""
 	if k.ID == coordinatorID {
-		self = "You are the main konduktor, id coordinator: of the user's view of all directories, and of every directory without a konduktor of its own."
+		self = "You are the main konduktor, id coordinator: of every directory without a konduktor of its own."
 		main = " As the main konduktor you may start sessions in any directory that has no konduktor of its own."
 	}
 	var others []string

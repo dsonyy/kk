@@ -48,10 +48,17 @@ func (p *page) view(name string) {
 	p.click(fmt.Sprintf(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === %q)`, name))
 }
 
-// dirTab clicks the tab of a directory, or All.
+// dirTab clicks the tab of a directory.
 func (p *page) dirTab(name string) {
 	p.t.Helper()
 	p.click(fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .dirs .tab")].find((a) => a.textContent.trim().endsWith(%q))`, name))
+}
+
+// pickKonduktor shows a konduktor in the panel through its menu: main, or the name of a directory.
+func (p *page) pickKonduktor(name string) {
+	p.t.Helper()
+	p.click(`document.querySelector(".side-panel .konduktor-name")`)
+	p.click(fmt.Sprintf(`[...document.querySelectorAll(".dir-menu .dir-item")].find((b) => b.querySelector(".mono").textContent === %q)`, name))
 }
 
 // dirSessions starts sessions in three directories: alpha has two features, beta one session, and gamma only a closed one.
@@ -77,8 +84,8 @@ func TestDirectoryTabs(t *testing.T) {
 	ids := e.dirSessions()
 	alpha, gamma := filepath.Join(e.work, "alpha"), filepath.Join(e.work, "gamma")
 	p := e.openPage(1600, 900)
-	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length === 3`)
-	if got := p.texts("nav.tabs .dirs .tab"); !slices.Equal(got, []string{"All", "alpha", "beta"}) {
+	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length === 2`)
+	if got := p.texts("nav.tabs .dirs .tab"); !slices.Equal(got, []string{"alpha", "beta"}) {
 		t.Fatalf("directory tabs: %q", got)
 	}
 	if got := p.texts("nav.tabs .tab.global"); !slices.Equal(got, []string{"Logs", "Tmux", "Settings"}) {
@@ -87,18 +94,8 @@ func TestDirectoryTabs(t *testing.T) {
 	if got := p.texts("nav.views .tab"); !slices.Equal(got, []string{"Agents", "Review", "Stats"}) {
 		t.Fatalf("view tabs: %q", got)
 	}
-	// All shows every open session, grouped by directory, and the directory filter.
-	p.until(`document.querySelectorAll(".sidebar .tile").length === 4`)
-	if got := p.texts(".sidebar .group .name"); len(got) != 3 || !slices.Contains(got, "alpha") || !slices.Contains(got, "beta") || !slices.Contains(got, "gamma") {
-		t.Fatalf("groups in All: %q", got)
-	}
-	if got := p.texts(".sidebar .filters .menu > button"); !slices.Contains(got, "Directory") {
-		t.Fatalf("filters in All: %q", got)
-	}
-	p.shot("all-agents")
-
-	p.dirTab("alpha")
-	p.until(`document.querySelectorAll(".sidebar .tile").length === 2`)
+	// The page opens in the first directory.
+	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha" && document.querySelectorAll(".sidebar .tile").length === 2`)
 	// Inside a directory the sidebar is one list, without the groups of the sessions.
 	if got := p.texts(".sidebar .group .name"); len(got) != 0 {
 		t.Fatalf("groups in alpha: %q", got)
@@ -111,8 +108,6 @@ func TestDirectoryTabs(t *testing.T) {
 	}
 	p.shot("alpha-agents")
 
-	p.dirTab("All")
-	p.until(`document.querySelectorAll(".sidebar .tile").length === 4`)
 
 	// gamma has only closed sessions: More lists it, and picking it gives it a tab.
 	p.click(`document.querySelector("nav.tabs .more-tab")`)
@@ -141,7 +136,7 @@ func TestDirectoryTabs(t *testing.T) {
 	p.click(`document.querySelector(".sidebar .tile")`)
 	p.until(`document.querySelector(".panels .composer textarea")`)
 	p.eval(`document.querySelector(".panels .composer textarea").focus()`, nil)
-	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "™", "code": "Digit2", "modifiers": 1})
+	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "¡", "code": "Digit1", "modifiers": 1})
 	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha"`)
 	if got := p.texts(".panels textarea"); len(got) != 0 && got[0] != "" {
 		t.Fatalf("the key typed into the composer: %q", got)
@@ -150,14 +145,14 @@ func TestDirectoryTabs(t *testing.T) {
 	// The top tabs are numbered in order, and a digit pressed outside a text box opens its tab.
 	var numbers []string
 	p.eval(`[...document.querySelectorAll("nav.tabs .tab[data-n]")].map((a) => a.dataset.n + " " + a.textContent.trim())`, &numbers)
-	if want := []string{"1 All", "2 alpha", "3 beta", "4 gamma", "5 Logs", "6 Tmux", "7 Settings"}; !slices.Equal(numbers, want) {
+	if want := []string{"1 alpha", "2 beta", "3 gamma", "4 Logs", "5 Tmux", "6 Settings"}; !slices.Equal(numbers, want) {
 		t.Fatalf("numbered tabs: %q, want %q", numbers, want)
 	}
 	p.shot("numbered-tabs")
 	p.eval(`document.activeElement.blur()`, nil)
-	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "7", "code": "Digit7", "text": "7"})
+	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "6", "code": "Digit6", "text": "6"})
 	p.until(`document.querySelector("nav.tabs .tab.global.on")?.textContent === "Settings"`)
-	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "2", "code": "Digit2", "text": "2"})
+	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "1", "code": "Digit1", "text": "1"})
 	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha"`)
 
 	// Each directory keeps its own panels, also across a reload.
@@ -246,15 +241,14 @@ func TestHideDirectoryTab(t *testing.T) {
 	tabOf := func(name string) string {
 		return fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .dirs .tab")].find((a) => a.textContent === %q)`, name)
 	}
-	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length === 3`)
+	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length === 2`)
 	if n := len(p.texts("nav.tabs .dirs .tab .dot")); n != 0 {
 		t.Fatalf("%d tabs carry a state icon", n)
 	}
-	// Every directory tab has a close button, All has none.
+	// Every directory tab has a close button.
 	if n := len(p.texts("nav.tabs .dirs .tab .tab-close")); n != 2 {
 		t.Fatalf("%d close buttons, want 2", n)
 	}
-	p.until(tabOf("All") + ` && !` + tabOf("All") + `.querySelector(".tab-close")`)
 	// Neither the tab nor its close button changes the width of the tab on hover.
 	before := p.width(tabOf("alpha"))
 	p.hover(tabOf("alpha"))
@@ -265,30 +259,30 @@ func TestHideDirectoryTab(t *testing.T) {
 	}
 	p.shot("tab-close-hover")
 
-	// Closing the selected tab by keyboard goes to All and leaves the sessions running.
+	// Closing the selected tab by keyboard goes to the tab beside it and leaves the sessions running.
 	p.dirTab("alpha")
 	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha"`)
 	p.eval(tabOf("alpha")+`.querySelector(".tab-close").focus()`, nil)
 	p.shot("tab-close-focus")
 	p.press("Enter", 13, "\r")
-	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "All" && !(` + tabOf("alpha") + `)`)
-	if !strings.HasPrefix(p.hash(), "#agents//") {
-		t.Fatalf("hash after hiding the selected tab: %s", p.hash())
+	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "beta" && !(` + tabOf("alpha") + `)`)
+	if want := "#agents/" + url.PathEscape(beta) + "/"; !strings.HasPrefix(p.hash(), want) {
+		t.Fatalf("hash after hiding the selected tab: %s, want %s", p.hash(), want)
 	}
 	if c := e.conv(ids["Export invoices"]); c.Closed {
 		t.Fatal("hiding the tab closed a session")
 	}
-	// Closing another tab stays where the user is; the tab itself is not picked.
+	// Closing the last tab leaves no directory shown.
 	p.click(tabOf("beta") + `.querySelector(".tab-close")`)
-	p.until(`!(` + tabOf("beta") + `)`)
-	shown := func() bool { return !slices.Equal(p.texts("nav.tabs .dirs .tab"), []string{"All"}) }
+	p.until(`!(` + tabOf("beta") + `) && document.querySelector(".sidebar .empty")?.textContent === "Pick a directory in More."`)
+	shown := func() bool { return len(p.texts("nav.tabs .dirs .tab")) > 0 }
 	if shown() {
 		t.Fatalf("tabs after hiding: %q", p.texts("nav.tabs .dirs .tab"))
 	}
 
 	// The tabs stay hidden across a reload, and More lists them.
 	p.call("Page.reload", nil)
-	p.until(`document.querySelector(".sidebar .tile")`)
+	p.until(`document.querySelector(".sidebar .empty")`)
 	if shown() {
 		t.Fatalf("tabs after a reload: %q", p.texts("nav.tabs .dirs .tab"))
 	}
@@ -332,7 +326,7 @@ func TestDirectoryTabFromMoreStays(t *testing.T) {
 		return fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .dirs .tab")].find((a) => a.textContent === %q)`, name)
 	}
 	tabs := func() []string { return p.texts("nav.tabs .dirs .tab") }
-	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length >= 3`)
+	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length >= 2`)
 
 	// gamma has only closed sessions; picking it in More gives it a tab that stays while the user moves around.
 	p.click(`document.querySelector("nav.tabs .more-tab")`)
@@ -341,11 +335,9 @@ func TestDirectoryTabFromMoreStays(t *testing.T) {
 	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "gamma"`)
 	p.dirTab("alpha")
 	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "alpha"`)
-	p.dirTab("All")
-	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "All"`)
 	p.click(`[...document.querySelectorAll("nav.tabs .tab.global")].find((a) => a.textContent === "Logs")`)
 	p.until(`document.querySelector("nav.tabs .tab.global.on")?.textContent === "Logs"`)
-	if got := tabs(); !slices.Equal(got, []string{"All", "alpha", "beta", "gamma"}) {
+	if got := tabs(); !slices.Equal(got, []string{"alpha", "beta", "gamma"}) {
 		t.Fatalf("tabs after moving away from gamma: %q", got)
 	}
 
@@ -359,7 +351,7 @@ func TestDirectoryTabFromMoreStays(t *testing.T) {
 	p.until(`([...document.querySelectorAll(".dir-menu > *")].map((e) => e.textContent).join("|").split("Only closed sessions|")[1] ?? "").includes("beta")`)
 	p.press("Escape", 27, "")
 	p.until(`!document.querySelector(".dir-menu")`)
-	if got := tabs(); !slices.Equal(got, []string{"All", "alpha", "beta", "gamma"}) {
+	if got := tabs(); !slices.Equal(got, []string{"alpha", "beta", "gamma"}) {
 		t.Fatalf("tabs after the last open session of beta closed: %q", got)
 	}
 
@@ -367,7 +359,7 @@ func TestDirectoryTabFromMoreStays(t *testing.T) {
 	p.call("Page.reload", nil)
 	p.until(`document.querySelector(".sidebar .tile")`)
 	p.until(tabOf("gamma"))
-	if got := tabs(); !slices.Equal(got, []string{"All", "alpha", "beta", "gamma"}) {
+	if got := tabs(); !slices.Equal(got, []string{"alpha", "beta", "gamma"}) {
 		t.Fatalf("tabs after a reload: %q", got)
 	}
 	var stored []string
@@ -384,7 +376,7 @@ func TestDirectoryTabFromMoreStays(t *testing.T) {
 	p.until(`document.querySelector("nav.tabs .dirs .tab.on")?.textContent === "beta"`)
 	p.call("Page.reload", nil)
 	p.until(`document.querySelector(".sidebar .tile")`)
-	if got := tabs(); !slices.Equal(got, []string{"All", "alpha", "beta"}) {
+	if got := tabs(); !slices.Equal(got, []string{"alpha", "beta"}) {
 		t.Fatalf("tabs after closing gamma: %q", got)
 	}
 	p.click(`document.querySelector("nav.tabs .more-tab")`)
@@ -396,11 +388,9 @@ func TestStatsFilters(t *testing.T) {
 	e := newEnv(t)
 	e.dirSessions()
 	p := e.openPage(1600, 900)
-	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length === 3`)
+	p.until(`document.querySelectorAll("nav.tabs .dirs .tab").length === 2`)
 	p.view("Stats")
 	head := `document.querySelector(".stats-head p")?.textContent`
-	p.until(head + `?.startsWith("4 sessions through kk active in the last 30 days, 1 of them closed.")`)
-	p.dirTab("alpha")
 	p.until(head + `?.startsWith("2 sessions through kk active in the last 30 days in this directory, 0 of them closed.")`)
 	range_ := func(name string) {
 		p.click(fmt.Sprintf(`[...document.querySelectorAll(".stats .toggle button")].find((b) => b.textContent === %q)`, name))
@@ -417,8 +407,5 @@ func TestStatsFilters(t *testing.T) {
 	p.until(head + `?.startsWith("2 sessions through kk active in the last 7 days in this directory")`)
 	if got := p.texts(".stats-card.wide h2"); !slices.Equal(got, []string{"Cost per day", "Sessions started per day", "Per session"}) {
 		t.Fatalf("wide cards for 7 days: %q", got)
-	}
-	if got := p.texts(".stats-card h2"); slices.Contains(got, "Cost by project, top 10") {
-		t.Fatalf("a directory shows cost by project: %q", got)
 	}
 }

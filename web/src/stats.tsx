@@ -227,7 +227,7 @@ export function Stats({ dir }: { dir: string }) {
     };
   }, []);
   if (!all) return <main class="stats" />;
-  const mine = dir ? all.filter((r) => r.project === dir) : all;
+  const mine = all.filter((r) => r.project === dir);
   const first = mine.reduce((min, r) => Math.min(min, new Date(r.created).getTime()), Date.now());
   const span = range.days || Math.max(1, Math.round((Date.now() - first) / 86400000) + 1);
   const rows = within(mine, range.days ? ago(range.days - 1) : "");
@@ -235,7 +235,7 @@ export function Stats({ dir }: { dir: string }) {
     <Scope>
       <div class="stats-head">
         <p class="muted">
-          {[`${rows.length} ${rows.length === 1 ? "session" : "sessions"} through kk`, range.text && `active ${range.text}`, dir && "in this directory"].filter(Boolean).join(" ")},{" "}
+          {[`${rows.length} ${rows.length === 1 ? "session" : "sessions"} through kk`, range.text && `active ${range.text}`, "in this directory"].filter(Boolean).join(" ")},{" "}
           {rows.filter((r) => r.closed).length} of them closed. Costs are at API list prices; with a subscription they are an estimate.
         </p>
         <div class="toggle">
@@ -254,7 +254,7 @@ export function Stats({ dir }: { dir: string }) {
     return (
       <main class="stats">
         {head}
-        <p class="muted">{!mine.length ? (dir ? "No sessions in this directory." : "No sessions yet.") : "No sessions in this period."}</p>
+        <p class="muted">{!mine.length ? "No sessions in this directory." : "No sessions in this period."}</p>
       </main>
     );
 
@@ -303,16 +303,6 @@ export function Stats({ dir }: { dir: string }) {
       if (metric === "cost" && u.unpriced?.length) modelNote.set(m, `${count(newTokens(u))} tokens, no list price`);
     }
   const modelBars: Bar[] = [...models].map(([label, parts]) => ({ label, parts, note: modelNote.get(label) })).sort((a, b) => sum(Object.values(b.parts)) - sum(Object.values(a.parts)));
-  const projects = new Map<string, Record<string, number>>();
-  for (const r of metered) {
-    const parts = projects.get(r.project) ?? {};
-    parts[r.harness] = (parts[r.harness] ?? 0) + value(r, metric);
-    projects.set(r.project, parts);
-  }
-  const projectBars: Bar[] = [...projects]
-    .map(([label, parts]) => ({ label: label.split("/").slice(-2).join("/"), parts }))
-    .sort((a, b) => sum(Object.values(b.parts)) - sum(Object.values(a.parts)))
-    .slice(0, 10);
 
   // Token mix per harness
   const kinds: Series[] = [
@@ -406,27 +396,16 @@ export function Stats({ dir }: { dir: string }) {
         <Section title={`${metric === "cost" ? "Cost" : "Tokens and cache reads"} by model`} note={[usageNote(metric), whole].filter(Boolean).join(" ")}>
           <Rows bars={modelBars} series={harnesses} format={f} empty="No harness here reports usage." />
         </Section>
-        {dir ? (
-          <Section title="Token mix" note={noUsage}>
-            <Rows bars={mix} series={kinds} format={count} empty="No harness here reports usage." />
-          </Section>
-        ) : (
-          <Section title={`${metric === "cost" ? "Cost" : "Tokens and cache reads"} by project, top 10`} note={usageNote(metric)}>
-            <Rows bars={projectBars} series={harnesses} format={f} empty="No harness here reports usage." />
-          </Section>
-        )}
+        <Section title="Token mix" note={noUsage}>
+          <Rows bars={mix} series={kinds} format={count} empty="No harness here reports usage." />
+        </Section>
         <Section title="Session length" note="From the start of a session to its last message.">
           <Columns columns={lengths} series={harnesses} format={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))} />
         </Section>
         <Section title="Most used tools" note={whole}>
           <Rows bars={toolBars} series={harnesses} format={count} empty="No tool calls yet." />
         </Section>
-        {!dir && (
-          <Section title="Token mix" note={noUsage}>
-            <Rows bars={mix} series={kinds} format={count} empty="No harness here reports usage." />
-          </Section>
-        )}
-        <Section wide={!!dir} title="Per session" note={["Medians, except tool calls per turn. Average cost counts the sessions whose models all have a list price.", whole, noUsage].filter(Boolean).join(" ")}>
+        <Section wide title="Per session" note={["Medians, except tool calls per turn. Average cost counts the sessions whose models all have a list price.", whole, noUsage].filter(Boolean).join(" ")}>
           <table class="stats-table">
             <thead>
               <tr>
