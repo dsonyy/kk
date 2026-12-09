@@ -30,7 +30,7 @@ const states: Record<string, (c: Conversation) => boolean> = {
   Sleeping: (c) => !c.closed && !!c.sleeping,
   Scheduled: (c) => !!c.schedule,
   Closed: (c) => !!c.closed,
-  "Closed < 48h": (c) => !!c.closed && !!c.closed_at && Date.now() - Date.parse(c.closed_at) < 48 * 3600e3,
+  "Closed < 7d": (c) => !!c.closed && !!c.closed_at && Date.now() - Date.parse(c.closed_at) < 7 * 86400e3,
 };
 
 export function matches(f: Filter, c: Conversation) {
@@ -40,8 +40,8 @@ export function matches(f: Filter, c: Conversation) {
 export function useFilter(): [Filter, (f: Filter) => void] {
   const [filter, setFilter] = useState<Filter>(() => {
     const f: Filter = { dirs: [], states: [], starred: false, ...JSON.parse(localStorage.getItem("kk.filter") || "{}") };
-    // A filter saved before the rebrand.
-    return { ...f, states: f.states.map((s) => (s === "Conductor's turn" ? "konduktor's turn" : s)) };
+    const renamed: Record<string, string> = { "Conductor's turn": "konduktor's turn", "Closed < 48h": "Closed < 7d" };
+    return { ...f, states: f.states.map((s) => renamed[s] ?? s) };
   });
   return [
     filter,
@@ -51,8 +51,6 @@ export function useFilter(): [Filter, (f: Filter) => void] {
     },
   ];
 }
-
-export type Sort = "active" | "created" | "title" | "state";
 
 export const time = (iso: string) => Date.parse(iso) || 0;
 
@@ -82,28 +80,6 @@ export function bySidebar(a: Conversation, b: Conversation) {
 
 const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 export const byName = (a: string, b: string) => collator.compare(a, b);
-
-// Needs action first, then the user's turn, at work, at work in the background, konduktor's turn, queued, exited, sleeping and closed.
-function stateRank(c: Conversation) {
-  if (c.closed) return 8;
-  if (c.sleeping) return 7;
-  if (c.attention || c.run_done) return 0;
-  if (c.status === "exited") return 6;
-  if (c.status === "queued") return 5;
-  if (c.status === "working" || c.status === "starting") return 2;
-  if (c.status === "background") return 3;
-  return c.waiting_for === "conductor" ? 4 : 1;
-}
-
-export function compare(sort: Sort): (a: Conversation, b: Conversation) => number {
-  const recent = (a: Conversation, b: Conversation) => lastActive(b) - lastActive(a);
-  return {
-    active: recent,
-    created: (a: Conversation, b: Conversation) => time(b.created) - time(a.created),
-    title: (a: Conversation, b: Conversation) => byName(a.title || "Untitled", b.title || "Untitled") || recent(a, b),
-    state: (a: Conversation, b: Conversation) => stateRank(a) - stateRank(b) || recent(a, b),
-  }[sort];
-}
 
 // A directory goes by its last segment, and by its last two when another group ends the same way.
 export function shortName(project: string, all: string[]) {

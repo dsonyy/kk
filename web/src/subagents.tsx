@@ -1,10 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
-import { usageLabel, usageTitle, when, type Conversation, type Subagent } from "./api";
+import type { Conversation, Subagent } from "./api";
 import type { Row } from "./chain";
 
 const STATES: Record<Subagent["state"], string> = { running: "Running", done: "Done", failed: "Failed", stopped: "Stopped" };
 
-// The sessions whose finished subagents are unfolded, shared by the sidebar and the Sessions page until the page reloads.
+// The sessions whose finished subagents are unfolded, shared by the groups of the sidebar until the page reloads.
 // Closing a session folds them again: it takes its subagents with it.
 const unfolded = new Set<string>();
 const listeners = new Set<() => void>();
@@ -62,18 +62,9 @@ export function AgentTile({ row, on, onOpen }: { row: Row; on: boolean; onOpen: 
         <div class="title">{a.title || "Untitled"}</div>
         {a.worktree && <i class="icon icon-worktree" role="img" aria-label="Git worktree" title={`Works in a git worktree: ${a.worktree}${a.branch ? ` on ${a.branch}` : ""}`} />}
       </div>
-      <div class="meta">
-        <span class="kind" title={[a.type, a.model].filter(Boolean).join(" · ")}>
-          {[a.type, a.model?.replace(/^claude-/, "")].filter(Boolean).join(" · ") || "Subagent"}
-        </span>
-        <span class="state">
-          <i class={`dot agent-${a.state}`} />
-          {STATES[a.state]}
-        </span>
-      </div>
-      <div class="meta">
-        <span title={usageTitle(a.usage, row.c.harness)}>{usageLabel(a.usage)}</span>
-        <span>Last {when(a.last)}</span>
+      <div class="state">
+        <i class={`dot agent-${a.state}`} />
+        {STATES[a.state]}
       </div>
     </li>
   );

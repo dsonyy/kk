@@ -207,7 +207,7 @@ func TestSubagentCards(t *testing.T) {
 	p.until(fmt.Sprintf(`%s?.textContent.includes("done with Agent task 1")`, panel))
 	p.until(fmt.Sprintf(`[...%s.querySelectorAll(".msg.assistant img")].some((i) => i.complete && i.naturalWidth === 4)`, panel))
 	var controls []string
-	p.eval(fmt.Sprintf(`[...%s.querySelectorAll("textarea, .conv-head button")].map((b) => b.textContent.trim() || b.tagName)`, panel), &controls)
+	p.eval(fmt.Sprintf(`[...%s.querySelectorAll("textarea, .conv-head button")].map((b) => b.textContent.trim() || b.ariaLabel || b.tagName)`, panel), &controls)
 	for _, c := range controls {
 		if c == "TEXTAREA" || strings.Contains(c, "Close") || strings.Contains(c, "Schedule") || strings.Contains(c, "Terminal") || strings.Contains(c, "Kill") || strings.Contains(c, "Reset") {
 			t.Errorf("a subagent's panel offers %q: %v", c, controls)
@@ -222,13 +222,6 @@ func TestSubagentCards(t *testing.T) {
 	p.shot("subagent-transcript")
 	p.click(fmt.Sprintf(`%s.querySelector(".subagent-of")`, panel))
 	p.until(fmt.Sprintf(`document.getElementById("panel-%s")`, id))
-
-	p.view("Sessions")
-	p.until(tileOf(".board", nested.ID))
-	p.until(fmt.Sprintf(`%s.querySelector(".agents-fold")`, tileOf(".board", id)))
-	// The finished subagents stay unfolded as they were in the sidebar.
-	p.until(`document.querySelectorAll(".board .chain-links .leg.agent").length === 4`)
-	p.shot("subagents-board")
 
 	// A closed parent takes its subagents with it.
 	e.mustKK("close", next)

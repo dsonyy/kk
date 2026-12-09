@@ -289,6 +289,31 @@ func TestSavedFilterSurvivesRebrand(t *testing.T) {
 	p.until(fmt.Sprintf(`document.querySelector('.tile[data-chain=%q]') && !document.querySelector('.tile[data-chain=%q]')`, theirs, mine))
 }
 
+func TestClosedFilterKeepsAWeek(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "to close")
+	e.waitFor("answer", id, turnEnded)
+	e.mustKK("close", id)
+	open := e.mustKK("new", "claude", "-C", e.work, "open")
+	e.waitFor("idle", open, func(c convView) bool { return c.Status == statusIdle })
+	shown := func(days int) bool {
+		t.Helper()
+		p := e.openPage(1600, 900, fmt.Sprintf(`{ const now = Date.now; Date.now = () => now() + %d * 86400e3 }`, days))
+		p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ states: ["Closed < 48h", "Idle"] }))`, nil)
+		p.call("Page.reload", nil)
+		p.until(fmt.Sprintf(`document.querySelector('.tile[data-chain=%q]')`, open))
+		var found bool
+		p.eval(fmt.Sprintf(`!!document.querySelector('.tile[data-chain=%q]')`, id), &found)
+		return found
+	}
+	if !shown(3) {
+		t.Fatal("a session closed 3 days ago is hidden")
+	}
+	if shown(8) {
+		t.Fatal("a session closed 8 days ago is shown")
+	}
+}
+
 func TestKonduktorToggle(t *testing.T) {
 	e := newEnv(t)
 	p := e.openPage(1600, 900)
@@ -511,7 +536,7 @@ func TestWorktreeIcon(t *testing.T) {
 		// Start is how far below the top of the title its text begins, past the mark of an unread card.
 		Width, Height, Lines, Start float64
 	}
-	for _, view := range []struct{ tab, cards string }{{"Agents", ".sidebar .tile"}, {"Sessions", ".board .tile"}} {
+	for _, view := range []struct{ tab, cards string }{{"Agents", ".sidebar .tile"}} {
 		p.click(fmt.Sprintf(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === %q)`, view.tab))
 		p.until(fmt.Sprintf(`document.querySelectorAll(%q).length === %d`, view.cards, len(ids)))
 		var cards []card
@@ -610,6 +635,8 @@ func TestNoAccentStripes(t *testing.T) {
 	escalated := e.asKonduktor("new", "claude", "-C", e.work, "escalated work")
 	e.waitFor("a stop to escalate", escalated, turnEnded)
 	e.asKonduktor("escalate", escalated, "Pick a database")
+	held := e.asKonduktor("new", "claude", "-C", e.work, "held work")
+	e.waitFor("the konduktor's turn", held, turnEnded)
 	quoting := e.mustKK("new", "claude", "-C", e.work, "> a quoted line\n\nmy reply")
 	e.waitFor("answer to the quote", quoting, turnEnded)
 
@@ -618,12 +645,12 @@ func TestNoAccentStripes(t *testing.T) {
 	p.click(`document.querySelector(".panels textarea")`)
 	p.eval(`document.querySelector(".panels textarea").focus()`, nil)
 	p.call("Input.insertText", map[string]any{"text": "/"})
-	p.until(`document.querySelectorAll(".suggest li").length === 2 && document.querySelector(".msg.user blockquote") && document.querySelector(".sidebar .tile.unread .reason")`)
+	p.until(`document.querySelectorAll(".suggest li").length === 2 && document.querySelector(".msg.user blockquote") && document.querySelector(".sidebar .tile.unread:not(.yours)")`)
 
 	var got struct {
-		Stripes                                                     []string
-		Rules                                                       int
-		Dot, Shadow, Reason, Quote, Selected, SelectedShadow, Other string
+		Stripes                                             []string
+		Rules                                               int
+		Dot, Shadow, Quote, Selected, SelectedShadow, Other string
 		// The space between the frame of the quote and its text, above it and below it.
 		Above, Below float64
 	}
@@ -654,9 +681,8 @@ func TestNoAccentStripes(t *testing.T) {
 			above: quote.firstElementChild.getBoundingClientRect().top - box.top,
 			below: box.bottom - quote.lastElementChild.getBoundingClientRect().bottom,
 			stripes, rules,
-			dot: style(".sidebar .tile.unread .title", "::before").content,
-			shadow: style(".sidebar .tile.unread").boxShadow,
-			reason: frame(style(".sidebar .tile .reason")),
+			dot: style(".sidebar .tile.unread:not(.yours) .title", "::before").content,
+			shadow: style(".sidebar .tile.unread:not(.yours)").boxShadow,
 			quote: frame(style(".msg.user blockquote")),
 			selected: outline(style(".suggest li.on")),
 			selectedShadow: style(".suggest li.on").boxShadow,
@@ -670,8 +696,8 @@ func TestNoAccentStripes(t *testing.T) {
 	if !strings.HasPrefix(got.Dot, `"●`) || got.Shadow != "none" {
 		t.Errorf("unread card: dot %q, shadow %q", got.Dot, got.Shadow)
 	}
-	if got.Reason != framed || got.Quote != framed {
-		t.Errorf("escalation reason %q and quote %q are not framed", got.Reason, got.Quote)
+	if got.Quote != framed {
+		t.Errorf("quote %q is not framed", got.Quote)
 	}
 	if math.Abs(got.Above-got.Below) > 0.5 {
 		t.Errorf("the quote has %.0f px above its text and %.0f px below", got.Above, got.Below)
@@ -882,18 +908,40 @@ func TestLocalImagesInChat(t *testing.T) {
 	}
 }
 
-func TestCardTokensLeaveOutCacheReads(t *testing.T) {
+// The card names only the session and its state; the tokens, cost, harness, model and last message are in the head.
+func TestHeadTokensLeaveOutCacheReads(t *testing.T) {
 	e := newEnv(t)
 	id := e.mustKK("new", "claude", "-m", "opus", "-C", e.work, "ask a subagent")
 	waitUsage(e, id, answerTokens+1100, opusAnswer+haikuAgent)
 	p := e.openPage(1600, 900)
-	sel := fmt.Sprintf(`document.querySelector('.sidebar .tile[data-chain=%q] .meta > span[title]')`, id)
-	p.until(sel)
-	var card struct{ Text, Title string }
-	p.eval(fmt.Sprintf(`(() => { const s = %s; return { text: s.textContent, title: s.title } })()`, sel), &card)
-	if card.Text != "1.2k tokens · <$0.01" {
-		t.Errorf("card: %q, want the tokens without the 990 cache reads", card.Text)
+	tile := fmt.Sprintf(`document.querySelector('.sidebar .tile[data-chain=%q]')`, id)
+	p.until(tile)
+	var lines []string
+	p.eval(tile+`.innerText.split("\n").filter(Boolean)`, &lines)
+	if len(lines) < 2 || lines[0] != "Title: ask a subagent" || lines[1] != "Your turn" || strings.Contains(strings.Join(lines, " "), "tokens") {
+		t.Errorf("card: %q, want the title and the state and no usage", lines)
 	}
+	p.until(tile + `.classList.contains("yours")`)
+	var dot bool
+	p.eval(`!!`+tile+`.querySelector(".state .dot") || getComputedStyle(`+tile+`.querySelector(".title"), "::before").content !== "none"`, &dot)
+	if dot {
+		t.Error("a blinking card also shows a dot by its state or its title")
+	}
+	p.shot("card")
+	p.openSession(id)
+	sel := fmt.Sprintf(`[...document.querySelectorAll('#panel-%s .conv-head .meta > span')].find((s) => s.textContent.includes("tokens"))`, id)
+	p.until(sel)
+	var head struct{ Text, Title, Meta string }
+	p.eval(fmt.Sprintf(`(() => { const s = %s; return { text: s.textContent, title: s.title, meta: s.parentElement.textContent } })()`, sel), &head)
+	if head.Text != "1.2k tokens · <$0.01" {
+		t.Errorf("head: %q, want the tokens without the 990 cache reads", head.Text)
+	}
+	for _, part := range []string{"Claude Code · opus", "Last "} {
+		if !strings.Contains(head.Meta, part) {
+			t.Errorf("head lacks %q: %q", part, head.Meta)
+		}
+	}
+	card := head
 	for _, line := range []string{"1,160 tokens without cache reads", "New input 1,010", "Cache writes 0", "Output 150", "Cache reads 990, the context read again on each request", "Cost <$0.01 at API list prices"} {
 		if !strings.Contains(card.Title, line) {
 			t.Errorf("tooltip lacks %q:\n%s", line, card.Title)
@@ -1373,18 +1421,14 @@ func TestStarredSessions(t *testing.T) {
 	p.call("Page.reload", nil)
 	shown(".sidebar", starred, queued)
 
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Sessions")`)
-	shown(".board", starred, queued)
-	p.tap(star(".board", queued))
-	shown(".board", starred)
+	p.tap(star(".sidebar", queued))
+	shown(".sidebar", starred)
 	if e.conv(queued).Starred {
-		t.Error("the board did not remove the star")
+		t.Error("the card did not remove the star")
 	}
-	p.click(`[...document.querySelectorAll(".sessions .filters button")].find((b) => b.textContent === "Clear")`)
-	shown(".board", starred, plain, queued)
-	p.shot("star sessions")
+	p.click(`[...document.querySelectorAll(".sidebar .filters button")].find((b) => b.textContent === "Clear")`)
+	shown(".sidebar", starred, plain, queued)
 
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Agents")`)
 	p.openSession(plain)
 	head := fmt.Sprintf(`document.querySelector("#panel-%s .conv-head .star")`, plain)
 	p.tap(head)
@@ -1468,6 +1512,8 @@ func TestSessionBadges(t *testing.T) {
 	e.mustKK("send", first, "/rename", "Billing export")
 	p.until(md + `.querySelector("p .session-ref").textContent === "Billing export"`)
 
+	// The cards are short enough for all eight to fit a tall window.
+	p.resize(1600, 500)
 	p.eval(`document.querySelector(".sidebar .groups").scrollTop = 1e6`, nil)
 	var hidden string
 	p.eval(`(() => {
@@ -1557,11 +1603,6 @@ func TestRenameInHeader(t *testing.T) {
 	e.waitFor("title saved on blur", id, func(c convView) bool { return c.Title == "Tasky refactor, part two" })
 	p.call("Page.reload", nil)
 	p.until(head + `?.textContent === "Tasky refactor, part two"`)
-
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Sessions")`)
-	p.until(fmt.Sprintf(`document.querySelector(".board .tile[data-chain='%s'] .title")?.textContent === "Tasky refactor, part two"`, id))
-	p.shot("title-renamed-board")
-	p.click(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === "Agents")`)
 
 	edit()
 	p.press("Backspace", 8, "")
@@ -1738,7 +1779,7 @@ func TestShownMessagesAppearAtOnce(t *testing.T) {
 	p.shownAtOnce("directory tab")
 
 	p.eval(`phase = "views"`, nil)
-	p.click(view("Sessions"))
+	p.click(view("Stats"))
 	sendAndWait("fourth")
 	p.eval(view("Agents")+".click()", nil)
 	p.until(answers + `?.length === 4`)
@@ -1907,12 +1948,38 @@ func TestMnemonicWithOptionWhileTyping(t *testing.T) {
 	e.waitFor("the message sent with Option", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: from option") })
 }
 
+// Esc leaves the reply box, so a digit pressed next opens its tab.
+func TestEscLeavesInputForDigits(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("idle", id, turnEnded)
+	p := e.openPage(1600, 900)
+	p.openSession(id)
+	area := `document.querySelector(".composer textarea")`
+	p.until(area)
+	press := func(key, code string, vk int) {
+		t.Helper()
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "rawKeyDown", "key": key, "code": code, "windowsVirtualKeyCode": vk})
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk})
+	}
+	on := func(name string) string {
+		return fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .tab.on")].some((t) => t.textContent.trim() === %q)`, name)
+	}
+	for _, s := range []struct{ digit, tab string }{{"2", "work"}, {"1", "All"}} {
+		p.eval(area+`.focus()`, nil)
+		press("Escape", "Escape", 27)
+		p.until(`document.activeElement === document.body`)
+		press(s.digit, "Digit"+s.digit, int(s.digit[0]))
+		p.until(on(s.tab))
+	}
+}
+
 const inApp = `window.webkit = { messageHandlers: { kk: { postMessage() {} } } }`
 
 func TestAppTakesTheBrowserSettings(t *testing.T) {
 	e := newEnv(t)
 	app := e.openPage(1600, 900, inApp)
-	app.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ app: "1" })); localStorage.setItem("kk.sort", "created"); window.loaded = 1`, nil)
+	app.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ app: "1" })); localStorage.setItem("kk.sample", "created"); window.loaded = 1`, nil)
 	time.Sleep(6 * time.Second)
 	if _, mine := e.request("GET", "/api/browser-settings", nil); string(mine) != "{}\n" {
 		t.Fatalf("the app sent its own settings: %s", mine)
@@ -1921,29 +1988,29 @@ func TestAppTakesTheBrowserSettings(t *testing.T) {
 	browser := e.openPage(1600, 900)
 	browser.click(`document.querySelector("nav.tabs .konduktor-toggle")`)
 	browser.until(`!document.querySelector(".side-panel").getClientRects().length`)
-	browser.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ browser: "2" })); localStorage.setItem("kk.sort", "title")`, nil)
+	browser.eval(`localStorage.setItem("kk.acknowledged", JSON.stringify({ browser: "2" })); localStorage.setItem("kk.sample", "title")`, nil)
 	browser.call("Page.reload", nil)
 
 	app.until(`window.loaded === undefined && document.querySelector("nav.tabs")`)
 	app.until(`!document.querySelector(".side-panel").getClientRects().length`)
 	var got struct{ Acknowledged, Sort, Taken string }
-	app.eval(`({ acknowledged: localStorage.getItem("kk.acknowledged"), sort: localStorage.getItem("kk.sort"), taken: localStorage.getItem("kk.fromBrowser") })`, &got)
+	app.eval(`({ acknowledged: localStorage.getItem("kk.acknowledged"), sort: localStorage.getItem("kk.sample"), taken: localStorage.getItem("kk.fromBrowser") })`, &got)
 	if got.Acknowledged != `{"app":"1","browser":"2"}` || got.Sort != "title" || got.Taken == "" {
 		t.Fatalf("the app after taking the browser's settings: %+v", got)
 	}
 
-	browser.eval(`localStorage.setItem("kk.sort", "state")`, nil)
+	browser.eval(`localStorage.setItem("kk.sample", "state")`, nil)
 	browser.call("Page.reload", nil)
 	time.Sleep(6 * time.Second)
 	app.call("Page.reload", nil)
 	app.until(`document.querySelector("nav.tabs") && performance.getEntriesByType("navigation")[0].type === "reload"`)
-	if app.eval(`localStorage.getItem("kk.sort")`, &got.Sort); got.Sort != "title" {
+	if app.eval(`localStorage.getItem("kk.sample")`, &got.Sort); got.Sort != "title" {
 		t.Fatalf("the app took the browser's settings a second time: sort %q", got.Sort)
 	}
 
 	fresh := e.openPage(1600, 900, inApp)
 	fresh.until(`!document.querySelector(".side-panel").getClientRects().length`)
-	if fresh.eval(`localStorage.getItem("kk.sort")`, &got.Sort); got.Sort != "state" {
+	if fresh.eval(`localStorage.getItem("kk.sample")`, &got.Sort); got.Sort != "state" {
 		t.Fatalf("a new app on its first load: sort %q", got.Sort)
 	}
 }
@@ -2212,6 +2279,32 @@ func TestReviewScreen(t *testing.T) {
 		t.Fatalf("the two sides: %+v", shape)
 	}
 	p.shot("review")
+	// What the editor brings along is there: the map of the file, the right-click menu, and the two versions in one
+	// column on demand.
+	var has struct{ Minimap, SideBySide, Workers bool }
+	p.eval(`({ minimap: !!document.querySelector(".review-editor .editor.modified .minimap canvas"), sideBySide: !!document.querySelector(".review-editor .monaco-diff-editor.side-by-side") })`, &has)
+	if !has.Minimap || !has.SideBySide {
+		t.Fatalf("the editor's own features: %+v", has)
+	}
+	var at struct{ X, Y float64 }
+	p.eval(`(() => { const r = document.querySelector(".review-editor .editor.modified .view-line").getBoundingClientRect(); return { x: r.x + 40, y: r.y + 8 } })()`, &at)
+	for _, kind := range []string{"mousePressed", "mouseReleased"} {
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "right", "buttons": 2, "clickCount": 1})
+	}
+	p.until(`[...document.querySelectorAll(".monaco-menu .action-label")].some((a) => a.textContent.includes("Command Palette"))`)
+	p.shot("review-menu")
+	var round string
+	p.eval(`getComputedStyle(document.querySelector(".monaco-menu")).borderRadius`, &round)
+	var solid bool
+	p.eval(`(() => { const m = getComputedStyle(document.querySelector(".monaco-menu-container")).backgroundColor.match(/[\d.]+/g); return m.length < 4 || Number(m[3]) === 1; })()`, &solid)
+	if round != "0px" || !solid {
+		t.Fatalf("the editor's menu: corners %s, solid background %v", round, solid)
+	}
+	p.press("Escape", 27, "")
+	p.click(`document.querySelector(".review-head button[aria-label='Inline']")`)
+	p.until(`!document.querySelector(".review-editor .monaco-diff-editor.side-by-side") && document.querySelector(".review-head button[aria-label='Inline']").classList.contains("on")`)
+	p.click(`document.querySelector(".review-head button[aria-label='Inline']")`)
+	p.until(`document.querySelector(".review-editor .monaco-diff-editor.side-by-side")`)
 	// An unchanged file opens too, and a folder opens on a click.
 	p.click(`[...document.querySelectorAll(".review-tree .folder")].find((li) => li.textContent === "auth")`)
 	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent === "login.ts")`)
@@ -2336,7 +2429,7 @@ func TestSessionHeadGroupsRows(t *testing.T) {
 	p := e.openPage(1400, 800)
 	id := e.mustKK("new", "claude", "-C", e.work, "hello")
 	p.openSession(id)
-	p.until(`[...document.querySelectorAll(".conv-head .actions button")].some((b) => b.textContent.includes("Close"))`)
+	p.until(`document.querySelector(".conv-head button[aria-label='Close']")`)
 	var rows []struct {
 		Left, Top float64
 		Labels    []string
@@ -2347,19 +2440,29 @@ func TestSessionHeadGroupsRows(t *testing.T) {
 		return { left: r.left, top: tops.size === 1 ? r.top : -1, labels: [...g.querySelectorAll("button")].map((b) => b.textContent.trim()) };
 	})`, &rows)
 	p.shot("session-head")
-	if len(rows) != 3 {
-		t.Fatalf("want views, controls and panel in three rows, got %+v", rows)
+	if len(rows) != 2 {
+		t.Fatalf("want views and controls in two rows, got %+v", rows)
 	}
 	for i, r := range rows {
 		if r.Top < 0 || r.Left != rows[0].Left || (i > 0 && r.Top <= rows[i-1].Top) {
 			t.Fatalf("rows are not stacked and aligned to the left: %+v", rows)
 		}
 	}
-	var red bool
-	p.eval(`(() => { const b = [...document.querySelectorAll(".conv-head .actions button")].find((b) => b.textContent.includes("Close")); return getComputedStyle(b).color !== getComputedStyle(b.previousElementSibling || document.body).color })()`, &red)
-	if !red {
-		t.Fatal("Close is not red")
+	// Hide and close sit at the top right like a window's buttons, and one click on close closes the session.
+	var corner struct {
+		Labels      []string
+		Right, Head float64
+		Top, Title  float64
 	}
+	p.eval(`(() => {
+		const head = document.querySelector(".conv-head"), bs = [...head.querySelectorAll(".head-window")], last = bs.at(-1).getBoundingClientRect();
+		return { labels: bs.map((b) => b.ariaLabel), right: last.right, head: head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight), top: last.top, title: head.querySelector("h1").getBoundingClientRect().bottom };
+	})()`, &corner)
+	if !slices.Equal(corner.Labels, []string{"Hide", "Close"}) || corner.Head-corner.Right > 6 || corner.Top > corner.Title {
+		t.Fatalf("hide and close are not at the top right: %+v", corner)
+	}
+	p.click(`document.querySelector(".conv-head button[aria-label='Close']")`)
+	e.waitFor("the session closed", id, func(c convView) bool { return c.Closed })
 }
 
 func TestReviewChangesOneByOne(t *testing.T) {
