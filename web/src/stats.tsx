@@ -213,8 +213,8 @@ function Lines({ titles, labels, lines, format }: { titles: string[]; labels: st
   }, []);
   const n = titles.length;
   const top = niceMax(Math.max(0, ...lines.flatMap((l) => l.values)));
-  // A label such as "Dec 2026" takes about 80 pixels.
-  const every = Math.ceil(n / Math.max(2, Math.floor(width / 80)));
+  // A label takes about 7 pixels a letter and keeps 30 pixels to the next.
+  const every = Math.ceil(n / Math.max(2, Math.floor(width / (Math.max(...labels.map((l) => l.length)) * 7 + 30))));
   const point = (v: number, i: number) => `${n === 1 ? i : i + 0.5},${top - v}`;
   const shown = at < 0 ? [] : lines.filter((l) => l.values[at] > 0 && (!focus || l.key === focus)).sort((a, b) => b.values[at] - a.values[at]);
   const hover = at < 0 ? "" : `${titles[at]}: ${shown.map((l) => `${l.label} ${format(l.values[at])}`).join(" · ") || "none"}`;
@@ -231,7 +231,7 @@ function Lines({ titles, labels, lines, format }: { titles: string[]; labels: st
             <span key={v}>{format(v)}</span>
           ))}
         </div>
-        <div class={focus ? "chart-plot chart-lines focus" : "chart-plot chart-lines"} ref={plot} onPointerMove={pick} onClick={pick}>
+        <div class={`chart-plot chart-lines${focus ? " focus" : ""}${n > width / 4 ? " dense" : ""}`} ref={plot} onPointerMove={pick} onClick={pick}>
           <i class="chart-grid" style={{ bottom: "50%" }} />
           {at >= 0 && <i class="chart-guide" style={{ left: `${((at + 0.5) / n) * 100}%` }} />}
           <svg viewBox={`0 0 ${n} ${top}`} preserveAspectRatio="none">
@@ -280,32 +280,9 @@ function Section({ title, note, wide, children }: { title: string; note?: string
 
 type Person = { name: string; me?: boolean; bot?: boolean; days: Record<string, [number, number, number]> };
 type Repo = { git: boolean; branch: string; ready: boolean; people: Person[] };
-type Unit = "day" | "week" | "month" | "quarter";
-
-const LINE_STYLES = ["l1", "l1 d1", "l1 d2", "l1 d3", "l2", "l2 d1", "l2 d2", "l2 d3", "l3", "l3 d1"];
+// lineStyle gives the people in a fixed order a colour each, then the same colours dashed, so a person keeps theirs in every range.
+const lineStyle = (i: number) => `l${i % 8}${i >= 8 ? ` d${1 + (Math.floor(i / 8) - 1) % 3}` : ""}`;
 const parseDay = (key: string) => new Date(+key.slice(0, 4), +key.slice(5, 7) - 1, +key.slice(8, 10));
-// unitFor picks buckets that keep between about 5 and 40 points on the line.
-const unitFor = (days: number): Unit => (days <= 14 ? "day" : days <= 183 ? "week" : days <= 1100 ? "month" : "quarter");
-
-function bucketOf(d: Date, unit: Unit) {
-  if (unit === "day") return d;
-  if (unit === "week") return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
-  return new Date(d.getFullYear(), unit === "month" ? d.getMonth() : d.getMonth() - (d.getMonth() % 3), 1);
-}
-
-function nextBucket(d: Date, unit: Unit) {
-  if (unit === "day" || unit === "week") return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (unit === "day" ? 1 : 7));
-  return new Date(d.getFullYear(), d.getMonth() + (unit === "month" ? 1 : 3), 1);
-}
-
-function bucketNames(d: Date, unit: Unit) {
-  const m = months[d.getMonth()];
-  if (unit === "day") return { label: `${d.getDate()} ${m}`, title: `${d.getDate()} ${m} ${d.getFullYear()}` };
-  if (unit === "week") return { label: `${d.getDate()} ${m}`, title: `Week of ${d.getDate()} ${m} ${d.getFullYear()}` };
-  if (unit === "month") return { label: `${m} ${d.getFullYear()}`, title: `${m} ${d.getFullYear()}` };
-  const q = `Q${d.getMonth() / 3 + 1} ${d.getFullYear()}`;
-  return { label: q, title: q };
-}
 
 function Contributors({ repo, since }: { repo: Repo | null; since: string }) {
   if (!repo?.git) return null;
@@ -334,27 +311,32 @@ function Contributors({ repo, since }: { repo: Repo | null; since: string }) {
 
   const first = since || people.flatMap((p) => p.days.map(([k]) => k)).reduce((a, b) => (b < a ? b : a), day(new Date()));
   const today = new Date();
-  const unit = unitFor(Math.round((today.getTime() - parseDay(first).getTime()) / 86400000) + 1);
-  const buckets: Date[] = [];
-  for (let d = bucketOf(parseDay(first), unit); d <= today; d = nextBucket(d, unit)) buckets.push(d);
-  const index = new Map(buckets.map((d, i) => [day(d), i]));
+  const days: string[] = [];
+  for (let d = parseDay(first); d <= today; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) days.push(day(d));
+  const index = new Map(days.map((k, i) => [k, i]));
+  const order = repo.people
+    .filter((p) => !p.bot && !p.me)
+    .map((p) => ({ name: p.name, commits: sum(Object.values(p.days).map((c) => c[0])) }))
+    .sort((a, b) => b.commits - a.commits || a.name.localeCompare(b.name))
+    .map((p) => p.name);
   const byCommits = ranked((p) => p.commits);
-  const others = byCommits.top.filter((p) => !p.me);
   const lines: Line[] = byCommits.top.map((p) => {
-    const values = buckets.map(() => 0);
-    for (const [k, c] of Object.entries(p.all)) {
-      const i = index.get(day(bucketOf(parseDay(k), unit)));
+    const values = days.map(() => 0);
+    for (const [k, c] of p.days) {
+      const i = index.get(k);
       if (i !== undefined) values[i] += c[0];
     }
     const rank = p.me && byCommits.rank > 10 ? `#${byCommits.rank} ` : "";
-    return { key: p.name, label: rank + name(p), values, cls: p.me ? "me" : LINE_STYLES[others.indexOf(p)] };
+    return { key: p.name, label: rank + name(p), values, cls: p.me ? "me" : lineStyle(order.indexOf(p.name)) };
   });
   lines.sort((a, b) => +(a.cls === "me") - +(b.cls === "me"));
+  const year = days.length > 300;
+  const titles = days.map((k) => `${dayLabel(k)} ${k.slice(0, 4)}`);
 
   const byLines = ranked((p) => p.added + p.deleted);
   const changes: Series[] = [
     { key: "added", label: "Added", cls: "s0" },
-    { key: "deleted", label: "Deleted", cls: "s2" },
+    { key: "deleted", label: "Deleted", cls: "s1" },
   ];
   const bars: Bar[] = byLines.top.map((p, i) => ({
     label: (p.me && byLines.rank > 10 ? `#${byLines.rank} ` : "") + name(p),
@@ -367,8 +349,8 @@ function Contributors({ repo, since }: { repo: Repo | null; since: string }) {
   return (
     <>
       {since !== day(today) && (
-        <Section wide title="Commits by person over time" note={`Commits${branch} per ${unit}, without merges. Top 10 by commits, bots left out; your rank shows when you are not in it.`}>
-          {byCommits.top.length ? <Lines titles={buckets.map((d) => bucketNames(d, unit).title)} labels={buckets.map((d) => bucketNames(d, unit).label)} lines={lines} format={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))} /> : <p class="muted">No commits in this period.</p>}
+        <Section wide title="Commits by person over time" note={`Commits${branch} per day, without merges. Top 10 by commits, bots left out; your rank shows when you are not in it.`}>
+          {byCommits.top.length ? <Lines titles={titles} labels={year ? titles : days.map(dayLabel)} lines={lines} format={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))} /> : <p class="muted">No commits in this period.</p>}
         </Section>
       )}
       <Section wide title="Lines changed by person" note="Leaves out merge commits, bots, lock files, generated files and snapshots.">
