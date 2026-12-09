@@ -2558,7 +2558,7 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	p.tap(`document.querySelector(".review-zone button[aria-label='Send feedback']")`)
 	p.until(`document.querySelector(".review-thread .said.review.fresh") && document.querySelector(".review-threads li.fresh") && document.querySelector(".review-changes li.feedback.fresh")`)
 	threads := e.threads(id)
-	if len(threads) != 1 || threads[0].Change == "" || threads[0].Line != 62 || !strings.HasPrefix(threads[0].Quote, "const last = \"a very long line") {
+	if len(threads) != 1 || threads[0].Change == "" || threads[0].Line != 62 || !strings.HasPrefix(string(threads[0].Quote), "const last = \"a very long line") {
 		t.Fatalf("the feedback thread: %+v", threads)
 	}
 	p.shot("review-changes")

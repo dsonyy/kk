@@ -429,7 +429,7 @@ func runCLI(cmd string, args []string) error {
 				}
 				fmt.Printf("[%s] %s line %d, %s version, %s\n", t.ID, t.Path, t.Line, t.Side, state)
 				for _, m := range t.Messages {
-					fmt.Printf("  %s: %s\n", m.From, strings.ReplaceAll(m.Text, "\n", "\n    "))
+					fmt.Printf("  %s: %s\n", m.From, strings.ReplaceAll(string(m.Text), "\n", "\n    "))
 				}
 			}
 			return nil

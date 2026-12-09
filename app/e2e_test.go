@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"go.yaml.in/yaml/v3"
 )
 
 var kkBin, fakeBin string
@@ -1845,7 +1846,7 @@ func TestReviewComments(t *testing.T) {
 	var first ReviewThread
 	json.Unmarshal([]byte(body), &first)
 	list := wait("the review agent's answer", func(list []ReviewThread) bool { return len(list) == 1 && len(list[0].Messages) == 2 })
-	if m := list[0].Messages; m[0].From != fromUser || m[0].Text != "Why not stream this?" || m[1].From != fromReview || m[1].Text != "answer 1 to "+first.ID {
+	if m := list[0].Messages; m[0].From != fromUser || m[0].Text != "Why not stream this?" || m[1].From != fromReview || string(m[1].Text) != "answer 1 to "+first.ID {
 		t.Fatalf("the thread: %+v", list[0])
 	}
 	agents := e.reviewAgents(id)
@@ -1871,7 +1872,7 @@ func TestReviewComments(t *testing.T) {
 		t.Fatalf("follow-up: %d %s", code, body)
 	}
 	list = wait("both answers", func(list []ReviewThread) bool { return len(list) == 2 && len(list[0].Messages) == 4 && len(list[1].Messages) == 2 })
-	if list[0].Messages[3].Text != "answer 2 to "+first.ID || len(e.reviewAgents(id)) != 1 {
+	if string(list[0].Messages[3].Text) != "answer 2 to "+first.ID || len(e.reviewAgents(id)) != 1 {
 		t.Fatalf("after a follow-up: %+v, %d review agents", list[0], len(e.reviewAgents(id)))
 	}
 	if c := e.conv(id); c.ReviewOpen != 2 {
@@ -1946,6 +1947,65 @@ func TestReviewComments(t *testing.T) {
 	}
 	if a := e.reviewAgents(other); len(a) != 1 || a[0].Harness != "codex" || a[0].Model != "gpt-test" {
 		t.Fatalf("the review agent after the setting changed: %+v", a)
+	}
+}
+
+// A selection of several lines that starts with a space or a tab is a text that yaml.Marshal writes in a form its own
+// reader cannot read back. The comments written so are read as they were, and the next ones are written so they read back.
+func TestReviewCommentsThatStartWithASpace(t *testing.T) {
+	e := newEnv(t)
+	for _, args := range [][]string{{"init", "-q", "-b", "trunk"}, {"-c", "user.name=kk", "-c", "user.email=kk@example.com", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", append([]string{"-C", e.work}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	id := e.mustKK("new", "claude", "-C", e.work, "Export invoices")
+	e.waitFor("answer", id, turnEnded)
+	at := time.Date(2026, 12, 9, 13, 0, 0, 0, time.UTC)
+	quote := yamlText(" <>\n      {open && (\n  rows={[\n    { id: \"all\", label: \"All\" },\n  ]}")
+	old := []ReviewThread{
+		{ID: "t1", Path: "src/table.tsx", Side: "new", Line: 4, End: 8, Quote: quote, Compare: "all", Change: "c1", Messages: []ReviewMessage{{fromUser, "Why here?", at}, {fromReview, "  indented: |4-\n first\n  second", at}}},
+		{ID: "t2", Path: "src/table.tsx", Side: "old", Line: 1, End: 1, Quote: "  both\n  lines", Messages: []ReviewMessage{{fromUser, "And this?", at}}},
+		{ID: "t3", Path: "app/main.go", Side: "new", Line: 7, End: 9, Quote: "\tif err != nil {\n\t\treturn err\n\t}", Messages: []ReviewMessage{{fromUser, "Wrap it?", at}}},
+	}
+	// As kk wrote them before yamlText, with the texts as plain strings.
+	var before []map[string]any
+	for _, t := range old {
+		var said []map[string]any
+		for _, m := range t.Messages {
+			said = append(said, map[string]any{"from": m.From, "text": string(m.Text), "time": m.Time})
+		}
+		before = append(before, map[string]any{"id": t.ID, "path": t.Path, "side": t.Side, "line": t.Line, "end": t.End, "quote": string(t.Quote), "change": t.Change, "messages": said})
+	}
+	data, _ := yaml.Marshal(map[string]any{"threads": before, "approved": []string{"c1"}})
+	if yaml.Unmarshal(data, &struct{ Threads []ReviewThread }{}) == nil {
+		t.Fatalf("yaml.Marshal writes these comments in a form it reads back:\n%s", data)
+	}
+	e.stop()
+	os.MkdirAll(filepath.Join(e.home, "reviews"), 0o700)
+	os.WriteFile(filepath.Join(e.home, "reviews", id+".yaml"), data, 0o600)
+	e.start()
+	same := func(list []ReviewThread, want []ReviewThread) bool {
+		return len(list) == len(want) && slices.EqualFunc(list, want, func(a, b ReviewThread) bool {
+			return a.ID == b.ID && a.Quote == b.Quote && a.Line == b.Line && slices.EqualFunc(a.Messages, b.Messages, func(x, y ReviewMessage) bool { return x.Text == y.Text && x.Time.Equal(y.Time) })
+		})
+	}
+	if list := e.threads(id); !same(list, old) {
+		t.Fatalf("the comments written before: %+v", list)
+	}
+	comment := map[string]any{"path": "src/table.tsx", "side": "new", "line": 9, "end": 10, "quote": "\tx\n y", "compare": "all", "text": "a\n b"}
+	if code, body := e.post("/api/conversations/"+id+"/review/threads", comment); code != 200 {
+		t.Fatalf("a new comment: %d %s", code, body)
+	}
+	e.stop()
+	data, _ = os.ReadFile(filepath.Join(e.home, "reviews", id+".yaml"))
+	var file struct{ Threads []ReviewThread }
+	if err := yaml.Unmarshal(data, &file); err != nil || !same(file.Threads[:3], old) || file.Threads[3].Quote != "\tx\n y" || file.Threads[3].Messages[0].Text != "a\n b" {
+		t.Fatalf("the file as written: %v\n%s", err, data)
+	}
+	e.start()
+	if list := e.threads(id); len(list) != 4 || !same(list[:3], old) || list[3].Quote != "\tx\n y" {
+		t.Fatalf("after a restart: %+v", list)
 	}
 }
 
