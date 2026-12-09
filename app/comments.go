@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +21,7 @@ import (
 // session's ("session").
 type ReviewMessage struct {
 	From string    `yaml:"from" json:"from"`
-	Text string    `yaml:"text" json:"text"`
+	Text yamlText  `yaml:"text" json:"text"`
 	Time time.Time `yaml:"time" json:"time"`
 }
 
@@ -32,12 +34,24 @@ type ReviewThread struct {
 	Line int    `yaml:"line" json:"line"`
 	End  int    `yaml:"end" json:"end"`
 	// Quote is the text the user selected, by which the place is found again once the file changed.
-	Quote   string `yaml:"quote,omitempty" json:"quote"`
-	Compare string `yaml:"compare,omitempty" json:"compare"`
+	Quote   yamlText `yaml:"quote,omitempty" json:"quote"`
+	Compare string   `yaml:"compare,omitempty" json:"compare"`
 	// Change is the change of the review this thread is feedback on, when it is.
 	Change   string          `yaml:"change,omitempty" json:"change,omitempty"`
 	Resolved bool            `yaml:"resolved,omitempty" json:"resolved"`
 	Messages []ReviewMessage `yaml:"messages" json:"messages"`
+}
+
+// yamlText is a text that yaml writes in double quotes when it spans lines and starts with a space, a tab or a line
+// break. yaml.Marshal writes such a text as a block, which in an item of a list its own reader cannot read back (see
+// fixIndicators).
+type yamlText string
+
+func (t yamlText) MarshalYAML() (any, error) {
+	if !strings.Contains(string(t), "\n") || !strings.ContainsAny(string(t[:1]), " \t\n") {
+		return string(t), nil
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Style: yaml.DoubleQuotedStyle, Value: string(t)}, nil
 }
 
 const (
@@ -76,12 +90,43 @@ func (rv *reviews) load(id string) []ReviewThread {
 		Threads  []ReviewThread `yaml:"threads"`
 		Approved []string       `yaml:"approved"`
 	}
-	if data, err := os.ReadFile(filepath.Join(rv.dir, id+".yaml")); err == nil && yaml.Unmarshal(data, &file) != nil {
+	if data, err := os.ReadFile(filepath.Join(rv.dir, id+".yaml")); err == nil && yaml.Unmarshal(fixIndicators(data), &file) != nil {
 		log.Printf("reviews of %s cannot be read", id)
 		rv.broken[id] = true
 	}
 	rv.threads[id], rv.approved[id] = file.Threads, file.Approved
 	return file.Threads
+}
+
+// blockHeader is a line that starts a block of text, with the column of its key in group 1 and its indentation
+// indicator, if any, in group 2.
+var blockHeader = regexp.MustCompile(`^( *(?:- )?)[^ #][^:]*: [|>]([1-9]?)[+-]?$`)
+
+// fixIndicators makes the comments readable that kk wrote before yamlText. Every text block of them is in an item of a
+// list, where yaml.Marshal wrote the text two columns right of the key. A text that starts with a space got the
+// indentation indicator 4, which the reader counts from the key, so it found no text or lost its leading spaces. A text
+// that starts with a tab got none, and the reader takes the tab for indentation.
+func fixIndicators(data []byte) []byte {
+	lines := strings.Split(string(data), "\n")
+	for i := 0; i < len(lines); i++ {
+		m := blockHeader.FindStringSubmatchIndex(lines[i])
+		if m == nil {
+			continue
+		}
+		key := m[3] - m[2]
+		if m[5] > m[4] {
+			lines[i] = lines[i][:m[4]] + "2" + lines[i][m[5]:]
+		} else if i+1 < len(lines) {
+			text := strings.TrimLeft(lines[i+1], " ")
+			if at := len(lines[i+1]) - len(text); at > key && strings.HasPrefix(text, "\t") {
+				lines[i] = lines[i][:m[4]] + strconv.Itoa(at-key) + lines[i][m[4]:]
+			}
+		}
+		for i+1 < len(lines) && (strings.TrimSpace(lines[i+1]) == "" || len(lines[i+1])-len(strings.TrimLeft(lines[i+1], " ")) > key) {
+			i++
+		}
+	}
+	return []byte(strings.Join(lines, "\n"))
 }
 
 // save writes the threads and the approved changes of a session. The caller holds mu.
@@ -169,7 +214,7 @@ func (rv *reviews) say(id, thread, from, text string) (ReviewThread, error) {
 		if i < 0 {
 			return nil, fail(404, "no comment %s in the review of %s", thread, id)
 		}
-		list[i].Messages = append(slices.Clone(list[i].Messages), ReviewMessage{from, text, time.Now()})
+		list[i].Messages = append(slices.Clone(list[i].Messages), ReviewMessage{from, yamlText(text), time.Now()})
 		out = list[i]
 		return list, nil
 	})
@@ -369,7 +414,7 @@ func (s *Server) commentText(t ReviewThread, text string, first bool) string {
 		side := map[string]string{"old": "the old version", "new": "the new version"}[t.Side]
 		fmt.Fprintf(&b, "[review comment %s] %s, %s of %s\n", t.ID, t.Path, lines, side)
 		if t.Quote != "" {
-			fmt.Fprintf(&b, "\nThe user selected:\n\n%s\n", "> "+strings.ReplaceAll(strings.TrimRight(t.Quote, "\n"), "\n", "\n> "))
+			fmt.Fprintf(&b, "\nThe user selected:\n\n%s\n", "> "+strings.ReplaceAll(strings.TrimRight(string(t.Quote), "\n"), "\n", "\n> "))
 		}
 		if t.Change != "" {
 			fmt.Fprintf(&b, "\nThis is the user's feedback on that whole change:\n\n%s\n", text)
@@ -430,9 +475,9 @@ func (s *Server) handleComment(r *http.Request) (any, error) {
 	if _, err := repoRoot(c); err != nil {
 		return nil, err
 	}
-	t := ReviewThread{ID: newID(), Path: in.Path, Side: in.Side, Line: in.Line, End: max(in.Line, in.End), Compare: in.Compare, Change: in.Change, Messages: []ReviewMessage{{fromUser, text, time.Now()}}}
+	t := ReviewThread{ID: newID(), Path: in.Path, Side: in.Side, Line: in.Line, End: max(in.Line, in.End), Compare: in.Compare, Change: in.Change, Messages: []ReviewMessage{{fromUser, yamlText(text), time.Now()}}}
 	if t.Quote = in.Quote; len(t.Quote) > quoteMax {
-		t.Quote = strings.ToValidUTF8(t.Quote[:quoteMax], "")
+		t.Quote = yamlText(strings.ToValidUTF8(string(t.Quote[:quoteMax]), ""))
 	}
 	if err := s.reviews.change(c.ID, func(list []ReviewThread) ([]ReviewThread, error) { return append(list, t), nil }); err != nil {
 		return nil, err
@@ -481,7 +526,7 @@ func (s *Server) handleThreadMessage(r *http.Request) (any, error) {
 	if !slices.ContainsFunc(t.Messages, func(m ReviewMessage) bool { return m.From != fromUser }) {
 		var said []string
 		for _, m := range t.Messages {
-			said = append(said, m.Text)
+			said = append(said, string(m.Text))
 		}
 		return s.told(t, s.tellReviewAgent(c, s.commentText(t, strings.Join(said, "\n\n"), true))), nil
 	}
