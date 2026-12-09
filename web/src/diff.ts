@@ -140,6 +140,8 @@ export type Diff = {
   // element sits at the end of the selection while there is one.
   onPick: (el: HTMLElement, picked: (p?: Picked) => void) => void;
   reveal: (side: Side, line: number) => void;
+  // mark frames the lines of the change the user is on, on each side that has lines of it.
+  mark: (ranges: { side: Side; line: number; end: number }[]) => void;
   // wrap breaks long lines at the edge of each side instead of scrolling them.
   wrap: (on: boolean) => void;
   // inline shows the two versions in one column, the old lines above the new ones.
@@ -240,7 +242,24 @@ export function mount(el: HTMLElement): Diff {
     }
   };
   let unpick = () => {};
+  const marks: Record<Side, string[]> = { old: [], new: [] };
   let settle = { dispose: () => {} };
+  // hold puts the view on a place and keeps it there while a file just shown settles: its differences may still be
+  // computed, they move its lines, and the editor lines the two sides up a frame later. So the place is put now, after
+  // the next frames, and once more when the differences are there. A newer place takes over from an older one.
+  const hold = (put: () => void) => {
+    settle.dispose();
+    let live = true;
+    const later = () => requestAnimationFrame(() => requestAnimationFrame(() => live && put()));
+    put();
+    later();
+    const wait = editor.onDidUpdateDiff(() => {
+      wait.dispose();
+      later();
+    });
+    const giveUp = setTimeout(() => wait.dispose(), 2000);
+    settle = { dispose: () => ((live = false), wait.dispose(), clearTimeout(giveUp)) };
+  };
   const drop = () => {
     settle.dispose();
     zones([]);
@@ -289,7 +308,24 @@ export function mount(el: HTMLElement): Diff {
       }
     },
     reveal(side, line) {
-      sides[side].revealLineInCenter(Math.max(1, line));
+      hold(() => sides[side].revealLineInCenter(Math.max(1, line)));
+    },
+    mark(ranges) {
+      for (const side of ["old", "new"] as const) {
+        const model = sides[side].getModel();
+        const lines = ranges.filter((r) => r.side === side).flatMap((r) => {
+          const out = [];
+          for (let n = r.line; n <= Math.min(r.end, model?.getLineCount() ?? 0); n++) {
+            const edge = `${n === r.line ? " review-current-first" : ""}${n === r.end ? " review-current-last" : ""}`;
+            out.push({
+              range: new monaco.Range(n, 1, n, 1),
+              options: { isWholeLine: true, className: `review-current${edge}`, marginClassName: `review-current-margin${edge}`, overviewRuler: { color: color("--text-strong"), position: monaco.editor.OverviewRulerLane.Full }, minimap: { color: color("--text-strong"), position: monaco.editor.MinimapPosition.Gutter } },
+            });
+          }
+          return out;
+        });
+        marks[side] = sides[side].deltaDecorations(marks[side], lines);
+      }
     },
     wrap(on) {
       editor.updateOptions({ diffWordWrap: on ? "on" : "off", wordWrap: on ? "on" : "off" });
@@ -313,16 +349,7 @@ export function mount(el: HTMLElement): Diff {
         sides.new.setScrollTop(sides.new.getTopForLineNumber(at.line) + at.past);
         sides.new.setScrollLeft(at.left);
       };
-      // The differences of a file just shown may still be computed. They move its lines, and the editor lines the two
-      // sides up a frame later, so the place is put now, after the next frames, and again once the differences are there.
-      settle.dispose();
-      let live = true;
-      const later = () => requestAnimationFrame(() => requestAnimationFrame(() => live && put()));
-      put();
-      later();
-      const wait = editor.onDidUpdateDiff(later);
-      const giveUp = setTimeout(() => wait.dispose(), 2000);
-      settle = { dispose: () => ((live = false), wait.dispose(), clearTimeout(giveUp)) };
+      hold(put);
     },
     dispose() {
       drop();

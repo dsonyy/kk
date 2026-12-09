@@ -241,6 +241,11 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
         ...(draft && draft.path === path ? [{ key: "draft", side: draft.side, line: draft.end, el: host("draft") }] : []),
       ]
     : [];
+  const changes = tree?.changes ?? [];
+  const cur = changes.length ? changes[Math.min(at, changes.length - 1)] : undefined;
+  // The change the arrows are on stays in sight in the list of changes too.
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => list.current?.querySelector("li.on")?.scrollIntoView({ block: "nearest" }), [cur?.id]);
   const shown = useRef<Sides | undefined>(undefined);
   // The comparison and file the editor shows, under which the place in it is kept.
   const shownAs = useRef("");
@@ -262,9 +267,19 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
         fresh = true;
       }
       editor.current!.zones(placed);
+      // The change the arrows are on is framed, on each side that has lines of it.
+      editor.current!.mark(
+        cur && cur.path === path
+          ? [
+              ...(cur.old_count > 0 ? [{ side: "old" as const, line: cur.old_line, end: cur.old_line + cur.old_count - 1 }] : []),
+              ...(cur.new_count > 0 ? [{ side: "new" as const, line: cur.new_line, end: cur.new_line + cur.new_count - 1 }] : []),
+            ]
+          : [],
+      );
       // The file opens where the user left it, also when its content has changed since. The threads are in place by
       // then, because they take room above that place.
-      const was = fresh && mem.views.get(shownAs.current);
+      // A jump to a line of the file wins over where the user was in it.
+      const was = fresh && !(jump && jump.path === path) && mem.views.get(shownAs.current);
       if (was) editor.current!.restore(was);
       if (jump && jump.path === path) {
         editor.current!.reveal(jump.side, jump.thread ? lineOf(jump.thread, jump.side === "old" ? file.old : file.new) : jump.line);
@@ -285,7 +300,7 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
     return () => {
       stale = true;
     };
-  }, [file, placed.map((z) => `${z.key} ${z.side} ${z.line}`).join(), jump]);
+  }, [file, placed.map((z) => `${z.key} ${z.side} ${z.line}`).join(), jump, cur?.id, cur?.old_line, cur?.new_line]);
   useEffect(
     () => () => {
       keep();
@@ -330,8 +345,6 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
     setJump({ path: t.path, side: t.side, line: t.line, thread: t });
   };
 
-  const changes = tree?.changes ?? [];
-  const cur = changes.length ? changes[Math.min(at, changes.length - 1)] : undefined;
   const feedback = new Map(threads.filter((t) => t.change).map((t) => [t.change!, t]));
   const good = changes.filter((ch) => approved.includes(ch.id)).length;
   const goTo = (i: number) => {
@@ -442,7 +455,7 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
                     {good} of {changes.length} approved
                   </span>
                 </h2>
-                <ul class="review-changes">
+                <ul class="review-changes" ref={list}>
                   {changes.map((ch, i) => (
                     <li
                       key={ch.id + i}

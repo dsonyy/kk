@@ -781,3 +781,9 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .review-head button.on { background: var(--surface-2); border-color: var(--text-strong); color: var(--text-strong); }
 .review-thread .said.fresh, .review-threads li.fresh, .review-changes li.fresh { outline: 1px solid transparent; outline-offset: -1px; --turn-spread: 0px; animation: turn 2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .review-thread .said.fresh, .review-threads li.fresh, .review-changes li.fresh { animation: none; outline-color: var(--text-strong); background-color: var(--turn-bg); } }
+.review-editor :is(.review-current, .review-current-margin) { box-sizing: border-box; z-index: 3; pointer-events: none; }
+.review-editor .review-current { border-right: 1px solid var(--text-strong); }
+.review-editor .review-current-margin { border-left: 1px solid var(--text-strong); }
+.review-editor .review-current-first { border-top: 1px solid var(--text-strong); }
+.review-editor .review-current-last { border-bottom: 1px solid var(--text-strong); }
+.review-changes li.on { outline: 1px solid var(--text-strong); outline-offset: -1px; }
