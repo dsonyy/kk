@@ -24,6 +24,10 @@ type PullRequest struct {
 	State  string `yaml:"state,omitempty" json:"state"`
 	Branch string `yaml:"branch,omitempty" json:"branch,omitempty"`
 	Base   string `yaml:"base,omitempty" json:"base,omitempty"`
+	// HeadOid and BaseOid are the commits GitHub names as the pull request's last one and as the one of its base, by
+	// which its changes are found once its branch is gone.
+	HeadOid string `yaml:"head_oid,omitempty" json:"-"`
+	BaseOid string `yaml:"base_oid,omitempty" json:"-"`
 	// Mention marks a pull request the agent named or looked at without changing it.
 	Mention bool `yaml:"mention,omitempty" json:"mention"`
 	// Reported marks a pull request the agent told kk about with kk pr. What kk reads elsewhere leaves it as the agent said.
@@ -134,7 +138,7 @@ func (c *Conversation) addPR(p PullRequest) bool {
 		p.Mention = old.Mention && p.Mention
 	}
 	if p.State == "" {
-		p.Title, p.State, p.Branch, p.Base = old.Title, old.State, old.Branch, old.Base
+		p.Title, p.State, p.Branch, p.Base, p.HeadOid, p.BaseOid = old.Title, old.State, old.Branch, old.Base, old.HeadOid, old.BaseOid
 	}
 	if p == old {
 		return false
@@ -145,7 +149,7 @@ func (c *Conversation) addPR(p PullRequest) bool {
 	return true
 }
 
-const ghFields = "number,title,url,state,isDraft,headRefName,baseRefName"
+const ghFields = "number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,baseRefOid"
 
 type ghPull struct {
 	Number  int    `json:"number"`
@@ -155,6 +159,8 @@ type ghPull struct {
 	IsDraft bool   `json:"isDraft"`
 	Head    string `json:"headRefName"`
 	Base    string `json:"baseRefName"`
+	HeadOid string `json:"headRefOid"`
+	BaseOid string `json:"baseRefOid"`
 }
 
 func (g ghPull) pr(mention bool) (PullRequest, bool) {
@@ -163,6 +169,7 @@ func (g ghPull) pr(mention bool) (PullRequest, bool) {
 		return p, false
 	}
 	p.Title, p.State, p.Branch, p.Base, p.Mention = g.Title, strings.ToLower(g.State), g.Head, g.Base, mention
+	p.HeadOid, p.BaseOid = g.HeadOid, g.BaseOid
 	if g.IsDraft && p.State == "open" {
 		p.State = "draft"
 	}

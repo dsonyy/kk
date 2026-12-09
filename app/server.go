@@ -75,8 +75,10 @@ type Server struct {
 	prLater map[string]bool
 	// prRefs holds, per conversation, the numbers and branches its transcript names that GitHub has to turn into pull
 	// requests, with whether the agent works on each. prSeen holds every one that was ever taken.
-	prRefs  map[string]map[string]bool
-	prSeen  map[string]bool
+	prRefs map[string]map[string]bool
+	prSeen map[string]bool
+	// prHeads holds the last commit of the pull requests whose branch is gone, by repository and link, as fetched.
+	prHeads map[string]prHeadTry
 	reviews *reviews
 	// reviewPending holds, per review agent, the messages that wait until it takes them.
 	reviewPending map[string][]string
