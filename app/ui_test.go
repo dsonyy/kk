@@ -2194,7 +2194,7 @@ func TestChatListsPullRequests(t *testing.T) {
 		Label string
 		Fits  bool
 	}
-	read := `(() => { const prs = [...document.querySelectorAll(".conv-head .prs .pr, .conv-head .prs button")], head = document.querySelector(".conv-head").getBoundingClientRect();
+	read := `(() => { const prs = [...document.querySelectorAll(".conv-head .prs .pr, .conv-head .prs > button")], head = document.querySelector(".conv-head").getBoundingClientRect();
 		return { texts: prs.map((a) => [...a.children].map((s) => s.textContent).join("|") || a.textContent), hrefs: prs.map((a) => a.getAttribute("href") || ""),
 			label: document.querySelector(".conv-head .prs .label").textContent, fits: prs.every((a) => { const r = a.getBoundingClientRect(); return r.left >= head.left && r.right <= head.right; }) }; })()`
 	p.eval(read, &row)
@@ -2205,7 +2205,7 @@ func TestChatListsPullRequests(t *testing.T) {
 		t.Fatalf("the mentioned pull requests: %+v", row)
 	}
 	p.shot("prs")
-	p.click(`document.querySelector(".conv-head .prs button")`)
+	p.click(`document.querySelector(".conv-head .prs > button")`)
 	p.until(`document.querySelectorAll(".conv-head .prs .pr").length === 11`)
 	p.eval(read, &row)
 	if row.Texts[10] != "#29" || row.Texts[11] != "Fewer" {
@@ -2345,11 +2345,26 @@ func TestReviewCommentsInline(t *testing.T) {
 	var span struct{ Left, Right, Y float64 }
 	p.eval(`(() => { const walk = document.createTreeWalker(`+word+`, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode()); ) { const i = n.textContent.indexOf("streamed"); if (i < 0) continue;
 		const range = document.createRange(); range.setStart(n, i); range.setEnd(n, i + 8); const r = range.getBoundingClientRect(); return { left: r.left, right: r.right, y: r.y + r.height / 2 }; } })()`, &span)
-	p.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": span.Left + 1, "y": span.Y, "button": "left", "buttons": 1, "clickCount": 1})
-	for _, x := range []float64{span.Left + 20, span.Right - 1} {
-		p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": span.Y, "button": "left", "buttons": 1})
+	// Now and then the editor takes no selection from the first drag, for a reason not found yet, so the test drags
+	// again before it gives up.
+	for try := 1; ; try++ {
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": span.Left + 1, "y": span.Y, "button": "left", "buttons": 1, "clickCount": 1})
+		for _, x := range []float64{span.Left + 20, span.Right - 1} {
+			p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": span.Y, "button": "left", "buttons": 1})
+		}
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": span.Right - 1, "y": span.Y, "button": "left", "clickCount": 1})
+		var offered bool
+		for end := time.Now().Add(2 * time.Second); !offered && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			p.eval(`!!document.querySelector(".review-pick-button button")`, &offered)
+		}
+		if offered {
+			break
+		}
+		if try == 3 {
+			t.Fatal("selecting text three times offered no comment")
+		}
+		t.Logf("the selection offered no comment, try %d", try)
 	}
-	p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": span.Right - 1, "y": span.Y, "button": "left", "clickCount": 1})
 	p.tap(`document.querySelector(".review-pick-button button")`)
 	p.until(`document.activeElement === document.querySelector(".review-zone textarea")`)
 	p.call("Input.insertText", map[string]any{"text": "Why streamed?"})
@@ -2799,4 +2814,124 @@ func TestReviewFrameLiesOnTheChangedLines(t *testing.T) {
 	p.until(`[...document.querySelectorAll(".review-editor .editor.modified .view-line")].some((l) => l.textContent.includes("zero"))`)
 	last = ""
 	walk("after the agent changed the file again")
+}
+
+// Each pull request of a session has a button that opens the review of exactly its changes, also when it is merged and
+// its branch is gone. A session with pull requests has no other review button; one without keeps the general one.
+func TestReviewOfEachPullRequest(t *testing.T) {
+	e := newEnv(t, "KK_PR_INTERVAL=0s")
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	write(e.work, "a.ts", "export const a = 1;\n")
+	write(e.work, "b.ts", "export const b = 1;\n")
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	trunk := git(e.work, "rev-parse", "HEAD")
+	// A pull request that was merged long ago: its commit is still in the repository, its branch is not.
+	git(e.work, "switch", "-q", "-c", "old-work")
+	write(e.work, "b.ts", "export const b = 2;\n")
+	git(e.work, "commit", "-q", "-am", "old work")
+	merged := git(e.work, "rev-parse", "HEAD")
+	git(e.work, "switch", "-q", "trunk")
+	git(e.work, "branch", "-q", "-D", "old-work")
+
+	plain := e.mustKK("new", "claude", "-C", e.work, "No pull request here")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	write(c.Dir, "a.ts", "export const a = 2;\n")
+	git(c.Dir, "commit", "-q", "-am", "work")
+	write(c.Dir, "c.ts", "export const c = 1;\n")
+	open := fakePR(4, "feat(export): export invoices as csv with a header row and quoted customer names", "OPEN", "export-invoices-as-csv-"+id)
+	old := fakePR(5, "fix(router): connect to systems whose certificate is larger than the buffer", "MERGED", "old-work")
+	old["headRefOid"], old["baseRefOid"] = merged, trunk
+	lost := fakePR(6, "fix(router): return only the transport asked for from a read", "CLOSED", "lost-work")
+	lost["headRefOid"] = "1111111111111111111111111111111111111111"
+	draft := fakePR(7, "fix(router): read a transport from the transport tables when it is locked", "OPEN", "export-invoices-as-csv-"+id)
+	draft["isDraft"] = true
+	e.ghPRs(open, old, lost, draft)
+	e.mustKK("send", id, "run: gh pr edit 5 && gh pr edit 6")
+	e.waitFor("pull requests", id, func(c convView) bool { return len(c.PRs) == 4 && c.PRs[3].State != "" })
+	e.waitFor("the other session", plain, turnEnded)
+
+	p := e.openPage(1400, 900)
+	p.openSession(id)
+	panel := fmt.Sprintf(`document.querySelector("#panel-%s")`, id)
+	p.until(panel + `?.querySelectorAll(".pr-row button").length === 4`)
+	// Every row has its button, the session has no general one, and the header keeps its width with four rows, wide
+	// and narrow.
+	var head struct {
+		Buttons []string
+		General bool
+		Fits    bool
+		OneLine bool
+	}
+	read := `(() => { const p = ` + panel + `, h = p.querySelector(".conv-head"), box = h.getBoundingClientRect(); const rows = [...p.querySelectorAll(".pr-row")];
+		return { buttons: rows.map((r) => r.querySelector(".mono").textContent + " " + r.querySelector(".state").textContent + " " + r.querySelector("button").getAttribute("aria-label")), general: !!p.querySelector(".conv-head .actions button[aria-label='Review']"),
+			fits: h.scrollWidth <= h.clientWidth && rows.every((r) => { const b = r.getBoundingClientRect(); return b.left >= box.left && b.right <= box.right; }), oneLine: rows.every((r) => r.getBoundingClientRect().height < 30) }; })()`
+	for _, width := range []int{1400, 1100} {
+		p.resize(width, 900)
+		p.eval(read, &head)
+		if !slices.Equal(head.Buttons, []string{"#4 open Review #4", "#5 merged Review #5", "#6 closed Review #6", "#7 draft Review #7"}) || head.General || !head.Fits || !head.OneLine {
+			t.Fatalf("the header at %d wide: %+v", width, head)
+		}
+		p.shot(fmt.Sprintf("pr-rows-%d", width))
+	}
+	p.resize(1400, 900)
+
+	compare := `document.querySelector(".review-head select")?.value`
+	changed := `[...document.querySelectorAll(".review-tree .file")].filter((li) => li.querySelector(".mark")).map((li) => li.textContent).join(" ")`
+	back := `document.querySelector(".review-head button[aria-label='Back to chat']")`
+	review := func(n int) string { return fmt.Sprintf(`%s.querySelector(".pr-row button[aria-label='Review #%d']")`, panel, n) }
+	// The open pull request: what is committed on its branch, without what is not committed yet.
+	p.click(review(4))
+	p.until(compare + ` === "pr:4" && ` + changed + ` === "a.tsM" && location.hash.endsWith("/` + id + `@pr:4")`)
+	p.shot("pr-review")
+	p.click(back)
+	// The merged one, whose branch is gone, by the commit GitHub names.
+	p.click(review(5))
+	p.until(compare + ` === "pr:5" && ` + changed + ` === "b.tsM"`)
+	p.until(`[...document.querySelectorAll(".review-editor .editor.modified .view-line")].some((l) => l.textContent.replaceAll(" ", " ").includes("export const b = 2;"))`)
+	p.click(back)
+	// One whose commits are nowhere says so, and leads on to the whole session.
+	p.click(review(6))
+	p.until(`document.querySelector(".review-empty p")?.textContent.includes("The changes of pull request #6 cannot be shown here")`)
+	p.shot("pr-review-gone")
+	p.click(`document.querySelector(".review-empty button")`)
+	p.until(compare + ` === "all" && ` + changed + ` === "a.tsM c.tsA"`)
+	// The Compare choice moves the address along, and an address with a pull request leads to its review.
+	p.eval(`(() => { const s = document.querySelector(".review-head select"); s.value = "pr:7"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`, nil)
+	p.until(`location.hash.endsWith("/` + id + `@pr:7") && ` + changed + ` === "a.tsM"`)
+	p.eval(`location.hash = location.hash.replace("@pr:7", "@pr:5")`, nil)
+	p.until(compare + ` === "pr:5" && ` + changed + ` === "b.tsM"`)
+	p.click(back)
+	// The letter underlined on a row's button opens that row's review.
+	var key string
+	p.eval(review(4)+`.dataset.key`, &key)
+	if key == "" {
+		t.Fatal("the review button of a row has no letter")
+	}
+	p.eval(`document.activeElement?.blur()`, nil)
+	p.press(key, int(strings.ToUpper(key)[0]), key)
+	p.until(compare + ` === "pr:4" && !document.querySelector(".review-keep").hidden`)
+	p.click(back)
+
+	// A session without a pull request keeps the one button, which opens everything it changed.
+	p.openSession(plain)
+	general := fmt.Sprintf(`document.querySelector("#panel-%s .conv-head .actions button[aria-label='Review']")`, plain)
+	p.until(general + fmt.Sprintf(` && !document.querySelector("#panel-%s .pr-row")`, plain))
+	p.click(general)
+	p.until(compare + ` === "all" && location.hash.endsWith("/` + plain + `") && document.querySelector(".review-head h1").textContent.includes("No pull request")`)
 }

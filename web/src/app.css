@@ -350,7 +350,12 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .pr { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 1px 6px; border: 1px solid var(--line); color: var(--text); text-decoration: none; cursor: pointer; }
 .pr:hover { border-color: var(--line-strong); color: var(--text-strong); }
 .pr .mono { font-size: 12px; }
-.pr .name { min-width: 0; max-width: 32em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-row { display: flex; min-width: 0; max-width: 100%; }
+.pr-row .pr { flex: 0 1 auto; }
+.pr-row button { flex: none; margin-left: -1px; border-color: var(--line); }
+.pr-row button:hover { border-color: var(--line-strong); position: relative; }
+.review-empty p { margin: 0 0 10px; }
+.pr .name { min-width: 0; max-width: 27em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr .state, .pr.mention { color: var(--text-dim); }
 .pr.mention:hover { color: var(--text-strong); }
 .modes { display: flex; }

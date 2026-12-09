@@ -25,7 +25,7 @@ import { Diagrams, loadDiagram, useDrawings } from "./diagrams";
 import { Logs, reportErrors } from "./logs";
 import { ScheduleDialog, scheduleText } from "./schedule";
 import { Stats } from "./stats";
-import { PullRequests } from "./prs";
+import { PullRequests, reviewed } from "./prs";
 import { Review } from "./review";
 import { deliver, type Alert } from "./notify";
 import "./app.css";
@@ -559,7 +559,7 @@ function App() {
             {/* The review stays in the page once it was opened, so coming back to it finds it as it was left. */}
             {(reviewed.current ||= tab === "Review") && (
               <div class="review-keep" hidden={tab !== "Review"}>
-                <Review all={sessions} sessions={mine} shown={tab === "Review"} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />
+                <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
               </div>
             )}
             <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents"}>
@@ -588,7 +588,7 @@ function App() {
                     c={details[id]}
                     of={sessions.find((x) => x.id === details[id].subagent?.of)}
                     onShow={show}
-                    onReview={() => go({ tab: "Review", review: id })}
+                    onReview={(compare) => go({ tab: "Review", review: compare ? `${id}@${compare}` : id })}
                     onAcknowledge={() => acknowledge(details[id]) && setAcknowledged((n) => n + 1)}
                     reload={(from) => loadDetail(id, from)}
                     onHide={() => hide(id)}
@@ -1052,7 +1052,7 @@ type ConversationViewProps = {
   of?: Conversation;
   onShow?: (id: string) => void;
   // Opens the review of the session's changes.
-  onReview?: () => void;
+  onReview?: (compare: string) => void;
   onAcknowledge?: () => void;
   // What the konduktor panel shows in place of the title.
   head?: preact.ComponentChildren;
@@ -1244,7 +1244,10 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
                   />
                 )}
               </div>
-              {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={onReview} />}
+              {/* A session with pull requests is reviewed by pull request, from their rows. One without has this way in. */}
+              {onReview && c.reviewable && !sub && !reviewed(c).length && (
+                <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={() => onReview("")} />
+              )}
             </div>
             {!sub && (
               <div class="button-row">
@@ -1301,7 +1304,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
               </span>
             )}
           </div>
-          {!sub && <PullRequests c={c} />}
+          {!sub && <PullRequests c={c} onReview={onReview} />}
         </header>
         {view === "terminal" && <Terminal path={`/api/conversations/${c.id}/terminal`} />}
         {view === "media" && <Media items={images} />}

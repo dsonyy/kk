@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // reviewMax is the largest file the review shows.
@@ -149,11 +152,11 @@ func forkPoint(root, head string, prs []PullRequest) string {
 }
 
 // compares lists what a conversation's review can compare: everything it changed, what is not committed, and each pull
-// request it works on whose branch is in the repository.
+// request it works on.
 func compares(root string, c Conversation) []reviewChoice {
 	out := []reviewChoice{{"all", "Everything this session changed"}, {"uncommitted", "Not committed yet"}}
 	for _, p := range c.PRs {
-		if !p.Mention && p.Branch != "" && branchRef(root, p.Branch) != "" {
+		if !p.Mention {
 			out = append(out, reviewChoice{"pr:" + strconv.Itoa(p.Number), strings.TrimSpace("#" + strconv.Itoa(p.Number) + " " + p.Title)})
 		}
 	}
@@ -180,18 +183,25 @@ func (s *Server) reviewSides(r *http.Request) (Conversation, sides, string, erro
 		}
 	default:
 		i := slices.IndexFunc(c.PRs, func(p PullRequest) bool { return "pr:"+strconv.Itoa(p.Number) == key && !p.Mention })
-		if i < 0 || branchRef(root, c.PRs[i].Branch) == "" {
-			return c, sd, key, fail(400, "the session has no pull request %s with a branch in %s", strings.TrimPrefix(key, "pr:"), root)
+		if i < 0 {
+			return c, sd, key, fail(400, "This session has no pull request %s.", strings.TrimPrefix(key, "pr:"))
 		}
-		sd.head = branchRef(root, c.PRs[i].Branch)
-		if c.PRs[i].Base != "" {
-			sd.base = newestBase(root, sd.head, []string{c.PRs[i].Base})
+		p := c.PRs[i]
+		if sd.head, err = s.prHead(root, p); err != nil {
+			return c, sd, key, err
+		}
+		// The commit GitHub names as the base tells where the pull request started, also after it was merged.
+		if has(root, p.BaseOid) {
+			sd.base, _ = git(root, "merge-base", p.BaseOid, sd.head)
+		}
+		if sd.base == "" && p.Base != "" {
+			sd.base = newestBase(root, sd.head, []string{p.Base})
 		}
 		if sd.base == "" {
 			sd.base = forkPoint(root, sd.head, nil)
 		}
 		if sd.base == "" {
-			return c, sd, key, fail(409, "the base of pull request %s is not in %s", strings.TrimPrefix(key, "pr:"), root)
+			return c, sd, key, fail(409, "The changes of pull request #%d cannot be shown here: the branch it goes into, %s, is not in this repository.", p.Number, p.Base)
 		}
 	}
 	if _, err := git(root, "rev-parse", "--verify", "-q", sd.base+"^{commit}"); err != nil {
@@ -454,4 +464,64 @@ func reviewChanges(sd sides, paths []string, status map[string]string) []reviewC
 		all = append(all, ch)
 	}
 	return all
+}
+
+// has reports whether a commit is in the repository.
+func has(root, commit string) bool {
+	if commit == "" {
+		return false
+	}
+	_, err := git(root, "cat-file", "-e", commit+"^{commit}")
+	return err == nil
+}
+
+// fetchTimeout is how long the last commit of a pull request may take to come from GitHub.
+const fetchTimeout = 30 * time.Second
+
+// prHead finds the last commit of a pull request in the repository: its branch while that is there, else the commit
+// GitHub names, which is fetched once when the repository does not have it. GitHub keeps it also for a pull request
+// that is closed or merged and whose branch is deleted.
+func (s *Server) prHead(root string, p PullRequest) (string, error) {
+	if ref := branchRef(root, p.Branch); p.Branch != "" && ref != "" {
+		return ref, nil
+	}
+	if has(root, p.HeadOid) {
+		return p.HeadOid, nil
+	}
+	key := root + " " + p.URL
+	s.mu.Lock()
+	got := s.prHeads[key]
+	s.mu.Unlock()
+	if has(root, got.commit) {
+		return got.commit, nil
+	}
+	gone := fail(409, "The changes of pull request #%d cannot be shown here: its branch %s is not in this repository, and its commits could not be fetched from GitHub.", p.Number, p.Branch)
+	// A fetch that failed is not tried again at once: the tree and every file would each wait for it.
+	if time.Since(got.tried) < time.Minute {
+		return "", gone
+	}
+	commit := ""
+	if origin, _ := git(root, "remote", "get-url", "origin"); strings.Contains(strings.ToLower(origin), strings.ToLower(p.Repo)) {
+		ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+		cmd := exec.CommandContext(ctx, "git", "-C", root, "fetch", "-q", "--no-tags", "origin", "refs/pull/"+strconv.Itoa(p.Number)+"/head")
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		if cmd.Run() == nil {
+			commit, _ = git(root, "rev-parse", "--verify", "-q", "FETCH_HEAD^{commit}")
+		}
+		cancel()
+		log.Printf("fetched pull request %d of %s: %v", p.Number, root, commit != "")
+	}
+	s.mu.Lock()
+	s.prHeads[key] = prHeadTry{commit, time.Now()}
+	s.mu.Unlock()
+	if commit == "" {
+		return "", gone
+	}
+	return commit, nil
+}
+
+// prHeadTry is the last commit of a pull request as it was fetched, and when that was tried.
+type prHeadTry struct {
+	commit string
+	tried  time.Time
 }
