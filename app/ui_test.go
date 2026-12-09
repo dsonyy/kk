@@ -2338,14 +2338,18 @@ func TestReviewCommentsInline(t *testing.T) {
 	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
 	word := `[...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].find((s) => s.textContent.includes("streamed"))`
 	p.until(word + ` && document.querySelector(".review-editor .editor.modified .line-insert")`)
-	// A double click selects a word, and the selection offers a comment.
-	var at struct{ X, Y float64 }
-	p.eval(`(() => { const r = `+word+`.getBoundingClientRect(); return { x: r.x + 12, y: r.y + r.height / 2 } })()`, &at)
-	for clicks := 1; clicks <= 2; clicks++ {
-		for _, kind := range []string{"mousePressed", "mouseReleased"} {
-			p.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "left", "buttons": 1, "clickCount": clicks})
-		}
+	// The file is ready to work in once its language has colored it.
+	p.until(`new Set([...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].map((s) => getComputedStyle(s).color)).size > 2`)
+	// The word is found by its letters, because a line is one piece of text until its language has colored it. It is
+	// selected by dragging over it: the editor counts a double click by its own clock, which a slow test does not meet.
+	var span struct{ Left, Right, Y float64 }
+	p.eval(`(() => { const walk = document.createTreeWalker(`+word+`, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode()); ) { const i = n.textContent.indexOf("streamed"); if (i < 0) continue;
+		const range = document.createRange(); range.setStart(n, i); range.setEnd(n, i + 8); const r = range.getBoundingClientRect(); return { left: r.left, right: r.right, y: r.y + r.height / 2 }; } })()`, &span)
+	p.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": span.Left + 1, "y": span.Y, "button": "left", "buttons": 1, "clickCount": 1})
+	for _, x := range []float64{span.Left + 20, span.Right - 1} {
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": span.Y, "button": "left", "buttons": 1})
 	}
+	p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": span.Right - 1, "y": span.Y, "button": "left", "clickCount": 1})
 	p.tap(`document.querySelector(".review-pick-button button")`)
 	p.until(`document.activeElement === document.querySelector(".review-zone textarea")`)
 	p.call("Input.insertText", map[string]any{"text": "Why streamed?"})
@@ -2578,7 +2582,7 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	p.until(fmt.Sprintf(`Math.abs((%s) - (%v)) <= 2`, scroll, top))
 
 	// Typing an answer takes the pulse away.
-	p.tap(`document.querySelector(".review-thread textarea")`)
+	p.eval(`document.querySelector(".review-thread textarea").focus()`, nil)
 	p.call("Input.insertText", map[string]any{"text": "ok"})
 	p.until(`!document.querySelector(".review-thread .said.fresh") && !document.querySelector(".review-threads li.fresh")`)
 }
@@ -2671,4 +2675,128 @@ func TestReviewMarksTheCurrentChange(t *testing.T) {
 	step("a click in the list of changes", state{At: "Change 2 of 5", Old: "// line 10 + // line 9", New: "const MARK_A2 = 9; + const MARK_A2b = 10;", List: "const MARK_A2 = 9;"})
 	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("b_other.ts"))`)
 	step("opening another file from the tree", state{At: "Change 5 of 5", Old: "// line 20", New: "const MARK_B1 = 20;", List: "const MARK_B1 = 20;"})
+}
+
+// The frame of the current change lies exactly on the lines the editor colors for it, on both sides, for every change
+// of a file whose changes sit close together: modified lines, lines only added, lines only taken away.
+func TestReviewFrameLiesOnTheChangedLines(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	before := []string{
+		`import { Separator } from "ui/components/separator";`,
+		`import { Legacy } from "ui/components/legacy";`,
+		`import { LegacyRow } from "ui/components/legacy-row";`,
+		`import { LegacyCell } from "ui/components/legacy-cell";`,
+		`import { Tooltip, TooltipContent, TooltipTrigger } from "ui/components/tooltip";`,
+		`import { childCrid, childOf, specRow } from "ui/lib/editable-table";`,
+		`import { useMemo, useState } from "react";`,
+		`import { createPortal } from "react-dom";`,
+		`import { toast } from "sonner";`,
+		`import { useStore } from "zustand";`,
+		`import { runWorkflowFunction } from "../../hooks/workflow-functions";`,
+		`import { buildConfigurationExportRef } from "../../lib/file-download-tokens";`,
+		`import { useKettlewebClient } from "../../lib/kettleweb/use-kettleweb-client";`,
+		`import { oldHelper } from "../../lib/old-helper";`,
+		`import { last } from "../../lib/last";`,
+	}
+	after := []string{
+		`import { Separator } from "ui/components/separator";`,
+		`import { TableAlert } from "ui/components/editable-table";`,
+		`import { Tooltip, TooltipContent, TooltipTrigger } from "ui/components/tooltip";`,
+		`import { childCrid, childOf, specRow } from "ui/lib/editable-table";`,
+		`import { useRouter } from "@tanstack/react-router";`,
+		`import { useEffect, useMemo, useState } from "react";`,
+		`import { createPortal } from "react-dom";`,
+		`import { toast } from "sonner";`,
+		`import { useStore } from "zustand";`,
+		`import { FeatureFlagNames } from "../../constants/feature-flags";`,
+		`import { useFeatureFlag } from "../../hooks/use-feature-flags";`,
+		`import { runWorkflowFunction } from "../../hooks/workflow-functions";`,
+		`import { downloadFile } from "../../lib/download";`,
+		`import { buildConfigurationBcSetRef, buildConfigurationExportRef } from "../../lib/file-download-tokens";`,
+		`import { useKettlewebClient } from "../../lib/kettleweb/use-kettleweb-client";`,
+		`import { last } from "../../lib/last";`,
+	}
+	filler := strings.Repeat("// filler\n", 20)
+	git(e.work, "init", "-q", "-b", "trunk")
+	os.WriteFile(filepath.Join(e.work, "table.tsx"), []byte(strings.Join(before, "\n")+"\n"+filler), 0o644)
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	os.WriteFile(filepath.Join(c.Dir, "table.tsx"), []byte(strings.Join(after, "\n")+"\n"+filler), 0o644)
+
+	p := e.openPage(1900, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	p.until(`document.querySelector(".review-nav .at") && document.querySelector(".review-editor .editor.modified .line-insert")`)
+	// Per side: the line numbers the frame lies on, and the runs of lines the editor colors as changed.
+	read := `(() => { const side = (name, colored) => { const ed = document.querySelector(".review-editor .editor." + name); const tops = (sel) => new Set([...ed.querySelectorAll(sel)].map((m) => Math.round(m.getBoundingClientRect().top)));
+			const framed = tops(".view-overlays .review-current"), marked = tops(".view-overlays ." + colored); const rows = [...ed.querySelectorAll(".margin-view-overlays > div")].map((d) => [Math.round(d.getBoundingClientRect().top), d.querySelector(".line-numbers")?.textContent]).filter((r) => r[1]).sort((a, b) => a[0] - b[0]);
+			const runs = []; let run = []; for (const [top, n] of rows) { if (marked.has(top)) run.push(n); else if (run.length) { runs.push(run.join(",")); run = []; } } if (run.length) runs.push(run.join(","));
+			return { frame: rows.filter((r) => framed.has(r[0])).map((r) => r[1]).join(","), runs }; };
+		return { at: document.querySelector(".review-nav .at").textContent, old: side("original", "line-delete"), new: side("modified", "line-insert") }; })()`
+	type side struct {
+		Frame string
+		Runs  []string
+	}
+	var got struct {
+		At       string
+		Old, New side
+	}
+	// The frame is right when it is one of the colored runs of its side, there is a frame at all, and it has moved on
+	// from the change before.
+	last := ""
+	walk := func(what string) {
+		t.Helper()
+		p.click(`document.querySelector(".review-changes li")`)
+		p.until(`document.querySelector(".review-nav .at").textContent.startsWith("Change 1 of")`)
+		var total int
+		p.eval(`Number(document.querySelector(".review-nav .at").textContent.split(" of ")[1])`, &total)
+		if total < 5 {
+			t.Fatalf("%s: only %d changes in the file", what, total)
+		}
+		for n := 1; n <= total; n++ {
+			want := fmt.Sprintf("Change %d of %d", n, total)
+			ok := func() bool {
+				p.eval(read, &got)
+				frame := got.Old.Frame + "|" + got.New.Frame
+				return got.At == want && frame != "|" && frame != last && (got.Old.Frame == "" || slices.Contains(got.Old.Runs, got.Old.Frame)) && (got.New.Frame == "" || slices.Contains(got.New.Runs, got.New.Frame))
+			}
+			for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(100 * time.Millisecond) {
+				if time.Now().After(end) {
+					p.shot("review-frame-failed")
+					t.Fatalf("%s, %s: the frame lies on old lines %q and new lines %q, after %q; the editor colors old %q and new %q", what, want, got.Old.Frame, got.New.Frame, last, got.Old.Runs, got.New.Runs)
+				}
+			}
+			last = got.Old.Frame + "|" + got.New.Frame
+			if n == 3 {
+				p.shot("review-frame")
+			}
+			p.click(`document.querySelector(".review-nav button[aria-label='Next']")`)
+		}
+	}
+	walk("as the turn left the file")
+
+	// The agent goes on working: lines come in above the changes and one change is rewritten, with no turn ending. The
+	// file is read again when it is opened, and the frame lies on its lines as they are now.
+	now := append([]string{`import { early } from "early";`, `import { earlier } from "earlier";`, `import { earliest } from "earliest";`}, after...)
+	now[8] = `import { useEffect, useMemo, useRef, useState } from "react";`
+	os.WriteFile(filepath.Join(c.Dir, "other.ts"), []byte("export const other = 1;\n"), 0o644)
+	os.WriteFile(filepath.Join(c.Dir, "table.tsx"), []byte(strings.Join(now, "\n")+"\n"+filler), 0o644)
+	p.click(`document.querySelector(".review-head button[aria-label='Refresh']")`)
+	p.until(`[...document.querySelectorAll(".review-tree .file")].some((li) => li.textContent.startsWith("other.ts"))`)
+	now = append([]string{`import { zero } from "zero";`}, now...)
+	os.WriteFile(filepath.Join(c.Dir, "table.tsx"), []byte(strings.Join(now, "\n")+"\n"+filler), 0o644)
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("other.ts"))`)
+	p.until(`document.querySelector(".review-path .mono").textContent === "other.ts"`)
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("table.tsx"))`)
+	p.until(`[...document.querySelectorAll(".review-editor .editor.modified .view-line")].some((l) => l.textContent.includes("zero"))`)
+	last = ""
+	walk("after the agent changed the file again")
 }

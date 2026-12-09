@@ -213,26 +213,31 @@ export function mount(el: HTMLElement): Diff {
       const room = document.createElement("div");
       const widget = { getId: () => `kk.zone.${z.side}.${z.key}`, getDomNode: () => z.el, getPosition: () => null };
       let id: string | undefined;
+      // The element is put where its line ends, counted from the editor itself, each time the view moves: the editor
+      // does not always say where a zone is before something else redraws it.
       const place = () => {
         const info = ed.getLayoutInfo();
         z.el.style.position = "absolute";
         z.el.style.left = `${info.contentLeft}px`;
         z.el.style.width = `${Math.max(160, info.contentWidth - info.verticalScrollbarWidth - 16)}px`;
+        z.el.style.top = `${(z.line > 0 ? ed.getBottomForLineNumber(z.line) : 0) - ed.getScrollTop()}px`;
       };
-      // The zone grows and shrinks with its element in place, so the element never jumps while it does.
-      const zone = { afterLineNumber: z.line, heightInPx: 1, domNode: room, onDomNodeTop: (top: number) => (z.el.style.top = `${top}px`) };
-      const fit = () =>
+      // The zone only keeps the lines apart, and grows and shrinks with its element.
+      const zone = { afterLineNumber: z.line, heightInPx: 1, domNode: room };
+      const fit = () => {
         ed.changeViewZones((a) => {
           zone.heightInPx = Math.max(1, z.el.offsetHeight);
           if (id) a.layoutZone(id);
           else id = a.addZone(zone);
         });
+        place();
+      };
       ed.addOverlayWidget(widget);
-      place();
       fit();
       const grown = new ResizeObserver(fit);
       grown.observe(z.el);
-      const laid = ed.onDidLayoutChange(place);
+      const moved = [ed.onDidLayoutChange(place), ed.onDidScrollChange(place), ed.onDidContentSizeChange(place)];
+      const laid = { dispose: () => moved.forEach((m) => m.dispose()) };
       live.set(name(z), () => {
         grown.disconnect();
         laid.dispose();

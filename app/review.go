@@ -58,6 +58,9 @@ type reviewFile struct {
 	New    *string `json:"new"`
 	Binary bool    `json:"binary"`
 	Large  bool    `json:"large"`
+	// Changes are the changes of this file as it is read now. The list of the whole review is older when the agent
+	// has worked on the file since.
+	Changes []reviewChange `json:"changes"`
 }
 
 // sides are the two versions a review compares: a commit, and a commit or the files on disk when head is empty.
@@ -295,7 +298,7 @@ func (s *Server) handleReviewFile(r *http.Request) (any, error) {
 	}
 	// Only a file the tree lists is served: nothing git ignores, nothing of .git and nothing outside the project.
 	path := r.URL.Query().Get("path")
-	paths, _, err := reviewPaths(sd)
+	paths, status, err := reviewPaths(sd)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +335,10 @@ func (s *Server) handleReviewFile(r *http.Request) (any, error) {
 	if !hasOld && !hasNew {
 		return nil, fail(404, "no file %s on either side", path)
 	}
-	f := reviewFile{}
+	f := reviewFile{Changes: reviewChanges(sd, []string{path}, status)}
+	if f.Changes == nil {
+		f.Changes = []reviewChange{}
+	}
 	switch {
 	case len(old) > reviewMax || len(cur) > reviewMax:
 		f.Large = true
@@ -353,12 +359,16 @@ func (s *Server) handleReviewFile(r *http.Request) (any, error) {
 
 var hunkHead = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 
-// reviewChanges lists the changes of a comparison, file by file in the order of the tree. A file git does not track is
+// reviewChanges lists the changes of a comparison in these files, file by file in their order. A file git does not track is
 // one change, and so is a file whose lines git does not compare.
 func reviewChanges(sd sides, paths []string, status map[string]string) []reviewChange {
 	args := []string{"-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", sd.base}
 	if sd.head != "" {
 		args = append(args, sd.head)
+	}
+	// The changes of one file are asked for alone, with its content.
+	if len(paths) == 1 {
+		args = append(args, "--", paths[0])
 	}
 	out, _ := gitOut(sd.root, args...)
 	byPath := map[string][]reviewChange{}
