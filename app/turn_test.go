@@ -165,7 +165,7 @@ func TestYourTurnBlinks(t *testing.T) {
 	tab := func(title string) {
 		p.click(fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .dirs > div")].find((d) => d.title.startsWith(%q))`, title))
 	}
-	tab("Every directory")
+	p.pickKonduktor("main")
 	p.until(side + `?.textContent.includes("echo: hello konduktor")`)
 	still(side, card("", coordinatorID))
 	k := e.startKonduktor(e.work, "hello work")

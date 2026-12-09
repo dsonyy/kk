@@ -304,7 +304,6 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .menu-list { position: absolute; z-index: 3; top: calc(100% + 2px); left: 0; min-width: 100%; max-width: 276px; max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--line-strong); background: var(--surface); }
 .menu-list .check { white-space: nowrap; }
 .menu-list .check > span { overflow: hidden; text-overflow: ellipsis; }
-.menu-list.mono .check { font-family: var(--font-mono); }
 
 .panels { flex: 1; min-width: 0; display: flex; overflow-x: auto; }
 .panels > .conversation { flex: 1 0 420px; border-right: 1px solid var(--line); }

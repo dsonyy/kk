@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"syscall"
@@ -375,7 +376,7 @@ func checkGlenz(t *testing.T, flags ...string) bool {
 		t.Fatalf("%d animation frames while the sidebar is hidden", n)
 	}
 	maps = b.counter("maps")
-	b.tab("All")
+	b.tab(filepath.Base(e.work))
 	if n := b.countIn("draws", time.Second); n == 0 {
 		t.Fatal("the animation did not come back with the Agents tab")
 	}
