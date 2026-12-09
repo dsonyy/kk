@@ -12,7 +12,7 @@ type Choice = { key: string; label: string };
 type Change = { id: string; path: string; old_line: number; old_count: number; new_line: number; new_count: number; text: string; quote: string };
 type Tree = { root: string; compare: string; compares: Choice[]; files: Entry[]; changes: Change[] };
 // Both versions of the file at path.
-type Sides = { path: string; old: string | null; new: string | null; binary: boolean; large: boolean };
+type Sides = { path: string; old: string | null; new: string | null; binary: boolean; large: boolean; changes: Change[] };
 
 // A folder of the project with the folders and files right inside it. Changed counts the changed files anywhere below.
 type Folder = { name: string; path: string; folders: Folder[]; files: Entry[]; changed: number };
@@ -210,7 +210,7 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
     let stale = false;
     api<Omit<Sides, "path">>("GET", `/api/conversations/${c.id}/review/file?compare=${encodeURIComponent(compare)}&path=${encodeURIComponent(path)}`)
       // The same content keeps the editor as it is, with its scroll position and a comment being typed.
-      .then((s) => !stale && setSides((was) => (was && was.path === path && was.old === s.old && was.new === s.new && was.binary === s.binary && was.large === s.large ? was : { ...s, path })))
+      .then((s) => !stale && setSides((was) => (was && was.path === path && was.old === s.old && was.new === s.new && was.binary === s.binary && was.large === s.large && was.changes.map((ch) => `${ch.id} ${ch.new_line}`).join() === s.changes.map((ch) => `${ch.id} ${ch.new_line}`).join() ? was : { ...s, path })))
       .catch((e) => {
         if (stale) return;
         setSides(undefined);
@@ -248,6 +248,22 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
     : [];
   const changes = tree?.changes ?? [];
   const cur = changes.length ? changes[Math.min(at, changes.length - 1)] : undefined;
+  // The change the arrows are on as it is in the file on screen. The list of changes is read when a turn ends and the
+  // file when it is opened, so while the agent works the same lines may have moved; a change whose own lines were
+  // rewritten since is the one nearest to where it was.
+  const near = (list: Change[], to: Change) => list.reduce<Change | undefined>((best, ch) => (!best || Math.abs(lineOfChange(ch) - lineOfChange(to)) < Math.abs(lineOfChange(best) - lineOfChange(to)) ? ch : best), undefined);
+  const onScreen = sides?.path === path ? sides : undefined;
+  const curNow = cur && cur.path === path && onScreen ? (onScreen.changes.find((ch) => ch.id === cur.id) ?? near(onScreen.changes, cur) ?? cur) : undefined;
+  // A file that was read with other changes than the list has means the list is old, and it is read again.
+  const asked = useRef("");
+  useEffect(() => {
+    if (!onScreen || !tree || tree.compare !== compare) return;
+    const sign = (list: Change[]) => list.map((ch) => `${ch.id}:${ch.old_line}:${ch.new_line}`).join();
+    const now = sign(onScreen.changes);
+    if (now === sign(tree.changes.filter((ch) => ch.path === path)) || asked.current === `${path} ${now}`) return;
+    asked.current = `${path} ${now}`;
+    setRefreshed((n) => n + 1);
+  }, [onScreen, tree]);
   // The change the arrows are on stays in sight in the list of changes too.
   const list = useRef<HTMLUListElement>(null);
   useEffect(() => list.current?.querySelector("li.on")?.scrollIntoView({ block: "nearest" }), [cur?.id]);
@@ -272,12 +288,12 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
         fresh = true;
       }
       editor.current!.zones(placed);
-      // The change the arrows are on is framed, on each side that has lines of it.
+      // The change the arrows are on is framed, on each side that has lines of it, where it is in the file as read.
       editor.current!.mark(
-        cur && cur.path === path
+        curNow
           ? [
-              ...(cur.old_count > 0 ? [{ side: "old" as const, line: cur.old_line, end: cur.old_line + cur.old_count - 1 }] : []),
-              ...(cur.new_count > 0 ? [{ side: "new" as const, line: cur.new_line, end: cur.new_line + cur.new_count - 1 }] : []),
+              ...(curNow.old_count > 0 ? [{ side: "old" as const, line: curNow.old_line, end: curNow.old_line + curNow.old_count - 1 }] : []),
+              ...(curNow.new_count > 0 ? [{ side: "new" as const, line: curNow.new_line, end: curNow.new_line + curNow.new_count - 1 }] : []),
             ]
           : [],
       );
@@ -287,7 +303,7 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
       const was = fresh && !(jump && jump.path === path) && mem.views.get(shownAs.current);
       if (was) editor.current!.restore(was);
       if (jump && jump.path === path) {
-        editor.current!.reveal(jump.side, jump.thread ? lineOf(jump.thread, jump.side === "old" ? file.old : file.new) : jump.line);
+        editor.current!.reveal(jump.side, jump.thread ? lineOf(jump.thread, jump.side === "old" ? file.old : file.new) : curNow ? lineOfChange(curNow) : jump.line);
         setJump(undefined);
       }
     };
@@ -305,7 +321,7 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
     return () => {
       stale = true;
     };
-  }, [file, placed.map((z) => `${z.key} ${z.side} ${z.line}`).join(), jump, cur?.id, cur?.old_line, cur?.new_line]);
+  }, [file, placed.map((z) => `${z.key} ${z.side} ${z.line}`).join(), jump, curNow?.id, curNow?.old_line, curNow?.new_line, curNow?.old_count, curNow?.new_count]);
   useEffect(
     () => () => {
       keep();
