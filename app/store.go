@@ -66,10 +66,8 @@ type Conversation struct {
 	Schedule *Schedule `yaml:"schedule,omitempty" json:"schedule,omitempty"`
 	// LastRun is when the schedule last gave the agent its prompt.
 	LastRun time.Time `yaml:"last_run,omitempty" json:"last_run,omitzero"`
-	// After is the conversation this one follows in a chain. A queued conversation starts only once it has finished.
-	After string `yaml:"after,omitempty" json:"after,omitempty"`
-	// Worktree asks for a worktree of Dir when a queued conversation starts.
-	Worktree bool `yaml:"worktree,omitempty" json:"worktree,omitempty"`
+	// Talks lists the sessions this one's agent sent a message to with kk send, konduktors left out.
+	Talks []string `yaml:"talks,omitempty" json:"talks,omitempty"`
 	// Owner is the konduktor that started the conversation, or that it was handed to. Empty for one the user started.
 	Owner string `yaml:"owner,omitempty" json:"-"`
 	// Scope is the directory a konduktor other than the main one is responsible for.
@@ -92,8 +90,6 @@ const (
 	// the next turn by itself when the task ends, so nobody has to act.
 	statusBackground = "background"
 	statusExited     = "exited"
-	// statusQueued is a conversation prepared with its prompt that waits for kk start. No agent runs yet.
-	statusQueued = "queued"
 )
 
 const (
@@ -308,8 +304,8 @@ func logChange(old, c *Conversation) {
 	if (old.Schedule == nil) != (c.Schedule == nil) {
 		log.Printf("conversation %s: schedule %s", c.ID, map[bool]string{true: "set", false: "removed"}[c.Schedule != nil])
 	}
-	if old.After != c.After {
-		log.Printf("conversation %s: after %s", c.ID, c.After)
+	if len(old.Talks) != len(c.Talks) {
+		log.Printf("conversation %s: talks to %s", c.ID, c.Talks[len(c.Talks)-1])
 	}
 	if old.Session != c.Session && c.Session != "" {
 		log.Printf("conversation %s: session %s", c.ID, c.Session)

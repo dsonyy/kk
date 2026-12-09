@@ -1,34 +1,34 @@
 import type { ComponentChildren, JSX } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Conversation, Subagent } from "./api";
-import { time } from "./filter";
 
-// An edge leads from a session to one that follows it, or from a session or subagent to a subagent it started. A chain
-// edge skips when the sessions between them are not in the list.
-type Edge = { from: string; to: string; skip: boolean; agent?: boolean; review?: boolean };
+// An edge leads from a session to its review agent, or from a session or subagent to a subagent it started.
+type Edge = { from: string; to: string; agent?: boolean; review?: boolean };
 
-// The session a card is drawn under with a line: the one it follows in a chain, or the one its review agent reviews.
-const lead = (c?: Conversation) => c?.after || c?.reviews;
+// A talk joins two sessions whose agents sent each other messages with kk send, a above b in the list, with a head at
+// each end that got a message.
+type Talk = { a: string; b: string; toA: boolean; toB: boolean; lane: number };
 
 // A row is a session's card, or with a set the card of one of its subagents, depth levels below the session's agent.
 export type Row = { id: string; c: Conversation; a?: Subagent; depth: number };
 
 export type Chains = {
-  // The list with every chain kept together, a predecessor above the sessions that follow it, and each session's
-  // subagents right below it.
+  // The list with each review agent right below its session, and each session's subagents right below it.
   order: Row[];
   edges: Edge[];
-  // The lane of each line that leaves a card, by trunk, counted outwards from the cards.
+  talks: Talk[];
+  // The lane of each line that leaves a card, by trunk, counted outwards from the cards. Talks lie outside them all.
   lane: Map<string, number>;
   lanes: number;
-  // The chain neighbours of a session that are not in the list, such as filtered out, folded or in another group.
-  before: Map<string, Conversation>;
-  after: Map<string, Conversation[]>;
+  // The neighbours of a session that are not in the list, such as filtered out, folded or in another group.
+  reviews: Map<string, Conversation>;
+  reviewedBy: Map<string, Conversation[]>;
+  talksWith: Map<string, Conversation[]>;
   // The subagents of a session that fold away, whether they are folded or not.
   folded: Map<string, Subagent[]>;
 };
 
-// The trunk of an edge: the lines to a card's subagents leave it apart from those to the sessions that follow it.
+// The trunk of an edge: the lines to a card's subagents leave it apart from the one to its review agent.
 const trunk = (e: Edge) => (e.agent ? `${e.from}>` : e.from);
 
 // shownAgents lists the subagents of a session as a tree, each below the one that started it. Folded, it keeps the
@@ -46,33 +46,21 @@ function shownAgents(c: Conversation, all: boolean): Map<string, Subagent[]> {
   return kids;
 }
 
-// arrange keeps the chains of a list together. A chain sits where its first member in the list's order is, its members
-// in dependency order below it, the successors of one session oldest first.
+// arrange puts each review agent below its session and each session's subagents below it, and finds the sessions that
+// talk to each other.
 export function arrange(list: Conversation[], all: Conversation[], unfolded: (c: Conversation) => boolean = () => false): Chains {
   const byId = new Map(all.map((c) => [c.id, c]));
   const listed = new Set(list.map((c) => c.id));
-  const parent = new Map<string, string>();
-  const before = new Map<string, Conversation>();
-  for (const c of list) {
-    let p = lead(c);
-    for (const seen = new Set<string>(); p && !listed.has(p) && !seen.has(p); p = lead(byId.get(p))) seen.add(p);
-    if (p && listed.has(p)) parent.set(c.id, p);
-    if (p !== lead(c) && lead(c) && byId.has(lead(c)!)) before.set(c.id, byId.get(lead(c)!)!);
-  }
   const kids = new Map<string, Conversation[]>();
-  const after = new Map<string, Conversation[]>();
+  const reviews = new Map<string, Conversation>();
+  const reviewedBy = new Map<string, Conversation[]>();
   for (const c of all) {
-    const l = lead(c);
-    if (!l) continue;
-    if (parent.get(c.id) === l) kids.set(l, [...(kids.get(l) ?? []), c]);
-    else if (listed.has(l) && !listed.has(c.id)) after.set(l, [...(after.get(l) ?? []), c]);
+    const r = c.reviews && byId.get(c.reviews);
+    if (!r) continue;
+    if (listed.has(c.id) && listed.has(r.id)) kids.set(r.id, [...(kids.get(r.id) ?? []), c]);
+    else if (listed.has(c.id)) reviews.set(c.id, r);
+    else if (listed.has(r.id)) reviewedBy.set(r.id, [...(reviewedBy.get(r.id) ?? []), c]);
   }
-  for (const c of list) {
-    const p = parent.get(c.id);
-    if (p && p !== lead(c)) kids.set(p, [...(kids.get(p) ?? []), c]);
-  }
-  // A review agent comes right under its session, before the sessions that follow it.
-  for (const k of [...kids.values(), ...after.values()]) k.sort((a, b) => Number(!a.reviews) - Number(!b.reviews) || time(a.created) - time(b.created));
 
   const order: Row[] = [];
   const edges: Edge[] = [];
@@ -84,7 +72,7 @@ export function arrange(list: Conversation[], all: Conversation[], unfolded: (c:
     const out = agents.get(from) ?? [];
     let outer = -1;
     for (const a of out) {
-      edges.push({ from, to: a.id, skip: false, agent: true });
+      edges.push({ from, to: a.id, agent: true });
       order.push({ id: a.id, c, a, depth });
       outer = Math.max(outer, branch(c, agents, a.id, depth + 1));
     }
@@ -102,27 +90,58 @@ export function arrange(list: Conversation[], all: Conversation[], unfolded: (c:
     const agents = hidden.length && unfolded(c) ? shownAgents(c, true) : kept;
     let outer = branch(c, agents, c.id, 0);
     for (const k of kids.get(c.id) ?? []) {
-      edges.push({ from: c.id, to: k.id, skip: lead(k) !== c.id, review: !!k.reviews });
+      edges.push({ from: c.id, to: k.id, review: true });
       outer = Math.max(outer, walk(k));
     }
     if (!kids.has(c.id)) return outer;
     lane.set(c.id, outer + 1);
     return outer + 1;
   };
-  const listedById = new Map(list.map((c) => [c.id, c]));
   for (const c of list) {
     if (placed.has(c.id)) continue;
-    let root = c;
-    while (parent.has(root.id)) root = listedById.get(parent.get(root.id)!)!;
-    walk(root);
+    const r = c.reviews && listed.has(c.reviews) ? byId.get(c.reviews)! : c;
+    if (!placed.has(r.id)) walk(r);
   }
-  const lanes = lane.size ? Math.max(...lane.values()) + 1 : 0;
-  return { order, edges, lane, lanes, before, after, folded };
+  const base = lane.size ? Math.max(...lane.values()) + 1 : 0;
+
+  // Two sessions talk until one of them is closed.
+  const row = new Map(order.map((r, i) => [r.id, i] as const));
+  const pairs = new Map<string, Talk>();
+  const talksWith = new Map<string, Conversation[]>();
+  const partner = (id: string, c: Conversation) => {
+    const now = talksWith.get(id) ?? [];
+    if (!now.includes(c)) talksWith.set(id, [...now, c]);
+  };
+  for (const from of all) {
+    for (const id of from.talks ?? []) {
+      const to = byId.get(id);
+      if (!to || from.closed || to.closed) continue;
+      if (listed.has(from.id) && listed.has(to.id)) {
+        const [a, b] = row.get(from.id)! < row.get(to.id)! ? [from.id, to.id] : [to.id, from.id];
+        const t = pairs.get(`${a} ${b}`) ?? { a, b, toA: false, toB: false, lane: 0 };
+        if (to.id === a) t.toA = true;
+        else t.toB = true;
+        pairs.set(`${a} ${b}`, t);
+      } else if (listed.has(from.id)) partner(from.id, to);
+      else if (listed.has(to.id)) partner(to.id, from);
+    }
+  }
+  // A shorter talk lies closer to the cards, and talks that overlap take lanes of their own.
+  const talks = [...pairs.values()].sort((x, y) => row.get(x.b)! - row.get(x.a)! - (row.get(y.b)! - row.get(y.a)!));
+  const taken: Talk[] = [];
+  for (const t of talks) {
+    const overlaps = (u: Talk) => row.get(u.a)! <= row.get(t.b)! && row.get(t.a)! <= row.get(u.b)!;
+    for (t.lane = base; taken.some((u) => u.lane === t.lane && overlaps(u)); t.lane++);
+    taken.push(t);
+  }
+  const lanes = Math.max(base, ...talks.map((t) => t.lane + 1));
+  return { order, edges, talks, lane, lanes, reviews, reviewedBy, talksWith, folded };
 }
 
 const PORT = 7;
 const STEP = 7;
-// Where a line enters a card, level with its title, and where it leaves it, near the bottom.
+// Where a line enters a card, level with its title, and where it leaves it, near the bottom. A talk meets each card level
+// with its title.
 const IN = 17;
 const OUT = 13;
 
@@ -130,16 +149,16 @@ export const gutter = (lanes: number) => (lanes ? PORT + lanes * STEP + 3 : 0);
 
 type Box = { top: number; bottom: number; right: number };
 
-// ChainLinks draws the edges in the gutter on the right of the cards: a line leaves the right side of a predecessor and
-// enters the right side of each session that follows it.
+// ChainLinks draws the lines in the gutter on the right of the cards: one leaves the right side of a card and enters the
+// right side of each subagent or review agent it started, and a talk joins the right sides of two sessions.
 export function ChainLinks({ chains, hot, children }: { chains: Chains; hot?: (id: string) => boolean; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
   const [boxes, setBoxes] = useState<Map<string, Box>>(new Map());
   // Cards that trade places keep their sizes, so a new order has to measure again.
-  const key = chains.edges.map((e) => `${e.from}>${e.to}`).join() + "|" + chains.order.map((r) => r.id).join();
+  const key = [...chains.edges.map((e) => `${e.from}>${e.to}`), ...chains.talks.map((t) => `${t.a}-${t.b}`)].join() + "|" + chains.order.map((r) => r.id).join();
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !chains.edges.length) return;
+    if (!el || !chains.edges.length && !chains.talks.length) return;
     const measure = () => {
       const base = el.getBoundingClientRect();
       const next = new Map<string, Box>();
@@ -166,7 +185,7 @@ export function ChainLinks({ chains, hot, children }: { chains: Chains; hot?: (i
     const ends = out.map((e) => [e, boxes.get(e.to)] as const).filter((x): x is readonly [Edge, Box] => !!x[1]);
     if (!a || !ends.length) continue;
     const x = a.right + PORT + chains.lane.get(key)! * STEP + 0.5;
-    // The line to a card's subagents runs inside the line to its successors, so it leaves below it and they never cross.
+    // The line to a card's subagents runs inside the line to its review agent, so it leaves below it and they never cross.
     const y0 = Math.round(a.bottom - (!agent && chains.lane.has(`${id}>`) ? OUT + STEP : OUT)) + 0.5;
     const yEnd = Math.round(ends[ends.length - 1][1].top + IN) + 0.5;
     const on = hot?.(id);
@@ -176,11 +195,24 @@ export function ChainLinks({ chains, hot, children }: { chains: Chains; hot?: (i
     for (const [e, b] of ends) {
       const y = Math.round(b.top + IN) + 0.5;
       const lit = on || hot?.(e.to);
-      const cls = [lit && "on", e.skip && "skip", agent && "agent", e.review && "review"].filter(Boolean).join(" ");
-      // A lit successor lights its whole way from the predecessor; only its own leg shows the skip.
+      const cls = [lit && "on", agent && "agent", e.review && "review"].filter(Boolean).join(" ");
+      // A lit card lights its whole way from the one that started it.
       if (lit && !on) paths.push(<path key={`w${e.to}`} class="leg on" d={`M${a.right} ${y0}H${x}V${y}`} />);
       paths.push(<path key={`l${e.to}`} class={`leg ${cls}`} d={`M${x} ${y}H${b.right + 5}`} />);
-      paths.push(<path key={`h${e.to}`} class={`head ${cls}`} d={`M${b.right + 5} ${y - 3.5}L${b.right + 1} ${y}L${b.right + 5} ${y + 3.5}Z`} />);
+      paths.push(head(`h${e.to}`, cls, b, y));
+    }
+  }
+  for (const t of chains.talks) {
+    const a = boxes.get(t.a);
+    const b = boxes.get(t.b);
+    if (!a || !b) continue;
+    const x = Math.max(a.right, b.right) + PORT + t.lane * STEP + 0.5;
+    const ya = Math.round(a.top + IN) + 0.5;
+    const yb = Math.round(b.top + IN) + 0.5;
+    const cls = `talk${hot?.(t.a) || hot?.(t.b) ? " on" : ""}`;
+    paths.push(<path key={`k${t.a}-${t.b}`} class={`leg ${cls}`} d={`M${a.right + (t.toA ? 5 : 0)} ${ya}H${x}V${yb}H${b.right + (t.toB ? 5 : 0)}`} />);
+    for (const [end, box, y, to] of [["a", a, ya, t.toA], ["b", b, yb, t.toB]] as const) {
+      paths.push(to ? head(`k${t.a}-${t.b}${end}`, cls, box, y) : <rect key={`k${t.a}-${t.b}${end}`} class={`port ${cls}`} x={box.right} y={y - 1.5} width={3} height={3} />);
     }
   }
   return (
@@ -195,6 +227,10 @@ export function ChainLinks({ chains, hot, children }: { chains: Chains; hot?: (i
   );
 }
 
+const head = (key: string, cls: string, b: Box, y: number) => (
+  <path key={key} class={`head ${cls}`} d={`M${b.right + 5} ${y - 3.5}L${b.right + 1} ${y}L${b.right + 5} ${y + 3.5}Z`} />
+);
+
 function same(a: Map<string, Box>, b: Map<string, Box>) {
   if (a.size !== b.size) return false;
   for (const [k, v] of a) {
@@ -204,27 +240,32 @@ function same(a: Map<string, Box>, b: Map<string, Box>) {
   return true;
 }
 
-// ChainRefs names the chain neighbours a card has outside the drawn lines.
-export function ChainRefs({ chains, id }: { chains: Chains; id: string }) {
-  const before = chains.before.get(id);
-  const after = chains.after.get(id) ?? [];
-  if (!before && !after.length) return null;
-  const word = chains.order.find((r) => r.id === id && !r.a)?.c.reviews ? "Reviews" : "After";
+// ChainRefs names the neighbours a card has outside the drawn lines, each a link that opens it.
+export function ChainRefs({ chains, id, onOpen }: { chains: Chains; id: string; onOpen: (id: string) => void }) {
+  const reviews = chains.reviews.get(id);
+  const refs: [string, Conversation][] = [
+    ...(reviews ? [["Reviews", reviews] as [string, Conversation]] : []),
+    ...(chains.reviewedBy.get(id) ?? []).map((c) => ["Reviewed by", c] as [string, Conversation]),
+    ...(chains.talksWith.get(id) ?? []).map((c) => ["Talks with", c] as [string, Conversation]),
+  ];
+  if (!refs.length) return null;
   return (
     <div class="chain-refs">
-      {before && (
-        <div class="chain-ref" title={`${word} ${before.title || "Untitled"}`}>
-          <i class="icon icon-chain" />
+      {refs.map(([word, c]) => (
+        <button
+          type="button"
+          class="chain-ref"
+          key={c.id}
+          title={`Open ${c.title || "Untitled"}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen(c.id);
+          }}
+        >
+          <i class={`icon icon-${word === "Talks with" ? "send" : "chain"}`} />
           <span>{word}</span>
-          <bdi>{before.title || "Untitled"}</bdi>
-        </div>
-      )}
-      {after.map((c) => (
-        <div class="chain-ref" key={c.id} title={`${c.reviews ? "Reviewed by" : "Then"} ${c.title || "Untitled"}`}>
-          <i class="icon icon-chain" />
-          <span>{c.reviews ? "Reviewed by" : "Then"}</span>
           <bdi>{c.title || "Untitled"}</bdi>
-        </div>
+        </button>
       ))}
     </div>
   );

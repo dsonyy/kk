@@ -159,25 +159,21 @@ func TestSubagentCards(t *testing.T) {
 	writeImage(t, filepath.Join(e.fake, "shot.png"), func(b *bytes.Buffer, i image.Image) error { return png.Encode(b, i) })
 	id := e.mustKK("new", "claude", "-m", "opus", "-C", e.work, "start 3 agents nested image worktree")
 	c := e.waitFor("four running subagents", id, func(c convView) bool { return len(c.Subagents) == 4 && (turnEnded(c) || c.Status == statusBackground) })
-	next := e.mustKK("new", "claude", "-C", e.work, "--after", id, "then this")
 	first, nested, second, third := subagent(c, "Agent task 1"), subagent(c, "Agent task 2"), subagent(c, "Agent task 3"), subagent(c, "Agent task 4")
 
 	p := e.openPage(1600, 900)
 	for _, a := range []subagentView{first, nested, second, third} {
 		p.until(tileOf(".sidebar", a.ID))
 	}
-	// Each subagent hangs below its parent, its nested one below it, and the queued successor after them.
+	// Each subagent hangs below its parent, its nested one below it.
 	var order []string
 	p.eval(`[...document.querySelectorAll(".sidebar .tile")].map((t) => t.dataset.chain)`, &order)
-	if want := []string{id, first.ID, nested.ID, second.ID, third.ID, next}; !slices.Equal(order, want) {
+	if want := []string{id, first.ID, nested.ID, second.ID, third.ID}; !slices.Equal(order, want) {
 		t.Errorf("sidebar order %v, want %v", order, want)
 	}
-	var edges struct{ Agent, Chain int }
-	edgeCount := `(() => { const legs = [...document.querySelectorAll(".sidebar .chain-links .leg")]; return { agent: legs.filter((l) => l.classList.contains("agent")).length, chain: legs.filter((l) => !l.classList.contains("agent")).length } })()`
-	p.until(`document.querySelectorAll(".sidebar .chain-links .leg").length === 5`)
-	p.eval(edgeCount, &edges)
-	if edges.Agent != 4 || edges.Chain != 1 {
-		t.Errorf("edges: %+v, want 4 to subagents and 1 to the successor", edges)
+	p.until(`document.querySelectorAll(".sidebar .chain-links .leg").length === 4`)
+	if n := len(p.texts(".sidebar .chain-links .leg.agent")); n != 4 {
+		t.Errorf("%d lines to subagents, want 4", n)
 	}
 	if text := p.texts(fmt.Sprintf(`.sidebar .tile[data-chain="%s"] .title`, first.ID)); len(text) != 1 || text[0] != "Agent task 1" {
 		t.Errorf("subagent title: %v", text)
@@ -224,10 +220,9 @@ func TestSubagentCards(t *testing.T) {
 	p.until(fmt.Sprintf(`document.getElementById("panel-%s")`, id))
 
 	// A closed parent takes its subagents with it.
-	e.mustKK("close", next)
 	e.mustKK("close", id)
 	p.view("Agents")
-	p.until(fmt.Sprintf(`%s?.classList.contains("closed") && document.querySelectorAll(".sidebar .tile.closed").length === 2`, tileOf(".sidebar", id)))
+	p.until(fmt.Sprintf(`%s?.classList.contains("closed") && document.querySelectorAll(".sidebar .tile.closed").length === 1`, tileOf(".sidebar", id)))
 	p.eval(`document.querySelector(".sidebar .group").open || document.querySelector(".sidebar .group > summary").click()`, nil)
 	p.until(`document.querySelector(".sidebar .group").open`)
 	p.until(fmt.Sprintf(`%s?.querySelector(".agents-fold")?.textContent === "2 done, 1 failed, 1 stopped subagents"`, tileOf(".sidebar", id)))
@@ -240,38 +235,40 @@ func TestSubagentCards(t *testing.T) {
 	p.shot("subagents-closed-unfolded")
 }
 
-// chainEnds is where the line from a session to its queued successor leaves and enters, beside the cards of both, in
-// the coordinates of the lines.
-type chainEnds struct {
-	Out, In    float64
-	From, To   struct{ Top, Bottom, Right float64 }
-	Port, Head float64
+// talkEnds is where the line between two talking sessions meets each card, the upper one first, in the coordinates
+// of the lines.
+type talkEnds struct {
+	Upper, Lower struct{ Top, Right float64 }
+	Ys, Xs       []float64
+	Heads        int
 }
 
-func (p *page) chainEnds(part, from, to string) chainEnds {
-	p.t.Helper()
-	var got chainEnds
-	p.eval(fmt.Sprintf(`(() => {
-		const tile = (id) => document.querySelector(%q + ' .tile[data-chain="' + id + '"]');
-		const a = tile(%q), b = tile(%q), box = a.closest(".chained").getBoundingClientRect();
-		const rel = (r) => ({ top: r.top - box.top, bottom: r.bottom - box.top, right: r.right - box.left });
-		const svg = a.closest(".chained").querySelector(".chain-links");
-		const trunk = [...svg.querySelectorAll(".trunk:not(.agent)")].map((t) => t.getAttribute("d").match(/^M([\d.]+) ([\d.]+)H[\d.]+V([\d.]+)$/))[0];
-		const head = [...svg.querySelectorAll(".head:not(.agent)")].map((h) => +h.getAttribute("d").match(/^M[\d.]+ [\d.]+L([\d.]+)/)[1])[0];
-		return { out: +trunk[2], in: +trunk[3], port: +trunk[1], head, from: rel(a.getBoundingClientRect()), to: rel(b.getBoundingClientRect()) };
-	})()`, part, from, to), &got)
-	return got
-}
-
-// The line from a session to its queued successor leaves the session near its bottom and enters the successor level
-// with its title, wherever the two cards go in the list.
-func (e *env) checkChain(p *page, part, from, to, when string) {
+// The line between two sessions that talk meets each card level with its title, with a head at the one that got the
+// message, wherever the two cards go in the list.
+func (e *env) checkTalk(p *page, part, from, to, when string) {
 	e.t.Helper()
-	var got chainEnds
+	var got talkEnds
 	for end := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		got = p.chainEnds(part, from, to)
-		ok := got.Out > (got.From.Top+got.From.Bottom)/2 && got.Out < got.From.Bottom && math.Abs(got.In-(got.To.Top+17.5)) <= 1 &&
-			math.Abs(got.Port-got.From.Right) <= 1 && math.Abs(got.Head-(got.To.Right+1)) <= 1
+		p.eval(fmt.Sprintf(`(() => {
+			const tile = (id) => document.querySelector(%[1]q + ' .tile[data-chain="' + id + '"]');
+			const a = tile(%[2]q), b = tile(%[3]q), box = a.closest(".chained").getBoundingClientRect();
+			const rel = (r) => ({ top: r.top - box.top, right: r.right - box.left });
+			const [upper, lower] = a.getBoundingClientRect().top < b.getBoundingClientRect().top ? [a, b] : [b, a];
+			const svg = a.closest(".chained").querySelector(".chain-links");
+			const d = svg?.querySelector(".leg.talk")?.getAttribute("d").match(/^M([\d.]+) ([\d.]+)H[\d.]+V([\d.]+)H([\d.]+)$/) ?? [];
+			const head = [...(svg?.querySelectorAll(".head.talk") ?? [])].map((h) => +h.getAttribute("d").match(/^M[\d.]+ ([\d.]+)L/)[1] + 3.5);
+			const toUpper = upper === b;
+			return { upper: rel(upper.getBoundingClientRect()), lower: rel(lower.getBoundingClientRect()), ys: [+d[2], +d[3], ...head], xs: [+d[1], +d[4], toUpper ? 1 : 0], heads: head.length };
+		})()`, part, from, to), &got)
+		ok := len(got.Ys) == 3 && got.Heads == 1 && math.Abs(got.Ys[0]-(got.Upper.Top+17.5)) <= 1 && math.Abs(got.Ys[1]-(got.Lower.Top+17.5)) <= 1
+		if ok {
+			headY, upperX, lowerX := got.Ys[2], got.Upper.Right, got.Lower.Right
+			if got.Xs[2] == 1 {
+				ok = math.Abs(headY-got.Ys[0]) <= 1 && math.Abs(got.Xs[0]-(upperX+5)) <= 1 && math.Abs(got.Xs[1]-lowerX) <= 1
+			} else {
+				ok = math.Abs(headY-got.Ys[1]) <= 1 && math.Abs(got.Xs[0]-upperX) <= 1 && math.Abs(got.Xs[1]-(lowerX+5)) <= 1
+			}
+		}
 		if ok {
 			return
 		}
@@ -279,13 +276,12 @@ func (e *env) checkChain(p *page, part, from, to, when string) {
 			break
 		}
 	}
-	e.t.Errorf("%s, %s: the line leaves at y %.1f and enters at y %.1f; the predecessor spans %.1f-%.1f, the successor %.1f-%.1f",
-		part, when, got.Out, got.In, got.From.Top, got.From.Bottom, got.To.Top, got.To.Bottom)
+	e.t.Errorf("%s, %s: the talk line %+v", part, when, got)
 }
 
-// The sidebar of a directory moves a session with finished subagents and its queued successor below an unrelated session
-// that becomes active and back, and the line between them moves with their cards.
-func TestChainFollowsSortedCards(t *testing.T) {
+// A session that sends another one a message with kk send is joined to it by a line, which follows their cards when
+// they move in the list, until one of them is closed.
+func TestTalkFollowsSortedCards(t *testing.T) {
 	e := newEnv(t)
 	other := e.mustKK("new", "claude", "-C", e.work, "-g", "Refactor kk tasks", "Tasky refactor")
 	e.waitFor("the other session idle", other, turnEnded)
@@ -297,30 +293,37 @@ func TestChainFollowsSortedCards(t *testing.T) {
 		s := states(c)
 		return s["Agent task 1"] == "done" && s["Agent task 2"] == "done" && turnEnded(c)
 	})
-	next := e.mustKK("new", "claude", "-C", e.work, "-g", "Kk bundle configuration", "-after", pred, "Explain the ticket")
+	next := e.mustKK("new", "claude", "-C", e.work, "-g", "Kk bundle configuration", "Explain the ticket")
+	e.waitFor("the second session idle", next, turnEnded)
+	if _, err := e.as(next, "send", pred, "what did you find"); err != nil {
+		t.Fatal(err)
+	}
+	e.waitFor("the message answered", pred, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: what did you find") && turnEnded(c) })
+	if c := e.conv(next); !slices.Equal(c.Talks, []string{pred}) {
+		t.Fatalf("talks of the sender: %v", c.Talks)
+	}
 
 	p := e.openPage(1600, 900)
 	p.dirTab(filepath.Base(e.work))
-	order := func(want ...string) {
-		t.Helper()
-		p.until(fmt.Sprintf(`[...document.querySelectorAll(".sidebar .tile")].map((t) => t.dataset.chain).join() === %q`, strings.Join(want, ",")))
-	}
-	fold := fmt.Sprintf(`%s?.querySelector(".agents-fold")?.textContent === "2 done subagents"`, tileOf(".sidebar", pred))
-	p.until(fold)
-	order(pred, next, other)
-	e.checkChain(p, ".sidebar", pred, next, "first drawn")
-	p.shot("chain-sorted")
+	p.until(fmt.Sprintf(`%s?.querySelector(".agents-fold")?.textContent === "2 done subagents"`, tileOf(".sidebar", pred)))
+	e.checkTalk(p, ".sidebar", next, pred, "first drawn")
+	p.shot("talk-sorted")
 
-	// A message to the other session puts it first, and one to the chained session brings that back above it.
+	// A message to the other session puts it first, and one to the first session brings that back above it.
+	below := func(a, b string) string {
+		return fmt.Sprintf(`%s.getBoundingClientRect().top > %s.getBoundingClientRect().top`, tileOf(".sidebar", a), tileOf(".sidebar", b))
+	}
 	e.mustKK("send", other, "hello")
 	e.waitFor("the other session answered", other, func(c convView) bool { return turnEnded(c) && hasEvent(c, "user", "hello") })
-	order(other, pred, next)
-	e.checkChain(p, ".sidebar", pred, next, "below the other session")
-	p.shot("chain-sorted-below")
+	p.until(below(pred, other))
+	e.checkTalk(p, ".sidebar", next, pred, "below the other session")
+	p.shot("talk-sorted-below")
 	e.mustKK("send", pred, "hello")
 	e.waitFor("the session answered", pred, func(c convView) bool { return turnEnded(c) && hasEvent(c, "user", "hello") })
-	order(pred, next, other)
-	p.until(fold)
-	e.checkChain(p, ".sidebar", pred, next, "back above")
-	p.shot("chain-sorted-above")
+	p.until(below(other, pred))
+	e.checkTalk(p, ".sidebar", next, pred, "back above")
+
+	// Closing one of the two takes the line away.
+	e.mustKK("close", next)
+	p.until(`!document.querySelector(".sidebar .chain-links .leg.talk")`)
 }

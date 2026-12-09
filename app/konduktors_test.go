@@ -314,3 +314,29 @@ func TestKonduktorPanel(t *testing.T) {
 	p.click(`document.querySelector(".side-panel .conv-head button[aria-label='Close']")`)
 	p.until(`document.querySelector(".side-panel .konduktor-hint")`)
 }
+
+// A session that writes to another one with kk send keeps it in its talks, once. Messages from and to konduktors and
+// from the user leave the talks alone.
+func TestTalks(t *testing.T) {
+	e := newCoordinatorEnv(t)
+	a := e.asKonduktor("new", "claude", "-C", e.work, "first")
+	b := e.asKonduktor("new", "claude", "-C", e.work, "second")
+	e.waitFor("answer", a, turnEnded)
+	e.waitFor("answer", b, turnEnded)
+	e.mustKK("send", b, "from the user")
+	e.asKonduktor("send", b, "from the konduktor")
+	e.mustAs(a, "send", b, "hello")
+	e.mustAs(a, "send", b, "again")
+	e.mustAs(a, "send", coordinatorID, "to the konduktor")
+	e.waitFor("the messages", b, func(c convView) bool { return hasEvent(c, kindUser, "again") })
+	e.stop()
+	e.start()
+	if c := e.conv(a); !slices.Equal(c.Talks, []string{b}) {
+		t.Fatalf("talks of the sender: %v", c.Talks)
+	}
+	for _, id := range []string{b, coordinatorID} {
+		if c := e.conv(id); len(c.Talks) != 0 {
+			t.Fatalf("talks of %s: %v", id, c.Talks)
+		}
+	}
+}

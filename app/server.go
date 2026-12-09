@@ -188,8 +188,6 @@ func (s *Server) routes() *http.ServeMux {
 	api("PUT /api/conversations/{id}/title", s.handleTitle)
 	api("PUT /api/conversations/{id}/schedule", s.handleSchedule)
 	api("DELETE /api/conversations/{id}/schedule", s.handleUnschedule)
-	api("POST /api/conversations/{id}/start", s.handleStart)
-	api("POST /api/conversations/{id}/prompt", s.handlePrompt)
 	api("POST /api/conversations/{id}/handover", s.handleHandover)
 	api("GET /api/konduktors", s.handleKonduktors)
 	api("POST /api/konduktors", s.handleStartKonduktor)
@@ -443,8 +441,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 		Group string `json:"group"`
 		// Konduktor hands a conversation the user starts to the konduktor, as if the konduktor had started it.
 		Konduktor bool `json:"conductor"`
-		// After queues the conversation behind another one. It waits with its prompt until kk start.
-		After string `json:"after"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -466,9 +462,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 	now := time.Now()
 	byAgent := !byUser(r) || in.Konduktor
 	if in.Session != "" {
-		if in.After != "" {
-			return nil, fail(400, "an earlier session resumes now and cannot wait for another")
-		}
 		if in.Worktree {
 			return nil, fail(400, "an earlier session resumes in its own directory, not in a new worktree")
 		}
@@ -499,15 +492,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 		return nil, fail(400, "prompt is empty")
 	}
 	c := Conversation{ID: newID(), Harness: in.Harness, Model: in.Model, Dir: dir, Prompt: in.Prompt, Title: firstLine(in.Prompt, 80), Created: now, Seen: now, ByAgent: byAgent}
-	if in.After != "" {
-		c.Group = s.groupName(c.Project(), in.Group)
-		s.own(&c, r, in.Konduktor)
-		c, err := s.queue(c, in.After, in.Worktree)
-		if err != nil {
-			return nil, err
-		}
-		return s.view(c), nil
-	}
 	if in.Worktree {
 		c.Repo = dir
 		if c.Dir, err = addWorktree(dir, worktreeBranch(c.Title, c.ID)); err != nil {
@@ -657,8 +641,6 @@ func (s *Server) handleSend(r *http.Request) (any, error) {
 		}
 		text := from + "\n" + in.Text
 		switch {
-		case c.Status == statusQueued:
-			return nil, fail(409, "the session is queued and has not started")
 		case !s.alive(c):
 			// One that sleeps or exited comes back with the message, as it does for a comment.
 			resume := s.canResume(c)
@@ -676,9 +658,6 @@ func (s *Server) handleSend(r *http.Request) (any, error) {
 			return nil, err
 		}
 		return map[string]bool{"ok": true}, nil
-	}
-	if c.Status == statusQueued {
-		return nil, fail(409, "the session is queued, start it first")
 	}
 	if !s.alive(c) {
 		return nil, fail(409, "the agent is not running, resume it first")
@@ -705,7 +684,23 @@ func (s *Server) handleSend(r *http.Request) (any, error) {
 		s.driven(c.ID, r)
 		s.markSeen(c.ID)
 	}
+	if !byUser(r) && c.Role == "" {
+		s.talked(r.Header.Get(agentHeader), c.ID)
+	}
 	return map[string]bool{"ok": true}, nil
+}
+
+// talked records that the agent of one session sent a message to another session, for the line between their cards.
+func (s *Server) talked(from, to string) {
+	if _, changed := s.store.update(from, func(c *Conversation) bool {
+		if c.Role != "" || c.ID == to || slices.Contains(c.Talks, to) {
+			return false
+		}
+		c.Talks = append(c.Talks, to)
+		return true
+	}); changed {
+		s.publish(from)
+	}
 }
 
 func (s *Server) handleKeys(r *http.Request) (any, error) {
@@ -948,17 +943,6 @@ func (s *Server) handleResume(r *http.Request) (any, error) {
 	if s.alive(c) {
 		return nil, fail(409, "the agent is already running")
 	}
-	if c.Status == statusQueued {
-		if !c.Closed {
-			return nil, fail(409, "the session is queued, start it instead")
-		}
-		c, _ = s.store.update(c.ID, func(c *Conversation) bool {
-			c.Closed, c.ClosedAt = false, time.Time{}
-			return true
-		})
-		s.publish(c.ID)
-		return s.view(c), nil
-	}
 	if c.Role != "" {
 		k, err := s.konduktorFor(c.Scope, "")
 		if err != nil {
@@ -999,13 +983,10 @@ func (s *Server) handleClose(r *http.Request) (any, error) {
 	}
 	s.store.update(c.ID, func(c *Conversation) bool {
 		c.Closed, c.ClosedAt, c.Attention = true, time.Now(), ""
-		if c.Status != statusQueued {
-			c.Status = statusExited
-		}
+		c.Status = statusExited
 		c.Sleeping, c.Schedule = false, nil
 		return true
 	})
-	s.closeNotice(c.ID)
 	// A review agent has nothing to answer once its session is closed.
 	if a, ok := s.reviewAgent(c.ID); ok && !a.Closed {
 		s.controlled(a.ID)
@@ -1250,7 +1231,6 @@ func (s *Server) tick() {
 	now := time.Now()
 	startTimeout := s.cfg().startTimeout()
 	notify := s.cfg().coordinator()
-	queued := s.queued()
 	for _, c := range s.store.list() {
 		if c.Closed {
 			continue
@@ -1333,7 +1313,7 @@ func (s *Server) tick() {
 		s.flushReview(cur)
 		s.alertUser(cur, now)
 		if notify {
-			s.observe(cur, events != nil, len(queued[c.ID]) > 0, now)
+			s.observe(cur, events != nil, now)
 		}
 		if c.Role == coordinatorID {
 			s.maybeCompact(c, now)

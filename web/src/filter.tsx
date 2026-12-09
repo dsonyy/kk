@@ -25,7 +25,6 @@ const states: Record<string, (c: Conversation) => boolean> = {
   "konduktor's turn": (c) => !c.closed && c.waiting_for === "conductor",
   "Action required": (c) => !c.closed && !!c.attention,
   Idle: (c) => !c.closed && c.status === "idle",
-  Queued: (c) => !c.closed && c.status === "queued",
   Exited: (c) => !c.closed && c.status === "exited" && !c.sleeping,
   Sleeping: (c) => !c.closed && !!c.sleeping,
   Scheduled: (c) => !!c.schedule,

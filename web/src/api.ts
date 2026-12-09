@@ -34,10 +34,9 @@ export type Conversation = {
   last_message: string;
   activity: string;
   turn_ended: string;
-  // A queued session waits with its prompt for a start; no agent runs yet.
-  status: "queued" | "starting" | "working" | "background" | "idle" | "exited";
-  // The session this one follows in a chain.
-  after?: string;
+  status: "starting" | "working" | "background" | "idle" | "exited";
+  // The sessions this one's agent sent a message to with kk send.
+  talks?: string[];
   prompt?: string;
   attention?: string;
   // Who has to act on an agent that stopped; empty while it works.
