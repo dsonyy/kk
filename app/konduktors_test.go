@@ -340,3 +340,17 @@ func TestTalks(t *testing.T) {
 		}
 	}
 }
+
+// The Stats tab counts a konduktor in the directory it drives; the main one stays in kk's own directory.
+func TestKonduktorActivityInItsDirectory(t *testing.T) {
+	e := newCoordinatorEnv(t)
+	alpha := filepath.Join(e.work, "alpha")
+	k := e.startKonduktor(alpha, "hello alpha")
+	projects := map[string]string{}
+	for _, r := range activity(e) {
+		projects[r.ID] = r.Project
+	}
+	if projects[k] != alpha || projects[coordinatorID] != e.home {
+		t.Fatalf("projects: %v", projects)
+	}
+}

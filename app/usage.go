@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"log"
 	"maps"
 	"net/http"
 	"os"
@@ -486,7 +487,12 @@ type activityRow struct {
 func (s *Server) handleActivity(*http.Request) (any, error) {
 	out := []activityRow{}
 	for _, c := range s.store.list() {
-		out = append(out, activityRow{c.ID, c.Role, c.Harness, c.Project(), usageParser[c.Harness] != nil, c.Created, c.LastMessage, c.Closed, c.TotalActivity()})
+		project := c.Project()
+		// A konduktor works for the directory it drives. The main one drives every directory without its own.
+		if c.Role == coordinatorID && c.Scope != "" {
+			project = c.Scope
+		}
+		out = append(out, activityRow{c.ID, c.Role, c.Harness, project, usageParser[c.Harness] != nil, c.Created, c.LastMessage, c.Closed, c.TotalActivity()})
 	}
 	return out, nil
 }
@@ -494,9 +500,13 @@ func (s *Server) handleActivity(*http.Request) (any, error) {
 // remeter counts the usage of every Claude Code transcript that conversations keep, and the context of the current
 // one, again, so that what an earlier version of kk stored follows the current count. The tick does so only for open
 // conversations. It keeps the turns and tools, which only the full parser counts, and what is stored for a file that
-// is gone.
+// is gone. A conversation with nothing stored is counted in full once.
 func (s *Server) remeter() {
 	for _, c := range s.store.list() {
+		if len(c.Transcripts) == 0 {
+			s.backfill(c)
+			continue
+		}
 		if c.Harness != "claude" {
 			continue
 		}
@@ -527,4 +537,34 @@ func (s *Server) remeter() {
 			return changed
 		})
 	}
+}
+
+// backfill counts the current transcript of a conversation that has no activity stored, one that closed before kk
+// counted usage, with the full parser for its turns and tools, and the transcripts of its subagents.
+func (s *Server) backfill(c Conversation) {
+	parse := parserFor(c.Harness)
+	if c.Transcript == "" || parse == nil {
+		return
+	}
+	t := newTail(c.Transcript)
+	if _, err := t.read(parse); err != nil {
+		return
+	}
+	found := map[string]Activity{c.Transcript: t.Activity.clone()}
+	if list := subagents[c.Harness]; list != nil {
+		for _, p := range list(c) {
+			sub := newTail(p)
+			if _, err := sub.read(usageParser[c.Harness]); err == nil {
+				found[p] = sub.Activity.clone()
+			}
+		}
+	}
+	s.store.update(c.ID, func(c *Conversation) bool {
+		if len(c.Transcripts) > 0 {
+			return false
+		}
+		c.Transcripts = found
+		return true
+	})
+	log.Printf("conversation %s: activity counted from its transcripts", c.ID)
 }
