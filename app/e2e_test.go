@@ -480,6 +480,64 @@ func TestServerRestartKeepsAgents(t *testing.T) {
 	}
 }
 
+// After a restart the server reads the transcript of every open session again. The page loads the list meanwhile, and
+// an empty answer there looks like every session and directory is gone.
+func TestListAnswersWhileTranscriptsAreRead(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "codex", "-C", e.work, "before restart")
+	c := e.waitFor("answer", id, func(c convView) bool { return turnEnded(c) && c.Transcript != "" })
+	e.stop()
+	// A pipe nobody writes to stands for a transcript that takes long to read.
+	os.Remove(c.Transcript)
+	if err := syscall.Mkfifo(c.Transcript, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan error, 1)
+	go func() { started <- e.launch() }()
+	release := func() {
+		if w, err := os.OpenFile(c.Transcript, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			w.Close()
+		}
+	}
+	t.Cleanup(func() {
+		for {
+			select {
+			case <-started:
+				return
+			case <-time.After(50 * time.Millisecond):
+				release()
+			}
+		}
+	})
+	sock := filepath.Join(e.home, "kk.sock")
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, Dial: func(_, _ string) (net.Conn, error) { return net.Dial("unix", sock) }}}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		conn, err := net.Dial("unix", sock)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server does not listen: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// The first tick has taken the transcript by now.
+	time.Sleep(time.Second)
+	for _, path := range []string{"/api/conversations?all=1", "/api/konduktors"} {
+		resp, err := client.Get("http://kk" + path)
+		if err != nil {
+			t.Fatalf("%s while a transcript is read: %v", path, err)
+		}
+		out, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if path != "/api/konduktors" && !strings.Contains(string(out), id) {
+			t.Fatalf("%s lacks the session: %s", path, out)
+		}
+	}
+}
+
 func TestWindowNamedLikeSession(t *testing.T) {
 	sock := fmt.Sprintf("kk-test-host-%d", time.Now().UnixNano())
 	out, err := exec.Command("tmux", "-L", sock, "-f", "/dev/null", "new-session", "-d", "-s", "host", "-n", tmuxSession, "-P", "-F", "#{socket_path},#{pid},0 #{pane_id}", "sleep 600").Output()
