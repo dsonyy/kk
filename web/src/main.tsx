@@ -11,10 +11,10 @@ import { Glenz } from "./glenz";
 import { Load } from "./load";
 import { ImageViewer, linkImages, showImages } from "./images";
 import { fitTables } from "./tables";
-import { Board, CardTitle, Star } from "./board";
+import { CardTitle, Star } from "./card";
 import { arrange, ChainLinks, ChainRefs, type Chains } from "./chain";
 import { AgentsFold, AgentTile, agentState, useUnfolded } from "./subagents";
-import { byActivity, byName, compare, Filters, matches, shortName, useFilter, useSort, acknowledge, blinks } from "./filter";
+import { byActivity, byName, Filters, matches, shortName, useFilter, acknowledge, blinks } from "./filter";
 import { Attachments, PromptInput, useAttachments, useSkills, withPaths } from "./prompt";
 import { UserMessage, useRewind } from "./rewind";
 import { SettingsView } from "./settings";
@@ -34,7 +34,7 @@ const COORDINATOR = "coordinator";
 // How many events a conversation loads at first, and how many more each time the user scrolls up to the oldest.
 const CHUNK = 200;
 // A directory shows its sessions in the views of the second level; the global tabs are the same in every directory.
-const views = ["Agents", "Sessions", "Review", "Stats"] as const;
+const views = ["Agents", "Review", "Stats"] as const;
 const globals = ["Logs", "Tmux", "Settings"] as const;
 type Tab = (typeof views)[number] | (typeof globals)[number];
 const isView = (t: Tab) => (views as readonly string[]).includes(t);
@@ -175,7 +175,6 @@ function App() {
   const [sessions, setList] = useState<Conversation[]>([]);
   const [, setAcknowledged] = useState(0);
   const [filter, setFilter] = useFilter();
-  const [sort, setSort] = useSort();
   const [place, setPlace] = useState<Place>(readHash);
   const placeRef = useRef(place);
   const { tab, dir, panels } = place;
@@ -186,12 +185,12 @@ function App() {
   // Inside a directory the directory filter has nothing to choose; it stays saved for All.
   const mine = dir ? sessions.filter((c) => c.project === dir) : sessions;
   const scoped = dir ? { ...filter, dirs: [] } : filter;
-  const shown = mine.filter((c) => matches(scoped, c)).sort(compare(sort));
-  // Closed sessions come after the open ones in the sidebar; both keep the chosen order.
+  const shown = mine.filter((c) => matches(scoped, c));
+  // Closed sessions come after the open ones in the sidebar; both keep the last active first.
   const list = [...shown.filter((c) => !c.closed), ...shown.filter((c) => c.closed)];
   const empty = mine.length ? "No sessions match the filters." : dir ? "No sessions in this directory." : "No sessions yet.";
   const filters = () => (
-    <Filters sessions={mine} shown={shown.length} filter={scoped} dirs={!dir} onChange={(f) => setFilter(dir ? { ...f, dirs: filter.dirs } : f)} sort={sort} onSort={setSort} />
+    <Filters sessions={mine} shown={shown.length} filter={scoped} dirs={!dir} onChange={(f) => setFilter(dir ? { ...f, dirs: filter.dirs } : f)} />
   );
   // Groups whose sessions are all closed start collapsed; opening one lasts until the page reloads.
   const [unfolded, setUnfolded] = useState<string[]>([]);
@@ -199,6 +198,7 @@ function App() {
   const allClosed = (inGroup: (c: Conversation) => boolean) => sessions.filter(inGroup).every((c) => c.closed);
   const [details, setDetails] = useState<Record<string, Conversation>>({});
   const [creating, setCreating] = useState(false);
+  const reviewed = useRef(false);
   const loaded = useRef(new Set<string>());
   const onAlert = useRef((_: Alert) => {});
   const onOpen = useRef((_: string) => {});
@@ -375,6 +375,16 @@ function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+  // Esc leaves a text field, so a digit after it opens a tab. A field that uses Esc itself stops it first.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement;
+      if (e.key !== "Escape" || e.defaultPrevented || at.closest?.(".xterm") || !at.closest?.("input, textarea, select, [contenteditable]")) return;
+      at.blur();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   // Page Down and Page Up go to the reply box of the session before or after the one being typed in.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -406,14 +416,11 @@ function App() {
     localStorage.setItem("kk.collapsed", JSON.stringify(next));
     setCollapsed(next);
   };
-  // In All the sidebar groups sessions by directory. A group follows its first session, its name when sorting by title, and
-  // puts work in progress first when sorting by activity. Inside a directory the open sessions form one list, and the closed
-  // ones sit below it in a group that starts collapsed.
+  // In All the sidebar groups sessions by directory, work in progress first. Inside a directory the open sessions form one
+  // list, and the closed ones sit below it in a group that starts collapsed.
   const groups = new Map<string, Conversation[]>();
   for (const c of list) groups.set(c.project, [...(groups.get(c.project) ?? []), c]);
-  const keys = [...groups.keys()];
-  if (sort === "title") keys.sort((a, b) => byName(label(a), label(b)));
-  if (sort === "active") keys.sort((a, b) => byActivity(groups.get(a)!, groups.get(b)!));
+  const keys = [...groups.keys()].sort((a, b) => byActivity(groups.get(a)!, groups.get(b)!));
   const going = list.filter((c) => !c.closed);
   const gone = list.filter((c) => c.closed);
   const goneKey = `${dir}\nclosed`;
@@ -556,25 +563,10 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {tab === "Review" && <Review all={sessions} sessions={dir ? inDir(dir) : sessions} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />}
-            {tab === "Sessions" && (
-              <div class="sessions">
-                <Scope>
-                  <div class="sessions-head">
-                    <Button label="New session" icon="plus" class="small primary" onClick={() => setCreating(true)} />
-                    {filters()}
-                  </div>
-                </Scope>
-                <Board
-                  list={shown}
-                  all={sessions}
-                  sort={sort}
-                  empty={empty}
-                  projects={!dir}
-                  folded={(project, group) => (allClosed((c) => c.project === project && c.group === group) ? !unfolded.includes(`${project}\n${group}`) : undefined)}
-                  onFold={(project, group, on) => unfold(`${project}\n${group}`, !on)}
-                  onOpen={(id) => show(id)}
-                />
+            {/* The review stays in the page once it was opened, so coming back to it finds it as it was left. */}
+            {(reviewed.current ||= tab === "Review") && (
+              <div class="review-keep" hidden={tab !== "Review"}>
+                <Review all={sessions} sessions={dir ? inDir(dir) : sessions} shown={tab === "Review"} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />
               </div>
             )}
             <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents"}>
@@ -888,25 +880,17 @@ function Tiles({ list, all, open, onOpen }: { list: Conversation[]; all: Convers
   );
 }
 
+// A card holds only what tells sessions apart at a glance; the rest is in the head of the open session.
 function Tile({ c, chains, on, onOpen }: { c: Conversation; chains: Chains; on: boolean; onOpen: (id: string) => void }) {
-  const cls = ["tile", on && "on", attention(c) || (["working", "background"].includes(c.status) && c.status), c.unread && !on && "unread", c.closed ? "closed" : c.status === "exited" && "exited", blinks(c) && "yours"];
+  const pulse = attention(c);
+  const cls = ["tile", on && "on", pulse || (["working", "background"].includes(c.status) && c.status), c.unread && !on && "unread", c.closed ? "closed" : c.status === "exited" && "exited", blinks(c) && "yours"];
   return (
     <li class={cls.filter(Boolean).join(" ")} data-chain={c.id} onClick={() => onOpen(c.id)} title={c.attention || c.escalation || undefined}>
       <CardTitle c={c} />
       <ChainRefs chains={chains} id={c.id} onOpen={onOpen} />
-      {c.escalation && <div class="reason">{c.escalation}</div>}
-      <div class="meta">
-        <span>
-          {harnessLabel(c.harness)} · {c.model || "default"}
-        </span>
-        <span class={`state ${c.waiting_for}`}>
-          <Dot c={c} />
-          {stateLabel(c)}
-        </span>
-      </div>
-      <div class="meta">
-        <span title={usageTitle(c.usage, c.harness)}>{usageLabel(c.usage)}</span>
-        <span>Last {when(c.last_message)}</span>
+      <div class={`state ${c.waiting_for}`}>
+        {!pulse && !blinks(c) && <Dot c={c} />}
+        {stateLabel(c)}
       </div>
       <AgentsFold c={c} hidden={chains.folded.get(c.id)} />
     </li>
@@ -1104,6 +1088,7 @@ type ConversationViewProps = {
   onHide?: () => void;
   pinned?: boolean;
   onPin?: (on: boolean) => void;
+  // The session this one follows in a chain.
   // The session that started this subagent.
   of?: Conversation;
   onShow?: (id: string) => void;
@@ -1122,7 +1107,6 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
   const images = useMemo(() => media(c.events), [c.events]);
   const diagrams = useDrawings(c.events);
   const view = (chosen === "terminal" && (c.closed || sub)) || (chosen === "diagrams" && !diagrams.length) ? "chat" : chosen;
-  const [confirmClose, setConfirmClose] = useState(false);
   const [scheduling, setScheduling] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const screen = useScreen(c.id, !!c.attention);
@@ -1204,12 +1188,6 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    if (!confirmClose) return;
-    const t = setTimeout(() => setConfirmClose(false), 3000);
-    return () => clearTimeout(t);
-  }, [confirmClose]);
-
   const exited = c.status === "exited";
   const users = c.users + c.queued.length;
   const working = useRef(false);
@@ -1237,13 +1215,11 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
     }
   };
   const resume = () => act(async () => (await api("POST", `/api/conversations/${c.id}/resume`, {}), reload()));
-  const close = () => {
-    if (!confirmClose) return setConfirmClose(true);
+  const close = () =>
     act(async () => {
       await api("POST", `/api/conversations/${c.id}/close`, {});
       onHide?.();
     });
-  };
   const Tag = side ? "div" : "main";
   return (
     <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`}>
@@ -1262,6 +1238,22 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
           )}
           {!side && !sub && <Star c={c} />}
           {head ?? (side || sub ? <h1>{side ? "konduktor" : c.title || "Untitled"}</h1> : <Title c={c} />)}
+          {onHide && (
+            <button type="button" class="head-window" aria-label="Hide" title="Hide this panel, the agent keeps running" onClick={onHide}>
+              <Icon name="minimize" />
+            </button>
+          )}
+          {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
+            <button
+              type="button"
+              class="head-window"
+              aria-label="Close"
+              title={side ? "Stop this konduktor, your next message to it starts it again" : "Stop the agent and move the session to the closed ones"}
+              onClick={close}
+            >
+              <Icon name="close" />
+            </button>
+          )}
           {sub && (
             <a class="subagent-of" title="Open the session that started this subagent" onClick={() => onShow?.(sub.of)}>
               <Icon name="agent" />
@@ -1304,18 +1296,6 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
                 )}
               </div>
             )}
-            <div class="button-row">
-              {(!side || c.id !== COORDINATOR) && !c.closed && !sub && (
-                <Button
-                  label={confirmClose ? "Confirm close" : "Close"}
-                  icon="close"
-                  class="small danger"
-                  title={side ? "Stop this konduktor, your next message to it starts it again" : "Stop the agent and move the session to the closed ones"}
-                  onClick={close}
-                />
-              )}
-              {onHide && <Button label="Hide" icon="hide" class="small" title="Hide this panel, the agent keeps running" onClick={onHide} />}
-            </div>
           </div>
           <div class="meta">
             {sub ? (
@@ -1333,7 +1313,12 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
               {sub?.type ? `${sub.type} · ` : `${harnessLabel(c.harness)} · `}
               {c.model || "default"}
             </span>
-            {sub && <span title={usageTitle(sub.usage, c.harness)}>{usageLabel(sub.usage)}</span>}
+            {sub ? (
+              <span title={usageTitle(sub.usage, c.harness)}>{usageLabel(sub.usage)}</span>
+            ) : (
+              !side && <span title={usageTitle(c.usage, c.harness)}>{usageLabel(c.usage)}</span>
+            )}
+            {!side && <span>Last {when(sub ? sub.last : c.last_message)}</span>}
             {sub?.branch && (
               <span class="branch mono" title={sub.worktree}>
                 <Icon name="worktree" />

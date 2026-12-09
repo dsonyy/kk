@@ -211,7 +211,7 @@ export function dollars(v: number): string {
 
 const ESTIMATE_NOTE = "With a subscription it is an estimate, not what you pay.";
 
-// usageLabel is the short form for a session card; usageTitle the breakdown for its tooltip.
+// usageLabel is the short form for the head of a session; usageTitle the breakdown for its tooltip.
 export function usageLabel(u: Usage | null): string {
   if (!u) return "Usage unavailable";
   const tokens = `${count(newTokens(u))} tokens`;

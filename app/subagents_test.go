@@ -203,7 +203,7 @@ func TestSubagentCards(t *testing.T) {
 	p.until(fmt.Sprintf(`%s?.textContent.includes("done with Agent task 1")`, panel))
 	p.until(fmt.Sprintf(`[...%s.querySelectorAll(".msg.assistant img")].some((i) => i.complete && i.naturalWidth === 4)`, panel))
 	var controls []string
-	p.eval(fmt.Sprintf(`[...%s.querySelectorAll("textarea, .conv-head button")].map((b) => b.textContent.trim() || b.tagName)`, panel), &controls)
+	p.eval(fmt.Sprintf(`[...%s.querySelectorAll("textarea, .conv-head button")].map((b) => b.textContent.trim() || b.ariaLabel || b.tagName)`, panel), &controls)
 	for _, c := range controls {
 		if c == "TEXTAREA" || strings.Contains(c, "Close") || strings.Contains(c, "Schedule") || strings.Contains(c, "Terminal") || strings.Contains(c, "Kill") || strings.Contains(c, "Reset") {
 			t.Errorf("a subagent's panel offers %q: %v", c, controls)
@@ -218,13 +218,6 @@ func TestSubagentCards(t *testing.T) {
 	p.shot("subagent-transcript")
 	p.click(fmt.Sprintf(`%s.querySelector(".subagent-of")`, panel))
 	p.until(fmt.Sprintf(`document.getElementById("panel-%s")`, id))
-
-	p.view("Sessions")
-	p.until(tileOf(".board", nested.ID))
-	p.until(fmt.Sprintf(`%s.querySelector(".agents-fold")`, tileOf(".board", id)))
-	// The finished subagents stay unfolded as they were in the sidebar.
-	p.until(`document.querySelectorAll(".board .chain-links .leg.agent").length === 4`)
-	p.shot("subagents-board")
 
 	// A closed parent takes its subagents with it.
 	e.mustKK("close", id)
@@ -287,7 +280,7 @@ func (e *env) checkTalk(p *page, part, from, to, when string) {
 }
 
 // A session that sends another one a message with kk send is joined to it by a line, which follows their cards when
-// the list is sorted again, until one of them is closed.
+// they move in the list, until one of them is closed.
 func TestTalkFollowsSortedCards(t *testing.T) {
 	e := newEnv(t)
 	other := e.mustKK("new", "claude", "-C", e.work, "-g", "Refactor kk tasks", "Tasky refactor")
@@ -311,35 +304,26 @@ func TestTalkFollowsSortedCards(t *testing.T) {
 	}
 
 	p := e.openPage(1600, 900)
-	p.eval(`localStorage.setItem("kk.sort", "state")`, nil)
-	p.call("Page.reload", map[string]any{})
-	p.until(`document.querySelector("nav.tabs .dirs .tab")`)
 	p.dirTab(filepath.Base(e.work))
 	p.until(fmt.Sprintf(`%s?.querySelector(".agents-fold")?.textContent === "2 done subagents"`, tileOf(".sidebar", pred)))
 	e.checkTalk(p, ".sidebar", next, pred, "first drawn")
 	p.shot("talk-sorted")
 
-	// Working sorts the session below the idle ones, and the line follows it.
+	// A message to the other session puts it first, and one to the first session brings that back above it.
 	below := func(a, b string) string {
 		return fmt.Sprintf(`%s.getBoundingClientRect().top > %s.getBoundingClientRect().top`, tileOf(".sidebar", a), tileOf(".sidebar", b))
 	}
-	e.mustKK("send", pred, "slow")
-	e.waitFor("the session working", pred, func(c convView) bool { return c.Status == statusWorking })
-	p.until(below(pred, next))
-	e.checkTalk(p, ".sidebar", next, pred, "the session working")
-	p.shot("talk-sorted-working")
-	e.mustKK("interrupt", pred)
-	e.waitFor("the session idle", pred, func(c convView) bool { return c.Status == statusIdle })
-	p.until(below(next, pred))
-	e.checkTalk(p, ".sidebar", next, pred, "the session idle again")
-
-	p.view("Sessions")
-	p.until(tileOf(".board", next))
-	e.checkTalk(p, ".board", next, pred, "on the Sessions page")
-	p.shot("talk-sorted-board")
+	e.mustKK("send", other, "hello")
+	e.waitFor("the other session answered", other, func(c convView) bool { return turnEnded(c) && hasEvent(c, "user", "hello") })
+	p.until(below(pred, other))
+	e.checkTalk(p, ".sidebar", next, pred, "below the other session")
+	p.shot("talk-sorted-below")
+	e.mustKK("send", pred, "hello")
+	e.waitFor("the session answered", pred, func(c convView) bool { return turnEnded(c) && hasEvent(c, "user", "hello") })
+	p.until(below(other, pred))
+	e.checkTalk(p, ".sidebar", next, pred, "back above")
 
 	// Closing one of the two takes the line away.
-	p.view("Agents")
 	e.mustKK("close", next)
 	p.until(`!document.querySelector(".sidebar .chain-links .leg.talk")`)
 }

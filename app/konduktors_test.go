@@ -322,8 +322,7 @@ func TestKonduktorPanel(t *testing.T) {
 	e.waitFor("the konduktor shown read", k, func(c convView) bool { return !c.Unread })
 
 	// Closing it from the panel brings back the start.
-	p.click(`[...document.querySelectorAll(".side-panel .conv-head button")].find((b) => b.textContent === "Close")`)
-	p.click(`[...document.querySelectorAll(".side-panel .conv-head button")].find((b) => b.textContent === "Confirm close")`)
+	p.click(`document.querySelector(".side-panel .conv-head button[aria-label='Close']")`)
 	p.until(`document.querySelector(".side-panel .konduktor-hint")`)
 }
 

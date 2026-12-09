@@ -179,6 +179,8 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/review/threads", s.handleComment)
 	api("POST /api/conversations/{id}/review/threads/{thread}/messages", s.handleThreadMessage)
 	api("PUT /api/conversations/{id}/review/threads/{thread}/resolved", s.handleResolveThread)
+	api("GET /api/conversations/{id}/review/approved", s.handleApprovals)
+	api("PUT /api/conversations/{id}/review/changes/{change}/approved", s.handleApprove)
 	api("GET /api/review/threads", s.handleAgentThreads)
 	api("POST /api/review/reply", s.handleAgentReply)
 	api("PUT /api/conversations/{id}/star", s.handleStar)
