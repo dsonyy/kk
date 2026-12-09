@@ -257,7 +257,7 @@ func (s *Server) showSubagent(id string, r *http.Request) (convView, error) {
 	if sv.State == agentRunning {
 		status = statusWorking
 	}
-	conv := Conversation{ID: id, Harness: c.Harness, Model: a.Model, Dir: dir, Title: a.Title, Created: a.Started, LastMessage: a.Last, Activity: a.Last, Status: status, Group: c.Group}
+	conv := Conversation{ID: id, Harness: c.Harness, Model: a.Model, Dir: dir, Title: a.Title, Created: a.Started, LastMessage: a.Last, Activity: a.Last, Status: status}
 	v := convView{Conversation: conv, Project: c.Project(), Actions: []string{}, Events: []Event{}, Queued: []Event{}, Usage: sv.Usage, Subagent: &sv, Subagents: []subagentView{}}
 	v.From, v.Users = window(r, t.Events)
 	for _, e := range t.Events[v.From:] {

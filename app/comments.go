@@ -349,7 +349,7 @@ func (s *Server) tellReviewAgent(owner Conversation, text string) error {
 	now := time.Now()
 	a = Conversation{
 		ID: newID(), Harness: h.Name, Model: model, Dir: owner.Dir, Repo: owner.Repo, Prompt: text, Reviews: owner.ID,
-		Title: "Review of " + owner.shownTitle(), Name: "Review of " + owner.shownTitle(), Group: owner.Group, Created: now, Seen: now,
+		Title: "Review of " + owner.shownTitle(), Name: "Review of " + owner.shownTitle(), Created: now, Seen: now,
 	}
 	log.Printf("review agent %s of %s starts", a.ID, owner.ID)
 	s.sinceLast(owner, a.ID)

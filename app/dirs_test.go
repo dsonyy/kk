@@ -61,18 +61,18 @@ func (p *page) pickKonduktor(name string) {
 	p.click(fmt.Sprintf(`[...document.querySelectorAll(".dir-menu .dir-item")].find((b) => b.querySelector(".mono").textContent === %q)`, name))
 }
 
-// dirSessions starts sessions in three directories: alpha has two features, beta one session, and gamma only a closed one.
+// dirSessions starts sessions in three directories: alpha has two, beta one, and gamma only a closed one.
 func (e *env) dirSessions() map[string]string {
 	ids := map[string]string{}
-	for _, s := range []struct{ dir, group, title string }{
-		{"beta", "Search index", "Rebuild the index"},
-		{"alpha", "Billing export", "Export invoices"},
-		{"alpha", "Search index", "Tune the ranking"},
-		{"gamma", "Old work", "Finished long ago"},
+	for _, s := range []struct{ dir, title string }{
+		{"beta", "Rebuild the index"},
+		{"alpha", "Export invoices"},
+		{"alpha", "Tune the ranking"},
+		{"gamma", "Finished long ago"},
 	} {
 		dir := filepath.Join(e.work, s.dir)
 		os.MkdirAll(dir, 0o755)
-		ids[s.title] = e.mustKK("new", "claude", "-C", dir, "-g", s.group, s.title)
+		ids[s.title] = e.mustKK("new", "claude", "-C", dir, s.title)
 		e.waitFor(s.title, ids[s.title], turnEnded)
 	}
 	e.mustKK("close", ids["Finished long ago"])

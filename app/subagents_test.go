@@ -283,9 +283,9 @@ func (e *env) checkTalk(p *page, part, from, to, when string) {
 // they move in the list, until one of them is closed.
 func TestTalkFollowsSortedCards(t *testing.T) {
 	e := newEnv(t)
-	other := e.mustKK("new", "claude", "-C", e.work, "-g", "Refactor kk tasks", "Tasky refactor")
+	other := e.mustKK("new", "claude", "-C", e.work, "Tasky refactor")
 	e.waitFor("the other session idle", other, turnEnded)
-	pred := e.mustKK("new", "claude", "-C", e.work, "-g", "Kk bundle configuration", "start 2 agents")
+	pred := e.mustKK("new", "claude", "-C", e.work, "start 2 agents")
 	e.waitFor("two subagents", pred, func(c convView) bool { return len(c.Subagents) == 2 })
 	e.finishAgent(1, false)
 	e.finishAgent(2, false)
@@ -293,7 +293,7 @@ func TestTalkFollowsSortedCards(t *testing.T) {
 		s := states(c)
 		return s["Agent task 1"] == "done" && s["Agent task 2"] == "done" && turnEnded(c)
 	})
-	next := e.mustKK("new", "claude", "-C", e.work, "-g", "Kk bundle configuration", "Explain the ticket")
+	next := e.mustKK("new", "claude", "-C", e.work, "Explain the ticket")
 	e.waitFor("the second session idle", next, turnEnded)
 	if _, err := e.as(next, "send", pred, "what did you find"); err != nil {
 		t.Fatal(err)

@@ -27,11 +27,8 @@ const usage = `kk - konduktor, run and steer coding agents in tmux from the web
   kk url                      print the web address
   kk ls                       list the konduktors and the conversations
   kk show <id> [-n N]         show the last N events of a conversation
-  kk new <harness> [-m model] [-C dir] [-w] [-g group] <prompt>
-                              start an agent; -w gives it its own git worktree and branch,
-                              -g puts it in a feature group instead of letting kk decide
-  kk group                    list the feature groups of every project
-  kk group <id> <name>        move a conversation to a feature group
+  kk new <harness> [-m model] [-C dir] [-w] <prompt>
+                              start an agent; -w gives it its own git worktree and branch
   kk pr [--mention] <link|number>
                               inside a session: add a pull request it works on, or with --mention one it only
                               looked at, to the session's list; without arguments print the list
@@ -115,7 +112,7 @@ func serve() error {
 	}
 	s := &Server{
 		store: store, bin: bin, token: token, settings: loadSettings(store.dir),
-		tails: map[string]*Tail{}, subagents: map[string]*Tail{}, metas: map[string]metaFile{}, peeks: map[string]*peek{}, subs: map[chan string]bool{}, grouping: make(chan string, 4096), asked: map[string]int{},
+		tails: map[string]*Tail{}, subagents: map[string]*Tail{}, metas: map[string]metaFile{}, peeks: map[string]*peek{}, subs: map[chan string]bool{},
 		controls: map[string]time.Time{}, raises: map[string]int{}, watches: map[string]*watch{}, alerted: map[string]alertState{}, claims: map[string]time.Time{}, notices: map[string]notice{}, handovers: map[string]string{}, roster: map[string][]string{},
 		reviews: newReviews(store.dir), reviewPending: map[string][]string{}, reviewSeen: map[string]snapshot{}, prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{},
 	}
@@ -133,9 +130,7 @@ func serve() error {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	mux := s.routes()
 	go watchStats()
-	go s.groupLoop()
 	go s.prLoop()
-	s.backfillGroups()
 	s.remeter()
 	go http.Serve(unixLn, mux)
 	go http.Serve(tcpLn, s.guard(mux))
@@ -343,7 +338,6 @@ func runCLI(cmd string, args []string) error {
 		model := fs.String("m", "", "model")
 		dir := fs.String("C", ".", "directory")
 		worktree := fs.Bool("w", false, "start in a new git worktree on its own branch")
-		group := fs.String("g", "", "feature group")
 		if err := need(1); err != nil {
 			return err
 		}
@@ -352,28 +346,10 @@ func runCLI(cmd string, args []string) error {
 		}
 		d, _ := filepath.Abs(*dir)
 		var c convView
-		if err := call("POST", "/api/conversations", map[string]any{"harness": args[0], "model": *model, "dir": d, "prompt": strings.Join(fs.Args(), " "), "worktree": *worktree, "group": *group}, &c); err != nil {
+		if err := call("POST", "/api/conversations", map[string]any{"harness": args[0], "model": *model, "dir": d, "prompt": strings.Join(fs.Args(), " "), "worktree": *worktree}, &c); err != nil {
 			return err
 		}
 		fmt.Println(c.ID)
-	case "group":
-		if len(args) == 0 {
-			var groups []groupView
-			if err := call("GET", "/api/groups", nil, &groups); err != nil {
-				return err
-			}
-			for _, g := range groups {
-				if g.Group == "" {
-					g.Group = ungrouped
-				}
-				fmt.Printf("%s  %-*s  %d\n", g.Project, groupMaxLen, g.Group, g.Sessions)
-			}
-			return nil
-		}
-		if err := need(2); err != nil {
-			return err
-		}
-		return call("POST", "/api/conversations/"+args[0]+"/group", map[string]string{"group": strings.Join(args[1:], " ")}, nil)
 	case "star", "unstar":
 		if err := need(1); err != nil {
 			return err

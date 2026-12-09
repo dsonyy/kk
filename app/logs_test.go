@@ -41,7 +41,7 @@ func TestLogs(t *testing.T) {
 	e.waitFor("second answer", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: secret follow up") })
 	exec.Command("curl", "-s", "--unix-socket", filepath.Join(e.home, "kk.sock"), "-X", "PUT", "-d", `{"start_timeout_seconds":9}`, "http://kk/api/settings").Run()
 	e.post("/api/logs", map[string]string{"error": "TypeError: x is undefined\nat main.js:1"})
-	e.asKonduktor("group", id, "Log tab")
+	e.asKonduktor("title", id, "Log tab")
 	log := e.waitLog("events", func(l string) bool {
 		for _, want := range []string{
 			"kk started on " + e.addr,
@@ -56,9 +56,7 @@ func TestLogs(t *testing.T) {
 			"POST /api/conversations/" + id + "/send by user",
 			"settings changed: start_timeout_seconds",
 			"web client error: TypeError: x is undefined at main.js:1",
-			"POST /api/conversations/" + id + "/group by agent coordinator",
-			"grouping " + id,
-			"conversation " + id + ": group changed",
+			"PUT /api/conversations/" + id + "/title by agent coordinator",
 		} {
 			if !strings.Contains(l, want) {
 				return false

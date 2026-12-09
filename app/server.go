@@ -39,11 +39,8 @@ type Server struct {
 	// metas holds the meta files of Claude Code subagents, by path.
 	metas map[string]metaFile
 	// peeks holds the full tails of the subagents someone looks at, by path.
-	peeks    map[string]*peek
-	grouping chan string
-	subs     map[chan string]bool
-	// asked counts, per conversation without a group, the user messages the last question about its group covered.
-	asked map[string]int
+	peeks map[string]*peek
+	subs  map[chan string]bool
 	ticks int
 	// ticking runs one tick at a time: the Stop hook runs one of its own.
 	ticking sync.Mutex
@@ -171,7 +168,6 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/stop", s.handleStop)
 	api("POST /api/conversations/{id}/reset", s.handleReset)
 	api("POST /api/conversations/{id}/escalate", s.handleEscalate)
-	api("POST /api/conversations/{id}/group", s.handleSetGroup)
 	api("POST /api/conversations/{id}/prs", s.handleReportPR)
 	api("GET /api/conversations/{id}/review", s.handleReview)
 	api("GET /api/conversations/{id}/review/file", s.handleReviewFile)
@@ -191,7 +187,6 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/handover", s.handleHandover)
 	api("GET /api/konduktors", s.handleKonduktors)
 	api("POST /api/konduktors", s.handleStartKonduktor)
-	api("GET /api/groups", s.handleGroups)
 	api("POST /api/hook/{id}/{event}", s.handleHook)
 	api("GET /api/harnesses", func(*http.Request) (any, error) { return harnesses(), nil })
 	api("GET /api/skills", s.handleSkills)
@@ -322,10 +317,6 @@ func (s *Server) view(c Conversation) convView {
 	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Reviewable: c.Role == "" && c.Reviews == "" && inRepo(c.Dir), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
 	v.Title = c.shownTitle()
 	v.ReviewOpen, v.ReviewRev = s.reviews.state(c.ID)
-	// A review agent belongs to the feature of the session it reviews.
-	if owner, ok := s.store.get(c.Reviews); ok && c.Reviews != "" {
-		v.Group = owner.Group
-	}
 	if c.Schedule != nil {
 		v.NextRun = c.Schedule.next(time.Now())
 	}
@@ -437,8 +428,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 		Session string `json:"session"`
 		// Worktree starts the agent in a new git worktree of dir, on its own branch.
 		Worktree bool `json:"worktree"`
-		// Group puts the conversation in a feature group. Without it kk decides from the prompt.
-		Group string `json:"group"`
 		// Konduktor hands a conversation the user starts to the konduktor, as if the konduktor had started it.
 		Konduktor bool `json:"conductor"`
 	}
@@ -456,9 +445,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.Group != "" && cleanGroup(in.Group) == "" {
-		return nil, fail(400, "a group name is 1 to %d characters and not %q", groupMaxLen, ungrouped)
-	}
 	now := time.Now()
 	byAgent := !byUser(r) || in.Konduktor
 	if in.Session != "" {
@@ -475,7 +461,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 				continue
 			}
 			c := Conversation{ID: newID(), Harness: in.Harness, Model: in.Model, Dir: p.Dir, Title: p.Title, Session: p.ID, Transcript: p.path, Created: now, Seen: now, ByAgent: byAgent}
-			c.Group = s.groupName(c.Project(), in.Group)
 			s.own(&c, r, in.Konduktor)
 			if err := s.launch(&c, true, in.Prompt); err != nil {
 				return nil, err
@@ -483,7 +468,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 			if byUser(r) && in.Konduktor {
 				s.handOver(c.ID, waitingUser)
 			}
-			s.queueGroup(c.ID)
 			return s.view(c), nil
 		}
 		return nil, fail(400, "no %s session %s", in.Harness, in.Session)
@@ -498,7 +482,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
-	c.Group = s.groupName(c.Project(), in.Group)
 	s.own(&c, r, in.Konduktor)
 	if err := s.launch(&c, false, ""); err != nil {
 		return nil, err
@@ -506,7 +489,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 	if byUser(r) && in.Konduktor {
 		s.handOver(c.ID, waitingUser)
 	}
-	s.queueGroup(c.ID)
 	return s.view(c), nil
 }
 
@@ -1301,13 +1283,6 @@ func (s *Server) tick() {
 		})
 		if changed || events != nil {
 			s.publish(c.ID)
-		}
-		// A group that could not be decided is asked for again when the user has said more.
-		if events != nil && c.Role == "" && c.Group == "" {
-			if n := len(userTexts(events.Events)); n > s.asked[c.ID] {
-				s.asked[c.ID] = n
-				s.queueGroup(c.ID)
-			}
 		}
 		cur, _ := s.store.get(c.ID)
 		s.flushReview(cur)

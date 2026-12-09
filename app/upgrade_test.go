@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,12 +79,6 @@ func TestInboxRemovedOnUpgrade(t *testing.T) {
 	if ls := e.mustKK("ls"); strings.Contains(ls, "inbox") || !strings.Contains(ls, own) {
 		t.Fatalf("kk ls after the upgrade:\n%s", ls)
 	}
-	_, out := e.request("GET", "/api/groups", nil)
-	var groups []groupView
-	json.Unmarshal(out, &groups)
-	if slices.ContainsFunc(groups, func(g groupView) bool { return g.Group == "Inbox" }) {
-		t.Fatalf("the Inbox group is still listed: %s", out)
-	}
 	for _, path := range []string{"/api/inbox", "/api/inbox/linear-key"} {
 		if resp, _ := e.request("GET", path, nil); resp.StatusCode == 200 {
 			t.Fatalf("%s still answers", path)
@@ -104,5 +97,26 @@ func TestInboxRemovedOnUpgrade(t *testing.T) {
 		if !strings.Contains(string(logged), line) {
 			t.Fatalf("kk.log misses %q:\n%s", line, logged)
 		}
+	}
+}
+
+// Feature groups are gone; a conversation saved with one still loads.
+func TestConversationWithGroupLoads(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "grouped work")
+	e.waitFor("answer", id, turnEnded)
+	e.stop()
+	path := filepath.Join(e.home, "conversations", id+".yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(path, append(data, "group: Billing export\n"...), 0o600)
+	e.start()
+	if c := e.conv(id); c.ID != id || c.Title == "" {
+		t.Fatalf("the conversation with a group did not load: %+v", c.Conversation)
+	}
+	if ls := e.mustKK("ls"); !strings.Contains(ls, id) {
+		t.Fatalf("kk ls leaves it out:\n%s", ls)
 	}
 }

@@ -53,8 +53,6 @@ type Conversation struct {
 	ByAgent bool `yaml:"by_agent,omitempty" json:"-"`
 	// Escalation is why the konduktor handed a waiting conversation to the user. It lasts while the agent waits.
 	Escalation string `yaml:"escalation,omitempty" json:"escalation,omitempty"`
-	// Group names the feature the agent works on, shared by the agents of one project that work on the same thing.
-	Group string `yaml:"group,omitempty" json:"group,omitempty"`
 	// PRs are the pull requests the agent works on, then the ones it only mentions.
 	PRs []PullRequest `yaml:"prs,omitempty" json:"prs,omitempty"`
 	// Reviews is the session whose review comments this conversation's agent answers. Such an agent waits for nobody.
@@ -274,7 +272,7 @@ func (s *Store) save(c *Conversation) error {
 	return nil
 }
 
-// logChange logs what changed about a conversation. Titles, groups, prompts and attention texts can repeat what was said, so they stay out.
+// logChange logs what changed about a conversation. Titles, prompts and attention texts can repeat what was said, so they stay out.
 func logChange(old, c *Conversation) {
 	if old == nil {
 		log.Printf("conversation %s created: %s in %s", c.ID, c.Harness, c.Dir)
@@ -291,9 +289,6 @@ func logChange(old, c *Conversation) {
 	}
 	if old.Escalation == "" && c.Escalation != "" {
 		log.Printf("conversation %s: escalated to the user", c.ID)
-	}
-	if old.Group != c.Group {
-		log.Printf("conversation %s: group changed", c.ID)
 	}
 	if old.Starred != c.Starred {
 		log.Printf("conversation %s: %s", c.ID, map[bool]string{true: "starred", false: "unstarred"}[c.Starred])

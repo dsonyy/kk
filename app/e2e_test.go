@@ -240,6 +240,14 @@ func (e *env) asKonduktor(args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+func (e *env) list() []convView {
+	e.t.Helper()
+	_, out := e.request("GET", "/api/conversations?all=1", nil)
+	var list []convView
+	json.Unmarshal(out, &list)
+	return list
+}
+
 func (e *env) conv(id string) convView {
 	e.t.Helper()
 	_, out := e.request("GET", "/api/conversations/"+id, nil)
