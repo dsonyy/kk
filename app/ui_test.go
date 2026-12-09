@@ -2194,7 +2194,7 @@ func TestChatListsPullRequests(t *testing.T) {
 		Label string
 		Fits  bool
 	}
-	read := `(() => { const prs = [...document.querySelectorAll(".conv-head .prs .pr, .conv-head .prs > button")], head = document.querySelector(".conv-head").getBoundingClientRect();
+	read := `(() => { const prs = [...document.querySelectorAll(".conv-head .prs .pr, .conv-head .pr-extras > button")], head = document.querySelector(".conv-head").getBoundingClientRect();
 		return { texts: prs.map((a) => [...a.children].map((s) => s.textContent).join("|") || a.textContent), hrefs: prs.map((a) => a.getAttribute("href") || ""),
 			label: document.querySelector(".conv-head .prs .label").textContent, fits: prs.every((a) => { const r = a.getBoundingClientRect(); return r.left >= head.left && r.right <= head.right; }) }; })()`
 	p.eval(read, &row)
@@ -2205,7 +2205,7 @@ func TestChatListsPullRequests(t *testing.T) {
 		t.Fatalf("the mentioned pull requests: %+v", row)
 	}
 	p.shot("prs")
-	p.click(`document.querySelector(".conv-head .prs > button")`)
+	p.click(`document.querySelector(".conv-head .pr-extras > button")`)
 	p.until(`document.querySelectorAll(".conv-head .prs .pr").length === 11`)
 	p.eval(read, &row)
 	if row.Texts[10] != "#29" || row.Texts[11] != "Fewer" {
@@ -2861,40 +2861,67 @@ func TestReviewOfEachPullRequest(t *testing.T) {
 	lost["headRefOid"] = "1111111111111111111111111111111111111111"
 	draft := fakePR(7, "fix(router): read a transport from the transport tables when it is locked", "OPEN", "export-invoices-as-csv-"+id)
 	draft["isDraft"] = true
-	e.ghPRs(open, old, lost, draft)
-	e.mustKK("send", id, "run: gh pr edit 5 && gh pr edit 6")
-	e.waitFor("pull requests", id, func(c convView) bool { return len(c.PRs) == 4 && c.PRs[3].State != "" })
+	e.ghPRs(open, old, lost, draft, fakePR(8, "chore: an older merged one", "MERGED", "older"), fakePR(9, "chore: an older closed one", "CLOSED", "oldest"))
+	e.mustKK("send", id, "run: gh pr edit 5 && gh pr edit 6 && gh pr edit 8 && gh pr edit 9")
+	e.waitFor("pull requests", id, func(c convView) bool { return len(c.PRs) == 6 && c.PRs[5].State != "" })
 	e.waitFor("the other session", plain, turnEnded)
 
 	p := e.openPage(1400, 900)
 	p.openSession(id)
 	panel := fmt.Sprintf(`document.querySelector("#panel-%s")`, id)
 	p.until(panel + `?.querySelectorAll(".pr-row button").length === 4`)
-	// Every row has its button, the session has no general one, and the header keeps its width with four rows, wide
-	// and narrow.
+	// Four rows show, the ones that still need work first, and the rest waits behind a button. Every row has its
+	// button and lies on a line of its own, the session has no general button, and the header keeps its width, wide and
+	// narrow. The state has the color of its token and keeps its word.
 	var head struct {
 		Buttons []string
 		General bool
 		Fits    bool
 		OneLine bool
+		Stacked bool
+		Colors  []string
+		More    string
 	}
 	read := `(() => { const p = ` + panel + `, h = p.querySelector(".conv-head"), box = h.getBoundingClientRect(); const rows = [...p.querySelectorAll(".pr-row")];
 		return { buttons: rows.map((r) => r.querySelector(".mono").textContent + " " + r.querySelector(".state").textContent + " " + r.querySelector("button").getAttribute("aria-label")), general: !!p.querySelector(".conv-head .actions button[aria-label='Review']"),
-			fits: h.scrollWidth <= h.clientWidth && rows.every((r) => { const b = r.getBoundingClientRect(); return b.left >= box.left && b.right <= box.right; }), oneLine: rows.every((r) => r.getBoundingClientRect().height < 30) }; })()`
+			fits: h.scrollWidth <= h.clientWidth && rows.every((r) => { const b = r.getBoundingClientRect(); return b.left >= box.left && b.right <= box.right; }), oneLine: rows.every((r) => r.getBoundingClientRect().height < 30),
+			stacked: rows.every((r, i) => i === 0 || (r.getBoundingClientRect().top >= rows[i - 1].getBoundingClientRect().bottom && r.getBoundingClientRect().left === rows[0].getBoundingClientRect().left)) && [...p.querySelectorAll(".pr-extras > *")].every((x) => x.getBoundingClientRect().top >= rows[rows.length - 1].getBoundingClientRect().bottom),
+			colors: rows.map((r) => { const s = r.querySelector(".state"), probe = document.createElement("i"); probe.style.color = "var(--pr-" + s.textContent + ")"; document.body.append(probe); const want = getComputedStyle(probe).color; probe.remove();
+				return s.textContent + (getComputedStyle(s).color === want && getComputedStyle(s.querySelector(".dot")).backgroundColor === want ? " token" : " " + getComputedStyle(s).color); }),
+			more: p.querySelector(".pr-extras > button")?.textContent ?? "" }; })()`
 	for _, width := range []int{1400, 1100} {
 		p.resize(width, 900)
 		p.eval(read, &head)
-		if !slices.Equal(head.Buttons, []string{"#4 open Review #4", "#5 merged Review #5", "#6 closed Review #6", "#7 draft Review #7"}) || head.General || !head.Fits || !head.OneLine {
+		if !slices.Equal(head.Buttons, []string{"#4 open Review #4", "#7 draft Review #7", "#5 merged Review #5", "#8 merged Review #8"}) || head.General || !head.Fits || !head.OneLine || !head.Stacked || head.More != "2 more pull requests" {
 			t.Fatalf("the header at %d wide: %+v", width, head)
+		}
+		if !slices.Equal(head.Colors, []string{"open token", "draft token", "merged token", "merged token"}) {
+			t.Fatalf("the colors of the states: %q", head.Colors)
 		}
 		p.shot(fmt.Sprintf("pr-rows-%d", width))
 	}
 	p.resize(1400, 900)
+	// The states have four colors that differ, and the rest of the row has none of them.
+	var tokens []string
+	p.eval(`["open", "draft", "merged", "closed"].map((s) => getComputedStyle(document.documentElement).getPropertyValue("--pr-" + s).trim() && (() => { const probe = document.createElement("i"); probe.style.color = "var(--pr-" + s + ")"; document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; })())`, &tokens)
+	if slices.Contains(tokens, "") || len(slices.Compact(slices.Sorted(slices.Values(tokens)))) != 4 {
+		t.Fatalf("the state tokens: %q", tokens)
+	}
+	// The rest of the rows comes on a click, closed ones in their color.
+	p.click(panel + `.querySelector(".pr-extras > button")`)
+	p.until(panel + `.querySelectorAll(".pr-row").length === 6`)
+	p.eval(read, &head)
+	if !slices.Equal(head.Buttons[4:], []string{"#6 closed Review #6", "#9 closed Review #9"}) || !slices.Equal(head.Colors[4:], []string{"closed token", "closed token"}) || !head.Stacked || head.More != "Fewer pull requests" {
+		t.Fatalf("every pull request: %+v", head)
+	}
+	p.shot("pr-rows-all")
 
 	compare := `document.querySelector(".review-head select")?.value`
 	changed := `[...document.querySelectorAll(".review-tree .file")].filter((li) => li.querySelector(".mark")).map((li) => li.textContent).join(" ")`
 	back := `document.querySelector(".review-head button[aria-label='Back to chat']")`
-	review := func(n int) string { return fmt.Sprintf(`%s.querySelector(".pr-row button[aria-label='Review #%d']")`, panel, n) }
+	review := func(n int) string {
+		return fmt.Sprintf(`%s.querySelector(".pr-row button[aria-label='Review #%d']")`, panel, n)
+	}
 	// The open pull request: what is committed on its branch, without what is not committed yet.
 	p.click(review(4))
 	p.until(compare + ` === "pr:4" && ` + changed + ` === "a.tsM" && location.hash.endsWith("/` + id + `@pr:4")`)

@@ -53,6 +53,10 @@
   --chart-6-fill: #164e1e;
   --chart-7-fill: #474166;
   --chart-8-fill: #643435;
+  --pr-open: var(--chart-6);
+  --pr-draft: var(--text-dim);
+  --pr-merged: var(--chart-7);
+  --pr-closed: var(--chart-8);
   --code-comment: #6f6f6f;
   --code-keyword: #b794f6;
   --code-string: #9fd6a6;
@@ -345,8 +349,9 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .conv-head .dir, .conv-head .branch { display: flex; align-items: center; gap: 5px; flex: 0 1 auto; min-width: 60px; font-size: 12px; }
 .conv-head .dir .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
 .conv-head .dir .icon { flex: none; width: 12px; height: 12px; }
-.conv-head .prs { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; font-size: 12px; }
-.prs .label { margin-left: 4px; color: var(--text-dim); }
+.conv-head .prs { flex: 0 0 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; font-size: 12px; }
+.pr-extras { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; max-width: 100%; }
+.prs .label { color: var(--text-dim); }
 .pr { display: flex; align-items: baseline; gap: 6px; min-width: 0; padding: 1px 6px; border: 1px solid var(--line); color: var(--text); text-decoration: none; cursor: pointer; }
 .pr:hover { border-color: var(--line-strong); color: var(--text-strong); }
 .pr .mono { font-size: 12px; }
@@ -355,8 +360,13 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .pr-row button { flex: none; margin-left: -1px; border-color: var(--line); }
 .pr-row button:hover { border-color: var(--line-strong); position: relative; }
 .review-empty p { margin: 0 0 10px; }
-.pr .name { min-width: 0; max-width: 27em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr .state, .pr.mention { color: var(--text-dim); }
+.pr .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr .state { flex: none; display: flex; align-items: center; gap: 5px; color: var(--pr-draft); }
+.pr .state .dot { flex: none; width: 6px; height: 6px; background: currentColor; }
+.pr .state.open { color: var(--pr-open); }
+.pr .state.merged { color: var(--pr-merged); }
+.pr .state.closed { color: var(--pr-closed); }
+.pr.mention { color: var(--text-dim); }
 .pr.mention:hover { color: var(--text-strong); }
 .modes { display: flex; }
 .modes button + button { margin-left: -1px; }
