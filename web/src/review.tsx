@@ -106,9 +106,14 @@ type ReviewProps = { all: Conversation[]; sessions: Conversation[]; shown: boole
 // Review shows one session's whole project with the files it changed marked, and the chosen file complete, the version
 // before on the left and the one after on the right.
 export function Review({ all, sessions, shown, id, onPick, onBack }: ReviewProps) {
-  const c = all.find((s) => s.id === id);
+  // A session that is missing from the list for a moment, as while the list is read again, keeps its review: taking it
+  // away would lose the selection, a comment being written and the place in the file.
+  const last = useRef<Conversation | undefined>(undefined);
+  const found = all.find((s) => s.id === id);
+  if (found || last.current?.id !== id) last.current = found;
+  const c = last.current;
   // Until the sessions are loaded, the one in the address is not missing yet.
-  if (id && !all.length) return <main class="review" />;
+  if (id && !all.length && !c) return <main class="review" />;
   if (!c) return <Pick sessions={sessions} onPick={onPick} />;
   return <SessionReview key={id} c={c} visible={shown} onBack={() => onBack(id)} onOther={() => onPick("")} />;
 }

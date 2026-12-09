@@ -2338,14 +2338,18 @@ func TestReviewCommentsInline(t *testing.T) {
 	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
 	word := `[...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].find((s) => s.textContent.includes("streamed"))`
 	p.until(word + ` && document.querySelector(".review-editor .editor.modified .line-insert")`)
-	// A double click selects a word, and the selection offers a comment.
-	var at struct{ X, Y float64 }
-	p.eval(`(() => { const r = `+word+`.getBoundingClientRect(); return { x: r.x + 12, y: r.y + r.height / 2 } })()`, &at)
-	for clicks := 1; clicks <= 2; clicks++ {
-		for _, kind := range []string{"mousePressed", "mouseReleased"} {
-			p.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "left", "buttons": 1, "clickCount": clicks})
-		}
+	// The file is ready to work in once its language has colored it.
+	p.until(`new Set([...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].map((s) => getComputedStyle(s).color)).size > 2`)
+	// The word is found by its letters, because a line is one piece of text until its language has colored it. It is
+	// selected by dragging over it: the editor counts a double click by its own clock, which a slow test does not meet.
+	var span struct{ Left, Right, Y float64 }
+	p.eval(`(() => { const walk = document.createTreeWalker(`+word+`, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode()); ) { const i = n.textContent.indexOf("streamed"); if (i < 0) continue;
+		const range = document.createRange(); range.setStart(n, i); range.setEnd(n, i + 8); const r = range.getBoundingClientRect(); return { left: r.left, right: r.right, y: r.y + r.height / 2 }; } })()`, &span)
+	p.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": span.Left + 1, "y": span.Y, "button": "left", "buttons": 1, "clickCount": 1})
+	for _, x := range []float64{span.Left + 20, span.Right - 1} {
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": span.Y, "button": "left", "buttons": 1})
 	}
+	p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": span.Right - 1, "y": span.Y, "button": "left", "clickCount": 1})
 	p.tap(`document.querySelector(".review-pick-button button")`)
 	p.until(`document.activeElement === document.querySelector(".review-zone textarea")`)
 	p.call("Input.insertText", map[string]any{"text": "Why streamed?"})
@@ -2578,7 +2582,7 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	p.until(fmt.Sprintf(`Math.abs((%s) - (%v)) <= 2`, scroll, top))
 
 	// Typing an answer takes the pulse away.
-	p.tap(`document.querySelector(".review-thread textarea")`)
+	p.eval(`document.querySelector(".review-thread textarea").focus()`, nil)
 	p.call("Input.insertText", map[string]any{"text": "ok"})
 	p.until(`!document.querySelector(".review-thread .said.fresh") && !document.querySelector(".review-threads li.fresh")`)
 }
