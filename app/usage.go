@@ -487,7 +487,12 @@ type activityRow struct {
 func (s *Server) handleActivity(*http.Request) (any, error) {
 	out := []activityRow{}
 	for _, c := range s.store.list() {
-		out = append(out, activityRow{c.ID, c.Role, c.Harness, c.Project(), usageParser[c.Harness] != nil, c.Created, c.LastMessage, c.Closed, c.TotalActivity()})
+		project := c.Project()
+		// A konduktor works for the directory it drives. The main one drives every directory without its own.
+		if c.Role == coordinatorID && c.Scope != "" {
+			project = c.Scope
+		}
+		out = append(out, activityRow{c.ID, c.Role, c.Harness, project, usageParser[c.Harness] != nil, c.Created, c.LastMessage, c.Closed, c.TotalActivity()})
 	}
 	return out, nil
 }
