@@ -31,9 +31,12 @@ type Server struct {
 	bin   string
 	token string
 
-	mu       sync.Mutex
-	settings Settings
-	tails    map[string]*Tail
+	// The settings have a lock of their own: every view of a session asks for them, and mu is held while transcripts are read.
+	settingsMu sync.Mutex
+	settings   Settings
+
+	mu    sync.Mutex
+	tails map[string]*Tail
 	// subagents holds the tails of the transcripts of agents' subagents, by path. They keep only the usage.
 	subagents map[string]*Tail
 	// metas holds the meta files of Claude Code subagents, by path.

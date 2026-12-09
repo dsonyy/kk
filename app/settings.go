@@ -93,8 +93,8 @@ func (st Settings) compactTokens() int {
 }
 
 func (s *Server) cfg() Settings {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	return s.settings
 }
 
@@ -197,9 +197,9 @@ func (s *Server) handleSaveSettings(r *http.Request) (any, error) {
 	if err := os.WriteFile(settingsPath(s.store.dir), data, 0o600); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
+	s.settingsMu.Lock()
 	s.settings = st
-	s.mu.Unlock()
+	s.settingsMu.Unlock()
 	if keys := changedSettings(old, st); len(keys) > 0 {
 		log.Printf("settings changed: %s", strings.Join(keys, ", "))
 	}
