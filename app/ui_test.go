@@ -2582,3 +2582,93 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	p.call("Input.insertText", map[string]any{"text": "ok"})
 	p.until(`!document.querySelector(".review-thread .said.fresh") && !document.querySelector(".review-threads li.fresh")`)
 }
+
+// The change the arrows are on is framed in the code and in the list of changes, and the frame moves with the arrows,
+// also between two changes that are in view together and into another file.
+func TestReviewMarksTheCurrentChange(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	file := func(lines int, marks map[int]string) string {
+		var b strings.Builder
+		for i := 1; i <= lines; i++ {
+			if m, ok := marks[i]; ok {
+				fmt.Fprintf(&b, "const %s = %d;\n", m, i)
+			} else {
+				fmt.Fprintf(&b, "// line %d\n", i)
+			}
+		}
+		return b.String()
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	write(e.work, "a_long.ts", file(300, nil))
+	write(e.work, "b_other.ts", file(40, nil))
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	// Three changes of the first file are in view together; one of them is two lines long, one only adds a line.
+	long := file(300, map[int]string{5: "MARK_A1", 9: "MARK_A2", 10: "MARK_A2b", 250: "MARK_A4"})
+	long = strings.Replace(long, "// line 14\n", "// line 14\nconst MARK_A3 = 0;\n", 1)
+	write(c.Dir, "a_long.ts", long)
+	write(c.Dir, "b_other.ts", file(40, map[int]string{20: "MARK_B1"}))
+
+	p := e.openPage(1700, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	// The frame is read as the lines it lies on, per side, and the entry of the list that is marked.
+	read := `(() => { const lines = (side) => { const ed = document.querySelector(".review-editor .editor." + side); if (!ed) return ""; const tops = [...ed.querySelectorAll(".review-current")].map((m) => Math.round(m.getBoundingClientRect().top));
+			return [...ed.querySelectorAll(".view-line")].filter((l) => tops.includes(Math.round(l.getBoundingClientRect().top))).map((l) => l.textContent.replaceAll("\u00a0", " ").trim()).sort().join(" + "); };
+		const first = document.querySelector(".review-editor .editor.modified .review-current-first, .review-editor .editor.original .review-current-first");
+		return { at: document.querySelector(".review-nav .at")?.textContent ?? "", old: lines("original"), new: lines("modified"), list: [...document.querySelectorAll(".review-changes li.on")].map((l) => l.querySelector(".name").textContent).join(" + "),
+			frame: first ? getComputedStyle(first).borderTopColor + " " + getComputedStyle(first).borderTopWidth : "" }; })()`
+	type state struct{ At, Old, New, List, Frame string }
+	step := func(how string, want state) {
+		t.Helper()
+		var got state
+		for end := time.Now().Add(6 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			p.eval(read, &got)
+			got.Frame = ""
+			if got == want {
+				return
+			}
+			if time.Now().After(end) {
+				p.shot("review-current-failed")
+				t.Fatalf("after %s:\n got %+v\nwant %+v", how, got, want)
+			}
+		}
+	}
+	next, prev := `document.querySelector(".review-nav button[aria-label='Next']")`, `document.querySelector(".review-nav button[aria-label='Previous']")`
+	step("opening the review", state{At: "Change 1 of 5", Old: "// line 5", New: "const MARK_A1 = 5;", List: "const MARK_A1 = 5;"})
+	var frame struct{ Frame string }
+	p.eval(read, &frame)
+	if frame.Frame != "rgb(255, 255, 255) 1px" {
+		t.Fatalf("the frame of the current change: %q", frame.Frame)
+	}
+	p.tap(next)
+	step("Next to a change in view beside the first", state{At: "Change 2 of 5", Old: "// line 10 + // line 9", New: "const MARK_A2 = 9; + const MARK_A2b = 10;", List: "const MARK_A2 = 9;"})
+	p.shot("review-current")
+	p.tap(next)
+	step("Next to a change that only adds a line", state{At: "Change 3 of 5", New: "const MARK_A3 = 0;", List: "const MARK_A3 = 0;"})
+	p.tap(next)
+	step("Next to a change further down", state{At: "Change 4 of 5", Old: "// line 250", New: "const MARK_A4 = 250;", List: "const MARK_A4 = 250;"})
+	p.tap(next)
+	step("Next into another file", state{At: "Change 5 of 5", Old: "// line 20", New: "const MARK_B1 = 20;", List: "const MARK_B1 = 20;"})
+	p.tap(prev)
+	step("Previous into the first file", state{At: "Change 4 of 5", Old: "// line 250", New: "const MARK_A4 = 250;", List: "const MARK_A4 = 250;"})
+	// A click on a change in the list moves the frame too, and a file opened from the tree marks its first change.
+	p.click(`document.querySelectorAll(".review-changes li")[1]`)
+	step("a click in the list of changes", state{At: "Change 2 of 5", Old: "// line 10 + // line 9", New: "const MARK_A2 = 9; + const MARK_A2b = 10;", List: "const MARK_A2 = 9;"})
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("b_other.ts"))`)
+	step("opening another file from the tree", state{At: "Change 5 of 5", Old: "// line 20", New: "const MARK_B1 = 20;", List: "const MARK_B1 = 20;"})
+}
