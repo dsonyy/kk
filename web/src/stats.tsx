@@ -168,7 +168,7 @@ function Columns({ columns, series, format }: { columns: Column[]; series: Serie
   );
 }
 
-type Bar = { label: string; parts: Record<string, number>; note?: string };
+type Bar = { label: string; parts: Record<string, number>; note?: string; mine?: boolean; apart?: boolean };
 
 // Rows draws stacked horizontal bars, longest first.
 function Rows({ bars, series, format, empty }: { bars: Bar[]; series: Series[]; format: (v: number) => string; empty: string }) {
@@ -183,7 +183,7 @@ function Rows({ bars, series, format, empty }: { bars: Bar[]; series: Series[]; 
         {bars.map((b) => {
           const text = `${b.label}: ${b.note ?? breakdown(series, b.parts, format)}`;
           return (
-            <div class="chart-row" key={b.label} title={text} onPointerEnter={() => setHover(text)} onClick={() => setHover(text)}>
+            <div class={`chart-row${b.mine ? " mine" : ""}${b.apart ? " apart" : ""}`} key={b.label} title={text} onPointerEnter={() => setHover(text)} onClick={() => setHover(text)}>
               <span class="chart-row-label">{b.label}</span>
               <span class="chart-track">
                 {series.map((s) => b.parts[s.key] > 0 && <i key={s.key} class={s.cls} style={{ width: `${(b.parts[s.key] / top) * 100}%` }} />)}
@@ -198,6 +198,76 @@ function Rows({ bars, series, format, empty }: { bars: Bar[]; series: Series[]; 
   );
 }
 
+type Line = { key: string; label: string; values: number[]; cls: string };
+
+// Lines draws one line per series over the same buckets as Columns, with the values of the bucket under the pointer.
+function Lines({ titles, labels, lines, format }: { titles: string[]; labels: string[]; lines: Line[]; format: (v: number) => string }) {
+  const [at, setAt] = useState(-1);
+  const [focus, setFocus] = useState("");
+  const plot = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(400);
+  useEffect(() => {
+    const seen = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    seen.observe(plot.current!);
+    return () => seen.disconnect();
+  }, []);
+  const n = titles.length;
+  const top = niceMax(Math.max(0, ...lines.flatMap((l) => l.values)));
+  // A label such as "Dec 2026" takes about 80 pixels.
+  const every = Math.ceil(n / Math.max(2, Math.floor(width / 80)));
+  const point = (v: number, i: number) => `${n === 1 ? i : i + 0.5},${top - v}`;
+  const shown = at < 0 ? [] : lines.filter((l) => l.values[at] > 0 && (!focus || l.key === focus)).sort((a, b) => b.values[at] - a.values[at]);
+  const hover = at < 0 ? "" : `${titles[at]}: ${shown.map((l) => `${l.label} ${format(l.values[at])}`).join(" · ") || "none"}`;
+  const pick = (e: MouseEvent) => {
+    const r = plot.current!.getBoundingClientRect();
+    setAt(Math.min(n - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * n))));
+  };
+  return (
+    <div class="chart">
+      <div class={hover ? "chart-hover" : "chart-hover muted"}>{hover || "Point at the chart for its values"}</div>
+      <div class="chart-columns" onPointerLeave={() => setAt(-1)}>
+        <div class="chart-axis">
+          {[top, top / 2, 0].map((v) => (
+            <span key={v}>{format(v)}</span>
+          ))}
+        </div>
+        <div class={focus ? "chart-plot chart-lines focus" : "chart-plot chart-lines"} ref={plot} onPointerMove={pick} onClick={pick}>
+          <i class="chart-grid" style={{ bottom: "50%" }} />
+          {at >= 0 && <i class="chart-guide" style={{ left: `${((at + 0.5) / n) * 100}%` }} />}
+          <svg viewBox={`0 0 ${n} ${top}`} preserveAspectRatio="none">
+            {lines.map((l) => (
+              <polyline key={l.key} class={`${l.cls}${l.key === focus ? " on" : ""}`} points={(n === 1 ? [l.values[0], l.values[0]] : l.values).map(point).join(" ")} />
+            ))}
+          </svg>
+        </div>
+        <div />
+        <div class="chart-labels">
+          {labels.map(
+            (label, i) =>
+              (n - 1 - i) % every === 0 && (
+                <span key={i} style={i === n - 1 ? { right: 0 } : { left: `${((i + 0.5) / n) * 100}%`, transform: "translateX(-50%)" }}>
+                  {label}
+                </span>
+              ),
+          )}
+        </div>
+      </div>
+      {lines.length > 1 && (
+        <div class="chart-legend" onPointerLeave={() => setFocus("")}>
+          {lines.map((l) => (
+            <span key={l.key} class={l.key === focus ? "on" : ""} onPointerEnter={() => setFocus(l.key)} onClick={() => setFocus(focus === l.key ? "" : l.key)}>
+              <svg class="line-swatch" viewBox="0 0 18 9">
+                <line class={l.cls} x1="0" y1="4.5" x2="18" y2="4.5" />
+              </svg>
+              {l.label}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Section({ title, note, wide, children }: { title: string; note?: string; wide?: boolean; children: ComponentChildren }) {
   return (
     <section class={wide ? "stats-card wide" : "stats-card"}>
@@ -205,6 +275,106 @@ function Section({ title, note, wide, children }: { title: string; note?: string
       {children}
       {note && <p class="note">{note}</p>}
     </section>
+  );
+}
+
+type Person = { name: string; me?: boolean; bot?: boolean; days: Record<string, [number, number, number]> };
+type Repo = { git: boolean; branch: string; ready: boolean; people: Person[] };
+type Unit = "day" | "week" | "month" | "quarter";
+
+const LINE_STYLES = ["l1", "l1 d1", "l1 d2", "l1 d3", "l2", "l2 d1", "l2 d2", "l2 d3", "l3", "l3 d1"];
+const parseDay = (key: string) => new Date(+key.slice(0, 4), +key.slice(5, 7) - 1, +key.slice(8, 10));
+// unitFor picks buckets that keep between about 5 and 40 points on the line.
+const unitFor = (days: number): Unit => (days <= 14 ? "day" : days <= 183 ? "week" : days <= 1100 ? "month" : "quarter");
+
+function bucketOf(d: Date, unit: Unit) {
+  if (unit === "day") return d;
+  if (unit === "week") return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
+  return new Date(d.getFullYear(), unit === "month" ? d.getMonth() : d.getMonth() - (d.getMonth() % 3), 1);
+}
+
+function nextBucket(d: Date, unit: Unit) {
+  if (unit === "day" || unit === "week") return new Date(d.getFullYear(), d.getMonth(), d.getDate() + (unit === "day" ? 1 : 7));
+  return new Date(d.getFullYear(), d.getMonth() + (unit === "month" ? 1 : 3), 1);
+}
+
+function bucketNames(d: Date, unit: Unit) {
+  const m = months[d.getMonth()];
+  if (unit === "day") return { label: `${d.getDate()} ${m}`, title: `${d.getDate()} ${m} ${d.getFullYear()}` };
+  if (unit === "week") return { label: `${d.getDate()} ${m}`, title: `Week of ${d.getDate()} ${m} ${d.getFullYear()}` };
+  if (unit === "month") return { label: `${m} ${d.getFullYear()}`, title: `${m} ${d.getFullYear()}` };
+  const q = `Q${d.getMonth() / 3 + 1} ${d.getFullYear()}`;
+  return { label: q, title: q };
+}
+
+function Contributors({ repo, since }: { repo: Repo | null; since: string }) {
+  if (!repo?.git) return null;
+  if (!repo.ready)
+    return (
+      <Section wide title="Commits by person over time">
+        <p class="muted">Counting the history of this repository.</p>
+      </Section>
+    );
+  const people = repo.people
+    .map((p) => {
+      const days = Object.entries(p.days).filter(([k]) => k >= since);
+      return { ...p, all: p.days, days, commits: sum(days.map(([, c]) => c[0])), added: sum(days.map(([, c]) => c[1])), deleted: sum(days.map(([, c]) => c[2])) };
+    })
+    .filter((p) => !p.bot && (p.days.length > 0 || p.me));
+  const me = people.find((p) => p.me);
+  const name = (p: (typeof people)[number]) => (p.me ? `${p.name} (you)` : p.name);
+  const ranked = (by: (p: (typeof people)[number]) => number) => {
+    const list = people.filter((p) => by(p) > 0).sort((a, b) => by(b) - by(a));
+    const top = list.slice(0, 10);
+    const rank = me ? list.indexOf(me) + 1 : 0;
+    return { top: me && !top.includes(me) ? [...top, me] : top, rank };
+  };
+  const branch = repo.branch ? ` on ${repo.branch}` : "";
+  const exact = (v: number) => Math.round(v).toLocaleString("en-US");
+
+  const first = since || people.flatMap((p) => p.days.map(([k]) => k)).reduce((a, b) => (b < a ? b : a), day(new Date()));
+  const today = new Date();
+  const unit = unitFor(Math.round((today.getTime() - parseDay(first).getTime()) / 86400000) + 1);
+  const buckets: Date[] = [];
+  for (let d = bucketOf(parseDay(first), unit); d <= today; d = nextBucket(d, unit)) buckets.push(d);
+  const index = new Map(buckets.map((d, i) => [day(d), i]));
+  const byCommits = ranked((p) => p.commits);
+  const others = byCommits.top.filter((p) => !p.me);
+  const lines: Line[] = byCommits.top.map((p) => {
+    const values = buckets.map(() => 0);
+    for (const [k, c] of Object.entries(p.all)) {
+      const i = index.get(day(bucketOf(parseDay(k), unit)));
+      if (i !== undefined) values[i] += c[0];
+    }
+    const rank = p.me && byCommits.rank > 10 ? `#${byCommits.rank} ` : "";
+    return { key: p.name, label: rank + name(p), values, cls: p.me ? "me" : LINE_STYLES[others.indexOf(p)] };
+  });
+  lines.sort((a, b) => +(a.cls === "me") - +(b.cls === "me"));
+
+  const byLines = ranked((p) => p.added + p.deleted);
+  const changes: Series[] = [
+    { key: "added", label: "Added", cls: "s0" },
+    { key: "deleted", label: "Deleted", cls: "s2" },
+  ];
+  const bars: Bar[] = byLines.top.map((p, i) => ({
+    label: (p.me && byLines.rank > 10 ? `#${byLines.rank} ` : "") + name(p),
+    parts: { added: p.added, deleted: p.deleted },
+    note: `+${count(p.added)} -${count(p.deleted)}`,
+    mine: p.me,
+    apart: i === 10,
+  }));
+
+  return (
+    <>
+      {since !== day(today) && (
+        <Section wide title="Commits by person over time" note={`Commits${branch} per ${unit}, without merges. Top 10 by commits, bots left out; your rank shows when you are not in it.`}>
+          {byCommits.top.length ? <Lines titles={buckets.map((d) => bucketNames(d, unit).title)} labels={buckets.map((d) => bucketNames(d, unit).label)} lines={lines} format={(v) => (Number.isInteger(v) ? String(v) : v.toFixed(1))} /> : <p class="muted">No commits in this period.</p>}
+        </Section>
+      )}
+      <Section wide title="Lines changed by person" note="Leaves out merge commits, bots, lock files, generated files and snapshots.">
+        <Rows bars={bars} series={changes} format={exact} empty="No commits in this period." />
+      </Section>
+    </>
   );
 }
 
@@ -216,6 +386,27 @@ export function Stats({ dir }: { dir: string }) {
     localStorage.setItem("kk.statsRange", r.key);
     setRange(r);
   };
+  const [repo, setRepo] = useState<Repo | null>(null);
+  useEffect(() => {
+    setRepo(null);
+    if (!dir) return;
+    let stop = false;
+    let t = 0;
+    const load = () =>
+      api<Repo>("GET", `/api/contributors?dir=${encodeURIComponent(dir)}`).then(
+        (r) => {
+          if (stop) return;
+          setRepo(r);
+          t = setTimeout(load, r.ready ? 30000 : 2000);
+        },
+        () => !stop && (t = setTimeout(load, 30000)),
+      );
+    load();
+    return () => {
+      stop = true;
+      clearTimeout(t);
+    };
+  }, [dir]);
   useEffect(() => {
     let stop = false;
     const load = () => api<Row[]>("GET", "/api/activity").then((r) => !stop && setRows(r), () => {});
@@ -230,7 +421,8 @@ export function Stats({ dir }: { dir: string }) {
   const mine = dir ? all.filter((r) => r.project === dir) : all;
   const first = mine.reduce((min, r) => Math.min(min, new Date(r.created).getTime()), Date.now());
   const span = range.days || Math.max(1, Math.round((Date.now() - first) / 86400000) + 1);
-  const rows = within(mine, range.days ? ago(range.days - 1) : "");
+  const since = range.days ? ago(range.days - 1) : "";
+  const rows = within(mine, since);
   const head = (
     <Scope>
       <div class="stats-head">
@@ -255,6 +447,9 @@ export function Stats({ dir }: { dir: string }) {
       <main class="stats">
         {head}
         <p class="muted">{!mine.length ? (dir ? "No sessions in this directory." : "No sessions yet.") : "No sessions in this period."}</p>
+        <div class="stats-grid">
+          <Contributors repo={repo} since={since} />
+        </div>
       </main>
     );
 
@@ -452,6 +647,7 @@ export function Stats({ dir }: { dir: string }) {
             </tbody>
           </table>
         </Section>
+        <Contributors repo={repo} since={since} />
       </div>
     </main>
   );

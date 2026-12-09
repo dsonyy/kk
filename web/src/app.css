@@ -695,9 +695,24 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .chart-column i, .chart-track i { display: block; flex: none; }
 .chart-labels { position: relative; height: 18px; color: var(--text-dim); font-size: 11px; }
 .chart-labels span { position: absolute; top: 4px; white-space: nowrap; }
+.chart-lines svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.chart-lines polyline, .line-swatch line { fill: none; stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.chart-lines.focus polyline:not(.on) { opacity: .15; }
+.chart-guide { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line-strong); pointer-events: none; }
+.line-swatch { width: 18px; height: 9px; margin-right: 5px; vertical-align: middle; overflow: visible; }
+.chart-legend span.on { color: var(--text-strong); }
+.l1 { stroke: var(--series-1); }
+.l2 { stroke: var(--series-2); }
+.l3 { stroke: var(--series-3); }
+.d1 { stroke-dasharray: 6 3; }
+.d2 { stroke-dasharray: 2 3; }
+.d3 { stroke-dasharray: 8 3 2 3; }
+.chart-lines polyline.me, .line-swatch line.me { stroke: var(--text-strong); stroke-width: 3; }
 .chart-rows { display: flex; flex-direction: column; gap: 6px; }
 .chart-row { display: grid; grid-template-columns: minmax(70px, 30%) 1fr auto; align-items: center; gap: 8px; font-size: 12px; }
 .chart-row:hover { background: var(--surface-2); }
+.chart-row.mine .chart-row-label { color: var(--text-strong); font-weight: 600; }
+.chart-row.apart { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
 .chart-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chart-row-value { color: var(--text-dim); font-variant-numeric: tabular-nums; text-align: right; }
 .chart-track { display: flex; height: 18px; }
