@@ -510,6 +510,8 @@ function SessionReview({ c, visible, want, onCompare, onBack, onOther }: Session
               <>
                 <h2 class="review-label">
                   Changes
+                  <b class="add">+{changes.reduce((n, ch) => n + ch.new_count, 0)}</b>
+                  <b class="del">-{changes.reduce((n, ch) => n + ch.old_count, 0)}</b>
                   <span>
                     {good} of {changes.length} approved
                   </span>

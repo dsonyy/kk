@@ -2524,6 +2524,12 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	if len(list) != 3 || list[0] != "on|a.ts:1const first = 2;" || !strings.HasPrefix(list[1], "|a.ts:62const last") || list[2] != "|b.ts:1export const b = 2;" {
 		t.Fatalf("the changes: %q", list)
 	}
+	// The lines the changes add and take away are counted, each in its color.
+	var stat []string
+	p.eval(`[...document.querySelectorAll(".review-label b")].map((b) => b.textContent + " " + (getComputedStyle(b).color !== getComputedStyle(b.parentElement).color))`, &stat)
+	if !slices.Equal(stat, []string{"+3 true", "-3 true"}) {
+		t.Fatalf("the lines added and taken away: %q", stat)
+	}
 	// The files have icons by their kind, and folders one that says whether they are open.
 	var icons []string
 	p.eval(`[...document.querySelectorAll(".review-tree li")].map((li) => li.textContent + " " + li.querySelector(".kind").className.replace("icon kind icon-", ""))`, &icons)
