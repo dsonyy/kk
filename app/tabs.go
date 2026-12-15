@@ -472,7 +472,7 @@ func (b *Browser) handle(c *cdp, e cdpEvent) {
 			}
 			b.mu.Unlock()
 			if kept {
-				b.cast(tab)
+				b.cast(tab, false)
 				b.changed()
 			} else if err == nil {
 				c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": p.Target}, nil)
@@ -497,7 +497,7 @@ func (b *Browser) handle(c *cdp, e cdpEvent) {
 		}
 		b.mu.Unlock()
 		if tab != nil {
-			go b.cast(tab)
+			go b.cast(tab, false)
 			b.changed()
 		}
 	case "Target.targetInfoChanged":
@@ -515,6 +515,11 @@ func (b *Browser) handle(c *cdp, e cdpEvent) {
 			target = tab.pages[i].Target
 		}
 		b.mu.Unlock()
+		// A picture started while the page was still being replaced by the one it navigated to never arrives. Seen
+		// 2026-12-15: a viewer that connected during a navigation got no picture at all, also when the page changed.
+		if tab != nil && e.Method == "Page.loadEventFired" {
+			go b.cast(tab, true)
+		}
 		if tab != nil {
 			go func() {
 				ctx, cancel := cdpContext()
@@ -607,8 +612,9 @@ func (b *Browser) note(match func(p *tabPage) bool, line string) {
 }
 
 // cast makes Chrome send the picture of a tab's top page while someone watches the tab, and nothing otherwise. The
-// picture is as wide as the widest viewer shows it, in device pixels, so a small panel costs a small picture.
-func (b *Browser) cast(tab *Tab) {
+// picture is as wide as the widest viewer shows it, in device pixels, so a small panel costs a small picture. With
+// again, a picture that is being sent is started anew.
+func (b *Browser) cast(tab *Tab, again bool) {
 	tab.castMu.Lock()
 	defer tab.castMu.Unlock()
 	width, height := b.size()
@@ -630,7 +636,7 @@ func (b *Browser) cast(tab *Tab) {
 	old := tab.casting
 	tab.casting = want
 	b.mu.Unlock()
-	if c == nil || old == want {
+	if c == nil || (old == want && !(again && want != "")) {
 		return
 	}
 	ctx, cancel := cdpContext()
@@ -639,8 +645,37 @@ func (b *Browser) cast(tab *Tab) {
 		was, _, _ := strings.Cut(old, " ")
 		c.call(ctx, was, "Page.stopScreencast", nil, nil)
 	}
-	if want != "" {
-		c.call(ctx, session, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 80, "maxWidth": need, "maxHeight": need * height / width}, nil)
+	if want == "" {
+		return
+	}
+	b.mu.Lock()
+	frames := tab.frames
+	b.mu.Unlock()
+	c.call(ctx, session, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 80, "maxWidth": need, "maxHeight": need * height / width}, nil)
+	// Chrome sends a picture when the page changes, and not always one at the start. A page that stands still would
+	// show nothing, so its picture is taken once.
+	time.Sleep(100 * time.Millisecond)
+	b.mu.Lock()
+	missing := tab.frames == frames && tab.casting == want
+	b.mu.Unlock()
+	if !missing {
+		return
+	}
+	var shot struct {
+		Data string `json:"data"`
+	}
+	clip := map[string]any{"x": 0, "y": 0, "width": width, "height": height, "scale": float64(need) / float64(width) / pageScale}
+	if c.call(ctx, session, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80, "clip": clip}, &shot) != nil {
+		return
+	}
+	if data, err := base64.StdEncoding.DecodeString(shot.Data); err == nil {
+		b.mu.Lock()
+		if tab.frames == frames && tab.casting == want {
+			tab.frame = data
+			tab.frames++
+			tab.wake()
+		}
+		b.mu.Unlock()
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -146,4 +147,61 @@ func TestBrowserAddressBarOfNewTab(t *testing.T) {
 	p.press("Enter", 13, "\r")
 	p.until(`document.querySelector(".browser-bar input").value.endsWith("/second")`)
 	p.until(`document.querySelector(".browser-tabs .tile.on").innerText.includes("Second")`)
+}
+
+// A session that has a tab shows a small live picture of it in the head of its chat, which takes no clicks.
+func TestBrowserPreviewInChatHead(t *testing.T) {
+	e, site := browserEnv(t)
+	with := e.mustKK("new", "claude", "-C", e.work, "hello")
+	without := e.mustKK("new", "claude", "-C", e.work, "hello again")
+	e.waitFor("idle", with, turnEnded)
+	e.waitFor("idle", without, turnEnded)
+	p := e.openPage(1500, 900, `localStorage.setItem("kk.conductor", "hidden")`)
+	p.until(fmt.Sprintf(`document.querySelector(".tile[data-chain='%s']")`, with))
+	p.eval(fmt.Sprintf(`location.hash = "agents/%s/%s,~%s"`, url.PathEscape(e.work), with, without), nil)
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s") && document.querySelector("#panel-%s")`, with, without))
+	if n := len(p.texts(".browser-preview")); n != 0 {
+		t.Fatalf("%d previews before any tab", n)
+	}
+	e.mcp(with).tool("browser_navigate", map[string]any{"url": site})
+	preview := fmt.Sprintf(`document.querySelector("#panel-%s .conv-head .browser-preview canvas")`, with)
+	p.until(preview)
+	for end := time.Now().Add(10 * time.Second); p.pixels(preview) == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the preview stayed empty")
+		}
+	}
+	var box struct{ Width, Height, Right, Bottom, HeadRight, HeadBottom, Feed float64 }
+	p.eval(fmt.Sprintf(`(() => { const r = %s.getBoundingClientRect(), h = document.querySelector("#panel-%s .conv-head").getBoundingClientRect(); return { width: r.width, height: r.height, right: r.right, bottom: r.bottom, headRight: h.right, headBottom: h.bottom, feed: document.querySelector("#panel-%s .feed").clientHeight } })()`, preview, with, with), &box)
+	if box.Width < 150 || box.Width > 240 || box.Width/box.Height < 1.55 || box.Width/box.Height > 1.65 || box.Right > box.HeadRight || box.Bottom > box.HeadBottom || box.Feed < 400 {
+		t.Fatalf("the preview: %+v", box)
+	}
+	if n := len(p.texts(fmt.Sprintf("#panel-%s .browser-preview", without))); n != 0 {
+		t.Fatal("a preview for a session without a tab")
+	}
+	p.shot("browser-preview")
+	// The picture follows the page.
+	before := p.pixels(preview)
+	e.mcp(with).tool("browser_evaluate", map[string]any{"expression": `document.body.style.background = "rgb(200, 0, 0)"; 1`})
+	for end := time.Now().Add(10 * time.Second); p.pixels(preview) == before; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the preview did not follow the page")
+		}
+	}
+	// A click on it does nothing, and the Browser view takes its place.
+	p.tap(fmt.Sprintf(`document.querySelector("#panel-%s .browser-preview")`, with))
+	var on string
+	p.eval(fmt.Sprintf(`[...document.querySelectorAll("#panel-%s .modes button.on")].map((b) => b.textContent.trim()).join()`, with), &on)
+	if on != "Chat" {
+		t.Fatalf("after a click on the preview the panel shows %q", on)
+	}
+	p.click(fmt.Sprintf(`[...document.querySelectorAll("#panel-%s .modes button")].find((b) => b.textContent.trim() === "Browser")`, with))
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .browser-stage") && !document.querySelector("#panel-%s .browser-preview")`, with, with))
+}
+
+// pixels sums up a canvas, to tell whether its picture changed.
+func (p *page) pixels(canvas string) (sum float64) {
+	p.t.Helper()
+	p.eval(fmt.Sprintf(`(() => { const c = %s, d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let s = 0; for (let i = 0; i < d.length; i += 97) s += d[i]; return s })()`, canvas), &sum)
+	return sum
 }

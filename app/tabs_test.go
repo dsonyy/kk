@@ -338,6 +338,7 @@ func TestBrowserInChat(t *testing.T) {
 	p.click(`[...document.querySelectorAll(".panels button")].find((b) => b.textContent.trim() === "Browser")`)
 	p.until(`document.querySelector(".browser-stage canvas")?.width > 300 && document.querySelector(".browser-stage canvas").style.width === "1440px" && document.querySelector(".browser-bar input").value.startsWith("http://127.0.0.1")`)
 	p.until(`document.querySelector(".conversation .prompt textarea")`)
+	p.until(`document.querySelector(".browser-stage canvas").getBoundingClientRect().width < 1000`)
 	fit := p.canvas()
 	if fit.Width > fit.StageWidth+0.5 || fit.Height > fit.StageHeight+0.5 || !close2(fit.Width/fit.Height*900, 1440) || !close2(fit.Width, fit.StageWidth) {
 		t.Fatalf("the fitted page: %+v", fit)
