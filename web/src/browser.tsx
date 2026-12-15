@@ -4,6 +4,9 @@ import { Button, Scope } from "./mnemonic";
 
 export type BrowserTab = { id: string; url: string; title: string };
 
+// The tab the Browser view shows is remembered, and whoever opens the view on a tab sets it first.
+export const CHOSEN_TAB = "kk.browser.tab";
+
 type PageState = { url: string; title: string; width: number; height: number; dialog: { type: string; message: string } | null };
 // A view shows the page at a scale and an offset inside its stage. Without a scale of its own it fits the stage.
 type Zoom = { scale: number; x: number; y: number };
@@ -65,18 +68,26 @@ function watchTab(id: string, on: { canvas: { current: HTMLCanvasElement | null 
 }
 
 // BrowserPreview is a small live picture of a session's tab, to see what the agent's browser shows without opening
-// it. It takes no input.
-export function BrowserPreview({ id }: { id: string }) {
+// it. The page gets no input from it; a click opens the tab in the Browser view.
+export function BrowserPreview({ id, onOpen }: { id: string; onOpen?: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<PageState | null>(null);
   const [status, setStatus] = useState<Status>("connecting");
   useEffect(() => watchTab(id, { canvas, state: setState, status: setStatus }, Math.ceil(box.current!.clientWidth * devicePixelRatio)).stop, [id]);
   if (status === "closed") return null;
   return (
-    <div class="browser-preview" ref={box} title={state ? `Browser: ${state.title || state.url}` : "Browser"} style={state ? { aspectRatio: `${state.width} / ${state.height}` } : undefined}>
+    <button
+      type="button"
+      class="browser-preview"
+      ref={box}
+      aria-label="Open the browser"
+      title={`Open this session's tab in the Browser view${state ? `: ${state.title || state.url}` : ""}`}
+      style={state ? { aspectRatio: `${state.width} / ${state.height}` } : undefined}
+      onClick={onOpen}
+    >
       <canvas ref={canvas} />
-    </div>
+    </button>
   );
 }
 
@@ -327,7 +338,7 @@ export function BrowserPage({ id }: { id: string }) {
 // belongs to a session, which opens it with its browser tools or from its chat, or to the user.
 export function BrowserView({ sessions, rev }: { sessions: Conversation[]; rev: number }) {
   const [tabs, setTabs] = useState<BrowserTab[] | null>(null);
-  const [chosen, setChosen] = useState(() => localStorage.getItem("kk.browser.tab") ?? "");
+  const [chosen, setChosen] = useState(() => localStorage.getItem(CHOSEN_TAB) ?? "");
   const [error, setError] = useState("");
   const act = (run: () => Promise<void>) => run().catch((e) => setError(String(e.message ?? e)));
   const load = () =>
@@ -337,7 +348,7 @@ export function BrowserView({ sessions, rev }: { sessions: Conversation[]; rev: 
     });
   useEffect(() => void load(), [rev]);
   const pick = (id: string) => {
-    localStorage.setItem("kk.browser.tab", id);
+    localStorage.setItem(CHOSEN_TAB, id);
     setChosen(id);
   };
   // Tabs of sessions outside the chosen directory stay out of the list, like their sessions.
