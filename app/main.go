@@ -55,6 +55,7 @@ const usage = `kk - konduktor, run and steer coding agents in tmux from the web
   kk handover <id> <konduktor id>
                               hand a session to another konduktor
   kk hook <event>             hook endpoint for agents (payload on stdin)
+  kk mcp <id>                 MCP server on stdin and stdout with the browser tools of a conversation's tab
 `
 
 func main() {
@@ -121,6 +122,7 @@ func serve() error {
 		controls: map[string]time.Time{}, raises: map[string]int{}, watches: map[string]*watch{}, alerted: map[string]alertState{}, claims: map[string]time.Time{}, notices: map[string]notice{}, handovers: map[string]string{}, roster: map[string][]string{},
 		reviews: newReviews(store.dir), reviewPending: map[string][]string{}, reviewSeen: map[string]snapshot{}, prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{},
 	}
+	s.browser = &Browser{s: s, tabs: map[string]*Tab{}}
 	os.Remove(sockPath())
 	unixLn, err := net.Listen("unix", sockPath())
 	if err != nil {
@@ -509,6 +511,11 @@ func runCLI(cmd string, args []string) error {
 		return call("POST", "/api/conversations/"+args[0]+"/handover", map[string]string{"konduktor": args[1]}, nil)
 	case "hook":
 		return hook(args)
+	case "mcp":
+		if err := need(1); err != nil {
+			return err
+		}
+		return runMCP(args[0])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:

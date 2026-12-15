@@ -20,6 +20,7 @@ import { UserMessage, useRewind } from "./rewind";
 import { SettingsView } from "./settings";
 import { Button, Check, Field, Scope } from "./mnemonic";
 import { Terminal } from "./terminal";
+import { BrowserPage, BrowserView } from "./browser";
 import { Media, media } from "./media";
 import { Diagrams, loadDiagram, useDrawings } from "./diagrams";
 import { Logs, reportErrors } from "./logs";
@@ -34,7 +35,7 @@ const COORDINATOR = "coordinator";
 // How many events a conversation loads at first, and how many more each time the user scrolls up to the oldest.
 const CHUNK = 200;
 // A directory shows its sessions in the views of the second level; the global tabs are the same in every directory.
-const views = ["Agents", "Review", "Stats"] as const;
+const views = ["Agents", "Review", "Stats", "Browser"] as const;
 const globals = ["Logs", "Tmux", "Settings"] as const;
 type Tab = (typeof views)[number] | (typeof globals)[number];
 const isView = (t: Tab) => (views as readonly string[]).includes(t);
@@ -174,6 +175,8 @@ window.addEventListener("kk:open", (e) => {
 function App() {
   const [sessions, setList] = useState<Conversation[]>([]);
   const [, setAcknowledged] = useState(0);
+  // browserRev grows whenever the tabs of kk's browser change, so the Browser view loads its list again.
+  const [browserRev, setBrowserRev] = useState(0);
   const [filter, setFilter] = useFilter();
   const [place, setPlace] = useState<Place>(readHash);
   const placeRef = useRef(place);
@@ -290,6 +293,7 @@ function App() {
       reloadIfStale();
     });
     source.addEventListener("notification", (e) => onAlert.current(JSON.parse(e.data)));
+    source.addEventListener("browser", () => setBrowserRev((n) => n + 1));
     source.onmessage = (e) => {
       pending.add(e.data);
       clearTimeout(timer);
@@ -365,7 +369,7 @@ function App() {
     const onKey = (e: KeyboardEvent) => {
       const n = /^Digit([1-9])$/.exec(e.code);
       const at = e.target as HTMLElement;
-      if (!n || e.ctrlKey || e.metaKey || at.closest?.(".xterm")) return;
+      if (!n || e.ctrlKey || e.metaKey || at.closest?.(".xterm, .browser-stage")) return;
       if (!e.altKey && at.closest?.("input, textarea, select, [contenteditable]")) return;
       const open = order.current[Number(n[1]) - 1];
       if (!open) return;
@@ -379,7 +383,7 @@ function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const at = e.target as HTMLElement;
-      if (e.key !== "Escape" || e.defaultPrevented || at.closest?.(".xterm") || !at.closest?.("input, textarea, select, [contenteditable]")) return;
+      if (e.key !== "Escape" || e.defaultPrevented || at.closest?.(".xterm, .browser-stage") || !at.closest?.("input, textarea, select, [contenteditable]")) return;
       at.blur();
     };
     document.addEventListener("keydown", onKey);
@@ -390,7 +394,7 @@ function App() {
     const onKey = (e: KeyboardEvent) => {
       const step = { PageUp: 1, PageDown: -1 }[e.key];
       const at = e.target as HTMLElement;
-      if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || at.closest?.(".xterm, dialog, .new-session")) return;
+      if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || at.closest?.(".xterm, .browser-stage, dialog, .new-session")) return;
       const boxes = [...document.querySelectorAll<HTMLTextAreaElement>(".conversation .prompt textarea")].filter((b) => b.getClientRects().length);
       if (!boxes.length) return;
       e.preventDefault();
@@ -557,6 +561,7 @@ function App() {
           <div class="view-body">
             {tab === "Settings" && <SettingsView />}
             {tab === "Stats" && <Stats dir={dir} />}
+            {tab === "Browser" && <BrowserView sessions={dir ? inDir(dir) : sessions} rev={browserRev} />}
             {tab === "Logs" && <Logs />}
             {tab === "Tmux" && (
               <main class="tmux">
@@ -1103,13 +1108,13 @@ type ConversationViewProps = {
 };
 
 function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, onShow, onReview, onAcknowledge, head }: ConversationViewProps) {
-  const [chosen, setView] = useState<"chat" | "terminal" | "media" | "diagrams">("chat");
+  const [chosen, setView] = useState<"chat" | "terminal" | "browser" | "media" | "diagrams">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
   // Closing kills the window, so a closed session has no terminal to show.
   const images = useMemo(() => media(c.events), [c.events]);
   const diagrams = useDrawings(c.events);
-  const view = (chosen === "terminal" && (c.closed || sub)) || (chosen === "diagrams" && !diagrams.length) ? "chat" : chosen;
+  const view = ((chosen === "terminal" || chosen === "browser") && (c.closed || sub)) || (chosen === "diagrams" && !diagrams.length) ? "chat" : chosen;
   const [scheduling, setScheduling] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const screen = useScreen(c.id, !!c.attention);
@@ -1271,6 +1276,9 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
                 <div class="modes">
                   <Button label="Chat" class={view === "chat" ? "small on" : "small"} onClick={() => setView("chat")} />
                   {!c.closed && !sub && <Button label="Terminal" icon="terminal" class={view === "terminal" ? "small on" : "small"} onClick={() => setView("terminal")} />}
+                  {!c.closed && !sub && (
+                    <Button label="Browser" icon="globe" class={view === "browser" ? "small on" : "small"} title="This session's tab of kk's browser. You and the agent use the same page." onClick={() => setView("browser")} />
+                  )}
                   <Button
                     label="Media"
                     icon="image"
@@ -1351,6 +1359,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
           {!sub && <PullRequests c={c} />}
         </header>
         {view === "terminal" && <Terminal path={`/api/conversations/${c.id}/terminal`} />}
+        {view === "browser" && <BrowserPage id={c.id} />}
         {view === "media" && <Media items={images} />}
         {view === "diagrams" && <Diagrams items={diagrams} />}
         <div
@@ -1432,7 +1441,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
             ))}
           </div>
         )}
-        {view === "chat" && !queued && !sub && <Composer c={c} exited={exited || !!c.closed} onResume={resume} onSend={send} insert={composer} />}
+        {(view === "chat" || view === "browser") && !queued && !sub && <Composer c={c} exited={exited || !!c.closed} onResume={resume} onSend={send} insert={composer} />}
         {scheduling && <ScheduleDialog c={c} onClose={() => setScheduling(false)} />}
       </Scope>
     </Tag>

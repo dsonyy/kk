@@ -81,7 +81,7 @@ document.addEventListener("keydown", (e) => {
   const letter = e.altKey && /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : e.key;
   if (e.ctrlKey || e.metaKey || letter.length !== 1 || !/[a-z]/i.test(letter)) return;
   const target = e.target as HTMLElement;
-  if (target.closest?.(".xterm")) return;
+  if (target.closest?.(".xterm, .browser-stage")) return;
   const typing = target.closest?.("input, textarea, select, [contenteditable]");
   if (typing && !e.altKey) return;
   const key = letter.toLowerCase();

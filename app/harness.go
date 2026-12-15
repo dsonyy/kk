@@ -168,7 +168,8 @@ func (s *Server) command(c *Conversation, resume bool) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		argv := []string{"claude", "--settings", settings}
+		mcp, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"kk": map[string]any{"command": s.bin, "args": []string{"mcp", c.ID}}}})
+		argv := []string{"claude", "--settings", settings, "--mcp-config", string(mcp)}
 		if c.Model != "" {
 			argv = append(argv, "--model", c.Model)
 		}
@@ -198,6 +199,9 @@ func (s *Server) command(c *Conversation, resume bool) ([]string, error) {
 		for _, e := range hookEvents {
 			argv = append(argv, "-c", fmt.Sprintf(`hooks.%s=[{hooks=[{type="command",command=%q}]}]`, e, shellJoin([]string{s.bin, "hook", e})))
 		}
+		// Codex gives an MCP server none of its environment, so the conversation goes in the arguments.
+		args, _ := json.Marshal([]string{"mcp", c.ID})
+		argv = append(argv, "-c", fmt.Sprintf("mcp_servers.kk.command=%q", s.bin), "-c", "mcp_servers.kk.args="+string(args))
 		if c.Model != "" {
 			argv = append(argv, "-m", c.Model)
 		}
@@ -272,6 +276,11 @@ func (s *Server) cursorPlugin() (string, error) {
 	hooks := map[string]any{}
 	for cursor, kk := range events {
 		hooks[cursor] = []any{map[string]string{"command": shellJoin([]string{s.bin, "hook", kk})}}
+	}
+	// One plugin serves every conversation, so Cursor fills in the conversation from the agent's environment.
+	mcp, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"kk": map[string]any{"command": s.bin, "args": []string{"mcp", "${env:KK_CONVERSATION}"}}}}, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, "mcp.json"), mcp, 0o600); err != nil {
+		return "", err
 	}
 	data, _ := json.MarshalIndent(map[string]any{"version": 1, "hooks": hooks}, "", "  ")
 	return dir, os.WriteFile(filepath.Join(dir, "hooks", "hooks.json"), data, 0o600)

@@ -30,6 +30,13 @@ Run `kk help` for the full list. Calls from inside a session are marked as comin
 - Messaging: `kk send <id> <text|->` types the text into that agent as if it were the user. A message to a konduktor arrives marked as coming from you; use it to ask the konduktor of a directory for work there.
 - Changing another session (`keys`, `interrupt`, `stop`, `reset`, `resume`, `close`, `title`, `group`, `escalate`, `handover`): only when the user asks for that exact action.
 
+## Browser
+
+- The `browser_*` tools of the MCP server `kk` drive your own tab of kk's browser, a headless Chrome. No other session uses your tab.
+- The browser has one profile for everyone, with the user's sign-ins. Use them for the task and nothing else.
+- The user sees your tab in the Browser view of your chat and can click and type in it, for example to sign in. Ask for that instead of asking for a password.
+- Read a page with `browser_snapshot`; it gives the refs the other tools take. Take a screenshot only to judge how a page looks.
+
 ## Where things are
 
 - `$KK_HOME/conversations/<id>.yaml`: each session's harness, model, directory, title, group, status and transcript path.

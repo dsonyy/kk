@@ -38,7 +38,7 @@ export function SettingsView() {
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setDraft({ ...draft, [key]: value });
   const noteText = (key: keyof Settings, text: string) => (view.env[key] ? `${text} Set by ${view.env[key]} for this run, so the value here is not used.` : text);
   const note = (key: keyof Settings, text: string) => <span class="hint">{noteText(key, text)}</span>;
-  const number = (key: "start_timeout_seconds" | "compact_after_minutes" | "compact_tokens") => (
+  const number = (key: "start_timeout_seconds" | "compact_after_minutes" | "compact_tokens" | "browser_width" | "browser_height") => (
     <input type="number" min={1} value={draft[key]} onInput={(e) => set(key, Number(e.currentTarget.value))} />
   );
   const prompt = (key: Prompt, label: string, rows: number, hint: string, below?: ComponentChildren) => {
@@ -95,6 +95,13 @@ export function SettingsView() {
             }}
           />
           {note("notifications", "A system notification when a session waits for you or a konduktor writes to you, unless you are looking at it. A browser asks once for permission.")}
+
+          <h1>Browser</h1>
+          <Field label="Page width, pixels">
+            {note("browser_width", "The size of a page in kk's browser, for the agents and for you. A panel that is smaller shows the page scaled down.")}
+            {number("browser_width")}
+          </Field>
+          <Field label="Page height, pixels">{number("browser_height")}</Field>
 
           <h1>Skills</h1>
           <Field label="Extra skill directories">
