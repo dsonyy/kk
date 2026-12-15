@@ -6,6 +6,8 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -15,6 +17,13 @@ import (
 type viewer struct {
 	wake chan struct{}
 	out  chan []byte
+	// need is how wide this viewer draws the page, in device pixels.
+	need int
+	// A mouse reports moves and a wheel its turns faster than a page takes them, and a click must not wait behind them.
+	// So one of each is with the page at a time, and what comes meanwhile is merged into the next one.
+	flowMu           sync.Mutex
+	moving, wheeling bool
+	move, wheel      map[string]any
 }
 
 // viewState is what a viewer shows around the picture.
@@ -44,6 +53,7 @@ type viewInput struct {
 	Text       string  `json:"text"`
 	URL        string  `json:"url"`
 	Accept     bool    `json:"accept"`
+	Width      int     `json:"width"`
 }
 
 // handleTabView shows a tab to a web client: pictures as binary messages, the state as JSON, and the user's input back.
@@ -145,13 +155,37 @@ func (b *Browser) input(ctx context.Context, tab *Tab, v *viewer, in viewInput) 
 	ctx, cancel := context.WithTimeout(ctx, cdpTimeout)
 	defer cancel()
 	switch in.T {
+	case "need":
+		width, _ := b.size()
+		need := min(max(in.Width, 320), width*pageScale)
+		// A step of 160 pixels keeps a resize of the panel from restarting the picture all the time.
+		need = (need + 159) / 160 * 160
+		b.mu.Lock()
+		changed := v.need != need
+		v.need = need
+		b.mu.Unlock()
+		if changed {
+			go b.cast(tab)
+		}
 	case "mouse":
-		b.act(ctx, tab, c, session, "Input.dispatchMouseEvent", map[string]any{"type": in.Type, "x": in.X, "y": in.Y, "button": in.Button, "buttons": in.Buttons,
-			"clickCount": in.ClickCount, "deltaX": in.DeltaX, "deltaY": in.DeltaY, "modifiers": in.Modifiers})
+		event := map[string]any{"type": in.Type, "x": in.X, "y": in.Y, "button": in.Button, "buttons": in.Buttons,
+			"clickCount": in.ClickCount, "deltaX": in.DeltaX, "deltaY": in.DeltaY, "modifiers": in.Modifiers}
+		switch in.Type {
+		case "mouseMoved":
+			v.flow(c, session, &v.moving, &v.move, event, false)
+		case "mouseWheel":
+			v.flow(c, session, &v.wheeling, &v.wheel, event, true)
+		default:
+			// The press says where it is, so a move still waiting has nothing to add.
+			v.flowMu.Lock()
+			v.move = nil
+			v.flowMu.Unlock()
+			c.post(session, "Input.dispatchMouseEvent", event)
+		}
 	case "key":
-		b.act(ctx, tab, c, session, "Input.dispatchKeyEvent", keyEvent(in.Type, in.Key, in.Code, in.KeyCode, in.Text, in.Modifiers))
+		c.post(session, "Input.dispatchKeyEvent", keyEvent(in.Type, in.Key, in.Code, in.KeyCode, in.Text, in.Modifiers))
 	case "text":
-		b.act(ctx, tab, c, session, "Input.insertText", map[string]any{"text": in.Text})
+		c.post(session, "Input.insertText", map[string]any{"text": in.Text})
 	case "copy":
 		var text string
 		if b.dialog(tab) == nil && evaluate(ctx, c, session, `getSelection().toString()`, &text) == nil && text != "" {
@@ -171,6 +205,35 @@ func (b *Browser) input(ctx context.Context, tab *Tab, v *viewer, in viewInput) 
 		b.answer(ctx, tab, c, session, in.Accept, in.Text)
 	}
 	return nil
+}
+
+// flow sends a mouse move or a wheel turn to the page, one at a time: while the page still has the last one, the next
+// waits, and a newer one replaces it, or adds its turn to it.
+func (v *viewer) flow(c *cdp, session string, busy *bool, waiting *map[string]any, event map[string]any, add bool) {
+	v.flowMu.Lock()
+	defer v.flowMu.Unlock()
+	if *busy {
+		if add && *waiting != nil {
+			event["deltaX"] = event["deltaX"].(float64) + (*waiting)["deltaX"].(float64)
+			event["deltaY"] = event["deltaY"].(float64) + (*waiting)["deltaY"].(float64)
+		}
+		*waiting = event
+		return
+	}
+	*busy = true
+	go func() {
+		for event != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			c.call(ctx, session, "Input.dispatchMouseEvent", event, nil)
+			cancel()
+			v.flowMu.Lock()
+			event, *waiting = *waiting, nil
+			if event == nil {
+				*busy = false
+			}
+			v.flowMu.Unlock()
+		}
+	}()
 }
 
 // address completes what a person types into an address bar.

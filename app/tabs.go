@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -44,7 +45,7 @@ type Tab struct {
 	gone    bool
 	// opening counts the windows the page opened that are not on the stack yet.
 	opening int
-	// casting is the session whose picture Chrome sends, and castMu runs one change of it at a time.
+	// casting is the session whose picture Chrome sends, with the picture's width, and castMu runs one change of it at a time.
 	casting string
 	castMu  sync.Mutex
 }
@@ -59,6 +60,10 @@ type tabDialog struct {
 }
 
 const ownTab = "tab-"
+
+// pageScale is how many device pixels a page draws per CSS pixel, so that its picture stays sharp on a dense screen
+// and when the user zooms in.
+const pageScale = 2
 
 func (b *Browser) size() (int, int) {
 	cfg := b.s.cfg()
@@ -188,7 +193,7 @@ func (b *Browser) attach(ctx context.Context, c *cdp, target string) (*tabPage, 
 		params any
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Emulation.setUserAgentOverride", id},
-		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false}},
+		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": pageScale, "mobile": false}},
 	} {
 		if err := c.call(ctx, a.SessionID, step.method, step.params, nil); err != nil {
 			return nil, err
@@ -527,14 +532,26 @@ func (b *Browser) note(match func(p *tabPage) bool, line string) {
 	}
 }
 
-// cast makes Chrome send the picture of a tab's top page while someone watches the tab, and nothing otherwise.
+// cast makes Chrome send the picture of a tab's top page while someone watches the tab, and nothing otherwise. The
+// picture is as wide as the widest viewer shows it, in device pixels, so a small panel costs a small picture.
 func (b *Browser) cast(tab *Tab) {
 	tab.castMu.Lock()
 	defer tab.castMu.Unlock()
+	width, height := b.size()
 	b.mu.Lock()
-	c, want := b.conn, ""
+	c, session, need := b.conn, "", 0
 	if !tab.gone && len(tab.viewers) > 0 && len(tab.pages) > 0 {
-		want = tab.pages[len(tab.pages)-1].Session
+		session = tab.pages[len(tab.pages)-1].Session
+		for v := range tab.viewers {
+			need = max(need, v.need)
+		}
+		if need == 0 {
+			need = width
+		}
+	}
+	want := ""
+	if session != "" {
+		want = fmt.Sprintf("%s %d", session, need)
 	}
 	old := tab.casting
 	tab.casting = want
@@ -545,10 +562,11 @@ func (b *Browser) cast(tab *Tab) {
 	ctx, cancel := cdpContext()
 	defer cancel()
 	if old != "" {
-		c.call(ctx, old, "Page.stopScreencast", nil, nil)
+		was, _, _ := strings.Cut(old, " ")
+		c.call(ctx, was, "Page.stopScreencast", nil, nil)
 	}
 	if want != "" {
-		c.call(ctx, want, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 80}, nil)
+		c.call(ctx, session, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 80, "maxWidth": need, "maxHeight": need * height / width}, nil)
 	}
 }
 
@@ -571,7 +589,7 @@ func (b *Browser) resize() {
 	ctx, cancel := cdpContext()
 	defer cancel()
 	for _, session := range sessions {
-		c.call(ctx, session, "Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false}, nil)
+		c.call(ctx, session, "Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": pageScale, "mobile": false}, nil)
 	}
 }
 

@@ -138,6 +138,18 @@ func (c *cdp) call(ctx context.Context, session, method string, params, out any)
 	return err
 }
 
+// post sends a DevTools command without waiting for its answer. Commands reach Chrome in the order they were sent.
+func (c *cdp) post(session, method string, params any) {
+	c.mu.Lock()
+	c.next++
+	id := c.next
+	c.mu.Unlock()
+	data, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params, "sessionId": session})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c.ws.Write(ctx, websocket.MessageText, data)
+}
+
 func chromePath() string {
 	for _, name := range []string{"google-chrome", "chromium", "chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"} {
 		if path, err := exec.LookPath(name); err == nil {

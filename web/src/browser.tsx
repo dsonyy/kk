@@ -88,7 +88,8 @@ export function BrowserPage({ id }: { id: string }) {
 
   const width = state?.width ?? 0;
   const height = state?.height ?? 0;
-  const fit = width && box.width ? Math.min(box.width / width, box.height / height) : 1;
+  // Fit shows the whole page and never enlarges it: a page larger than life is only blurred.
+  const fit = width && box.width ? Math.min(1, box.width / width, box.height / height) : 1;
   // A page smaller than the stage sits at the top, centered; a larger one cannot be moved past its own edges.
   const clamp = (z: Zoom): Zoom => {
     const along = (offset: number, page: number, room: number, rest: number) => (page <= room ? rest * (room - page) : Math.min(0, Math.max(room - page, offset)));
@@ -97,7 +98,15 @@ export function BrowserPage({ id }: { id: string }) {
   const view = clamp(zoom ?? { scale: fit, x: 0, y: 0 });
   const shown = useRef(view);
   shown.current = view;
-  const minScale = Math.min(fit, 1);
+  const minScale = fit;
+
+  // The server sends the picture as wide as it is drawn here, in the screen's own pixels, and no wider.
+  const need = Math.ceil(width * view.scale * devicePixelRatio);
+  useEffect(() => {
+    if (status !== "open" || !need) return;
+    const timer = setTimeout(() => send({ t: "need", width: need }), 150);
+    return () => clearTimeout(timer);
+  }, [need, status]);
 
   // zoomTo changes the scale and keeps the point of the page under (x, y) of the stage where it is.
   const zoomTo = (scale: number, x = box.width / 2, y = box.height / 2) => {
@@ -227,7 +236,7 @@ export function BrowserPage({ id }: { id: string }) {
             <span class="mono">{Math.round(view.scale * 100)}%</span>
             <Button label="+" title="Zoom in" class="small" onClick={() => zoomTo(view.scale * 1.25)} />
             <Button label="Fit" title="Show the whole page" class={zoom ? "small" : "small on"} onClick={() => setZoom(null)} />
-            <Button label="100%" title="Show the page at its real size" class="small" onClick={() => zoomTo(1)} />
+            <Button label="100%" title="Show the page at its real size" class="small" onClick={() => zoomTo(1, 0, 0)} />
           </span>
         </form>
       </Scope>
@@ -239,7 +248,7 @@ export function BrowserPage({ id }: { id: string }) {
         onMouseMove={(e) => !held.current && onMove(e)}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <canvas ref={canvas} style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} hidden={!state} />
+        <canvas ref={canvas} style={{ width: `${width}px`, height: `${height}px`, transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }} hidden={!state} />
         <textarea
           ref={keys}
           class="browser-keys"
