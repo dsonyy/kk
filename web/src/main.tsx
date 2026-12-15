@@ -20,7 +20,7 @@ import { UserMessage, useRewind } from "./rewind";
 import { SettingsView } from "./settings";
 import { Button, Check, Field, Scope } from "./mnemonic";
 import { Terminal } from "./terminal";
-import { BrowserPage, BrowserPreview, BrowserView, type BrowserTab } from "./browser";
+import { BrowserPage, BrowserPreview, BrowserView, CHOSEN_TAB, type BrowserTab } from "./browser";
 import { Media, media } from "./media";
 import { Diagrams, loadDiagram, useDrawings } from "./diagrams";
 import { Logs, reportErrors } from "./logs";
@@ -459,6 +459,11 @@ function App() {
     document.querySelector(`.sidebar .tile[data-chain="${focus.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [focus]);
   // A session opens in its own directory, unless the directory is given.
+  // Opens the Browser view on the tab of a session.
+  const openBrowser = (id: string) => {
+    localStorage.setItem(CHOSEN_TAB, id);
+    go({ tab: "Browser" });
+  };
   const show = (id: string, to?: string) => {
     const cur = placeRef.current;
     const project = sessions.find((c) => c.id === id.split(":")[0])?.project;
@@ -561,7 +566,7 @@ function App() {
           <div class="view-body">
             {tab === "Settings" && <SettingsView />}
             {tab === "Stats" && <Stats dir={dir} />}
-            {tab === "Browser" && <BrowserView sessions={dir ? inDir(dir) : sessions} rev={browserRev} />}
+            {tab === "Browser" && <BrowserView sessions={[...(dir ? inDir(dir) : sessions), ...(konduktors ?? [])]} rev={browserRev} />}
             {tab === "Logs" && <Logs />}
             {tab === "Tmux" && (
               <main class="tmux">
@@ -599,6 +604,7 @@ function App() {
                     key={id}
                     c={details[id]}
                     browsing={browsing.includes(id)}
+                    onBrowser={() => openBrowser(id)}
                     of={sessions.find((x) => x.id === details[id].subagent?.of)}
                     onShow={show}
                     onReview={(compare) => go({ tab: "Review", review: compare ? `${id}@${compare}` : id })}
@@ -622,7 +628,7 @@ function App() {
             <div class="conversation placeholder">konduktor is not running.</div>
           ) : shownKonduktor ? (
             details[shownKonduktor.id] ? (
-              <ConversationView key={shownKonduktor.id} c={details[shownKonduktor.id]} browsing={browsing.includes(shownKonduktor.id)} reload={(from) => loadDetail(shownKonduktor.id, from)} side head={konduktorHead} />
+              <ConversationView key={shownKonduktor.id} c={details[shownKonduktor.id]} browsing={browsing.includes(shownKonduktor.id)} onBrowser={() => openBrowser(shownKonduktor.id)} reload={(from) => loadDetail(shownKonduktor.id, from)} side head={konduktorHead} />
             ) : (
               <div class="conversation placeholder">Loading…</div>
             )
@@ -1069,11 +1075,13 @@ type ConversationViewProps = {
   onAcknowledge?: () => void;
   // The session has a tab in kk's browser.
   browsing?: boolean;
+  // Opens the Browser tab on this session's tab.
+  onBrowser?: () => void;
   // What the konduktor panel shows in place of the title.
   head?: preact.ComponentChildren;
 };
 
-function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head, browsing }: ConversationViewProps) {
+function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head, browsing, onBrowser }: ConversationViewProps) {
   const [chosen, setView] = useState<"chat" | "terminal" | "browser" | "media" | "diagrams">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
@@ -1200,8 +1208,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
   return (
     <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`}>
       <Scope>
-        <header class={preview ? "conv-head with-preview" : "conv-head"}>
-          {preview && <BrowserPreview id={c.id} />}
+        <header class="conv-head">
           {onPin && (
             <button
               type="button"
@@ -1326,6 +1333,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
             )}
           </div>
           {!sub && <PullRequests c={c} onReview={onReview} />}
+          {preview && <BrowserPreview id={c.id} onOpen={onBrowser} />}
         </header>
         {view === "terminal" && <Terminal path={`/api/conversations/${c.id}/terminal`} />}
         {view === "browser" && <BrowserPage id={c.id} />}
