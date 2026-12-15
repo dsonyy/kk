@@ -30,6 +30,8 @@ type Server struct {
 	store *Store
 	bin   string
 	token string
+	// browser is kk's own Chrome, which the agents and the user share.
+	browser *Browser
 
 	// The settings have a lock of their own: every view of a session asks for them, and mu is held while transcripts are read.
 	settingsMu sync.Mutex
@@ -221,6 +223,11 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/notifications/{id}/claim", s.handleClaim)
 	mux.HandleFunc("GET /api/conversations/{id}/terminal", s.handleTerminal)
 	mux.HandleFunc("GET /api/tmux", s.handleTmux)
+	api("GET /api/browser", s.handleTabs)
+	api("POST /api/browser", s.handleNewTab)
+	api("DELETE /api/browser/{id}", s.handleCloseTab)
+	api("POST /api/browser/{id}/tool", s.handleTool)
+	mux.HandleFunc("GET /api/browser/{id}/view", s.handleTabView)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	api("POST /api/logs", s.handleClientError)
 	dist, _ := fs.Sub(web.Dist, "dist")
@@ -256,7 +263,7 @@ var indexPage, clientBuild = func() ([]byte, string) {
 // on their own, the browser sends its settings on every change, and the claims on notifications are logged as the
 // notification.
 func logged(r *http.Request) bool {
-	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/browser-settings" && !strings.HasPrefix(r.URL.Path, "/api/notifications/")
+	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/browser-settings" && !strings.HasSuffix(r.URL.Path, "/tool") && !strings.HasPrefix(r.URL.Path, "/api/notifications/")
 }
 
 // who names who made a request for the log.
@@ -975,6 +982,7 @@ func (s *Server) handleClose(r *http.Request) (any, error) {
 		c.Sleeping, c.Schedule = false, nil
 		return true
 	})
+	go s.browser.forget(c.ID)
 	// A review agent has nothing to answer once its session is closed.
 	if a, ok := s.reviewAgent(c.ID); ok && !a.Closed {
 		s.controlled(a.ID)

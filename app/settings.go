@@ -30,6 +30,9 @@ type Settings struct {
 	// ReviewHarness and ReviewModel are the program and the model of the agents that answer review comments.
 	ReviewHarness string `yaml:"review_harness" json:"review_harness"`
 	ReviewModel   string `yaml:"review_model" json:"review_model"`
+	// BrowserWidth and BrowserHeight are the size of a page in kk's browser, whatever the size of the panel that shows it.
+	BrowserWidth  int `yaml:"browser_width" json:"browser_width"`
+	BrowserHeight int `yaml:"browser_height" json:"browser_height"`
 	// Notifications tells the user when a session waits for them or a konduktor wrote to them.
 	Notifications bool `yaml:"notifications" json:"notifications"`
 
@@ -51,7 +54,7 @@ func loadSettings(dir string) Settings {
 	h, _ := os.UserHomeDir()
 	st := Settings{
 		Addr: "127.0.0.1:7420", Coordinator: true, ReviewHarness: "claude", ReviewModel: "opus", Notifications: true, Source: filepath.Join(h, "repos", "kk"), SkillDirs: []string{},
-		StartTimeoutSeconds: 20, CompactAfterMinutes: 55, CompactTokens: 50_000,
+		StartTimeoutSeconds: 20, CompactAfterMinutes: 55, CompactTokens: 50_000, BrowserWidth: 1440, BrowserHeight: 900,
 	}
 	if data, err := os.ReadFile(settingsPath(dir)); err == nil {
 		yaml.Unmarshal(data, &st)
@@ -164,6 +167,9 @@ func (s *Server) handleSaveSettings(r *http.Request) (any, error) {
 	if st.StartTimeoutSeconds < 1 || st.CompactAfterMinutes < 1 || st.CompactTokens < 1 {
 		return nil, fail(400, "timeouts and the token limit must be positive")
 	}
+	if st.BrowserWidth < 320 || st.BrowserWidth > 3840 || st.BrowserHeight < 240 || st.BrowserHeight > 2160 {
+		return nil, fail(400, "the browser page must be between 320x240 and 3840x2160")
+	}
 	claude, _ := findHarness("claude")
 	if !slices.Contains(claude.Models, st.CoordinatorModel) {
 		return nil, fail(400, "unknown konduktor model %q", st.CoordinatorModel)
@@ -202,6 +208,9 @@ func (s *Server) handleSaveSettings(r *http.Request) (any, error) {
 	s.settingsMu.Unlock()
 	if keys := changedSettings(old, st); len(keys) > 0 {
 		log.Printf("settings changed: %s", strings.Join(keys, ", "))
+	}
+	if old.BrowserWidth != st.BrowserWidth || old.BrowserHeight != st.BrowserHeight {
+		go s.browser.resize()
 	}
 	if st.coordinator() {
 		if err := s.ensureKonduktors(); err != nil {

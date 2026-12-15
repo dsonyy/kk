@@ -129,6 +129,8 @@ export type Settings = {
   compact_after_minutes: number;
   compact_tokens: number;
   notifications: boolean;
+  browser_width: number;
+  browser_height: number;
 };
 
 // Rewind says what going back to an earlier message does in a harness, with and without restoring files.

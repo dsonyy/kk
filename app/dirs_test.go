@@ -91,7 +91,7 @@ func TestDirectoryTabs(t *testing.T) {
 	if got := p.texts("nav.tabs .tab.global"); !slices.Equal(got, []string{"Logs", "Tmux", "Settings"}) {
 		t.Fatalf("global tabs: %q", got)
 	}
-	if got := p.texts("nav.views .tab"); !slices.Equal(got, []string{"Agents", "Review", "Stats"}) {
+	if got := p.texts("nav.views .tab"); !slices.Equal(got, []string{"Agents", "Review", "Stats", "Browser"}) {
 		t.Fatalf("view tabs: %q", got)
 	}
 	// The page opens in the first directory.

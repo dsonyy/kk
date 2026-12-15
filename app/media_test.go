@@ -77,7 +77,7 @@ func TestMediaView(t *testing.T) {
 	}
 
 	p.until(mode("Media"))
-	if s := read(); !slices.Equal(s.Modes, []string{"Chat", "Terminal", "Media"}) || !slices.Equal(s.On, []string{"Chat"}) || s.Count != "4" || !s.Feed || s.Media {
+	if s := read(); !slices.Equal(s.Modes, []string{"Chat", "Terminal", "Browser", "Media"}) || !slices.Equal(s.On, []string{"Chat"}) || s.Count != "4" || !s.Feed || s.Media {
 		t.Fatalf("before the switch: %+v", s)
 	}
 	p.tap(mode("Terminal"))

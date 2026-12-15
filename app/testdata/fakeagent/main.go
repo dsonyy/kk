@@ -306,7 +306,7 @@ func parseArgs(args []string) (prompt string, resume bool) {
 		case a == "--model" || a == "-m":
 			model = next()
 		case a == "--append-system-prompt-file" || a == "--name" || a == "--system-prompt" || a == "--setting-sources" ||
-			a == "--permission-mode" || a == "--disallowedTools":
+			a == "--permission-mode" || a == "--disallowedTools" || a == "--mcp-config":
 			next()
 		}
 	}
