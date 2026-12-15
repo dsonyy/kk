@@ -589,7 +589,7 @@ func TestLogo(t *testing.T) {
 		p.resize(width, 900)
 		var got struct {
 			Text, Bold, Rest, Transform, Line, TabLine string
-			// Distances in pixels: of the logo from the left end of the bar and from the first tab, between their bottom edges
+			// Distances in pixels: of the logo from the left end of the bar and from where the directory tabs start, between their bottom edges
 			// and between the baselines of their texts. Hidden is how much of the logo does not fit in its box.
 			Left, ToTabs, Bottom, Baseline, Hidden float64
 		}
@@ -611,7 +611,7 @@ func TestLogo(t *testing.T) {
 			const line = (el) => { const s = getComputedStyle(el); return s.borderBottomWidth + " " + s.borderBottomColor }
 			const l = logo.getBoundingClientRect(), t = tab.getBoundingClientRect()
 			return { text: logo.textContent, ...weights, transform: getComputedStyle(logo).textTransform, line: line(logo), tabLine: line(bar.querySelector(".tab:not(.on)")),
-				left: l.left - bar.getBoundingClientRect().left, toTabs: t.left - l.right, bottom: l.bottom - t.bottom,
+				left: l.left - bar.getBoundingClientRect().left, toTabs: bar.querySelector(".dirs").getBoundingClientRect().left - l.right, bottom: l.bottom - t.bottom,
 				baseline: baseline(logo) - baseline(tab), hidden: logo.scrollWidth - logo.clientWidth }
 		})()`, &got)
 		if got.Text != "konduktor" || got.Bold != "kk" || got.Rest != "ondutor" || got.Transform != "none" {
@@ -1102,8 +1102,7 @@ func TestSendingKeepsTheScrollPosition(t *testing.T) {
 		feed := panel.root + `.querySelector(".feed")`
 		area := panel.root + `.querySelector(".composer textarea")`
 		if panel.name == "konduktor" {
-			// The panel of the All tab holds the main konduktor.
-			p.click(`document.querySelector('nav.tabs [title^="Every directory"]')`)
+			p.pickKonduktor("main")
 		}
 		p.until(feed + `?.scrollHeight > 3 * ` + feed + `?.clientHeight`)
 		typeText := func(text string) {
@@ -1348,7 +1347,7 @@ func TestStarredSessions(t *testing.T) {
 	plain := e.mustKK("new", "codex", "-C", e.work, "Short one")
 	e.waitFor("answer", starred, turnEnded)
 	e.waitFor("answer", plain, turnEnded)
-	queued := e.mustKK("new", "codex", "-C", e.work, "-after", plain, "Queued follow-up")
+	followUp := e.mustKK("new", "codex", "-C", e.work, "Follow-up")
 	p := e.openPage(1600, 900)
 	card := func(view, id string) string {
 		return fmt.Sprintf(`document.querySelector("%s .tile[data-chain='%s']")`, view, id)
@@ -1375,7 +1374,7 @@ func TestStarredSessions(t *testing.T) {
 		return
 	}
 
-	shown(".sidebar", starred, plain, queued)
+	shown(".sidebar", starred, plain, followUp)
 	before := size(starred)
 	p.tap(star(".sidebar", starred))
 	p.until(star(".sidebar", starred) + `.classList.contains("on")`)
@@ -1388,8 +1387,8 @@ func TestStarredSessions(t *testing.T) {
 		t.Errorf("starring opened the session: %q", opened)
 	}
 	e.waitFor("star saved", starred, func(c convView) bool { return c.Starred })
-	p.tap(star(".sidebar", queued))
-	e.waitFor("queued star saved", queued, func(c convView) bool { return c.Starred })
+	p.tap(star(".sidebar", followUp))
+	e.waitFor("follow-up star saved", followUp, func(c convView) bool { return c.Starred })
 
 	// The star sits at the card's inner edge, centered on the first line of the title, and the long title still takes two lines.
 	var got struct{ Edge, Middle, Gap, Lines float64 }
@@ -1411,23 +1410,25 @@ func TestStarredSessions(t *testing.T) {
 
 	filter := `[...document.querySelectorAll(".sidebar .filters button")].find((b) => b.getAttribute("aria-label") === "Starred")`
 	p.click(filter)
-	shown(".sidebar", starred, queued)
+	shown(".sidebar", starred, followUp)
 	p.shot("star filter")
 	// The filter combines with the state filter, as the other filters do.
-	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ dirs: [], states: ["Queued"], starred: true }))`, nil)
+	e.mustKK("stop", followUp)
+	e.waitFor("the follow-up exited", followUp, func(c convView) bool { return c.Status == statusExited })
+	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ states: ["Exited"], starred: true }))`, nil)
 	p.call("Page.reload", nil)
-	shown(".sidebar", queued)
-	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ dirs: [], states: [], starred: true }))`, nil)
+	shown(".sidebar", followUp)
+	p.eval(`localStorage.setItem("kk.filter", JSON.stringify({ states: [], starred: true }))`, nil)
 	p.call("Page.reload", nil)
-	shown(".sidebar", starred, queued)
+	shown(".sidebar", starred, followUp)
 
-	p.tap(star(".sidebar", queued))
+	p.tap(star(".sidebar", followUp))
 	shown(".sidebar", starred)
-	if e.conv(queued).Starred {
+	if e.conv(followUp).Starred {
 		t.Error("the card did not remove the star")
 	}
 	p.click(`[...document.querySelectorAll(".sidebar .filters button")].find((b) => b.textContent === "Clear")`)
-	shown(".sidebar", starred, plain, queued)
+	shown(".sidebar", starred, plain, followUp)
 
 	p.openSession(plain)
 	head := fmt.Sprintf(`document.querySelector("#panel-%s .conv-head .star")`, plain)
@@ -1772,7 +1773,7 @@ func TestShownMessagesAppearAtOnce(t *testing.T) {
 	p.shownAtOnce("load")
 
 	p.eval(`phase = "directory tab"`, nil)
-	p.click(`document.querySelector('nav.tabs [title^="Every directory"]')`)
+	p.click(`[...document.querySelectorAll("nav.tabs .tab.global")].find((a) => a.textContent === "Logs")`)
 	sendAndWait("third")
 	p.eval(work+".click()", nil)
 	p.until(answers + `?.length === 3`)
@@ -1965,7 +1966,7 @@ func TestEscLeavesInputForDigits(t *testing.T) {
 	on := func(name string) string {
 		return fmt.Sprintf(`[...document.querySelectorAll("nav.tabs .tab.on")].some((t) => t.textContent.trim() === %q)`, name)
 	}
-	for _, s := range []struct{ digit, tab string }{{"2", "work"}, {"1", "All"}} {
+	for _, s := range []struct{ digit, tab string }{{"2", "Logs"}} {
 		p.eval(area+`.focus()`, nil)
 		press("Escape", "Escape", 27)
 		p.until(`document.activeElement === document.body`)
@@ -2193,7 +2194,7 @@ func TestChatListsPullRequests(t *testing.T) {
 		Label string
 		Fits  bool
 	}
-	read := `(() => { const prs = [...document.querySelectorAll(".conv-head .prs .pr, .conv-head .prs button")], head = document.querySelector(".conv-head").getBoundingClientRect();
+	read := `(() => { const prs = [...document.querySelectorAll(".conv-head .prs .pr, .conv-head .pr-extras > button")], head = document.querySelector(".conv-head").getBoundingClientRect();
 		return { texts: prs.map((a) => [...a.children].map((s) => s.textContent).join("|") || a.textContent), hrefs: prs.map((a) => a.getAttribute("href") || ""),
 			label: document.querySelector(".conv-head .prs .label").textContent, fits: prs.every((a) => { const r = a.getBoundingClientRect(); return r.left >= head.left && r.right <= head.right; }) }; })()`
 	p.eval(read, &row)
@@ -2204,7 +2205,7 @@ func TestChatListsPullRequests(t *testing.T) {
 		t.Fatalf("the mentioned pull requests: %+v", row)
 	}
 	p.shot("prs")
-	p.click(`document.querySelector(".conv-head .prs button")`)
+	p.click(`document.querySelector(".conv-head .pr-extras > button")`)
 	p.until(`document.querySelectorAll(".conv-head .prs .pr").length === 11`)
 	p.eval(read, &row)
 	if row.Texts[10] != "#29" || row.Texts[11] != "Fewer" {
@@ -2337,13 +2338,32 @@ func TestReviewCommentsInline(t *testing.T) {
 	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
 	word := `[...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].find((s) => s.textContent.includes("streamed"))`
 	p.until(word + ` && document.querySelector(".review-editor .editor.modified .line-insert")`)
-	// A double click selects a word, and the selection offers a comment.
-	var at struct{ X, Y float64 }
-	p.eval(`(() => { const r = `+word+`.getBoundingClientRect(); return { x: r.x + 12, y: r.y + r.height / 2 } })()`, &at)
-	for clicks := 1; clicks <= 2; clicks++ {
-		for _, kind := range []string{"mousePressed", "mouseReleased"} {
-			p.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y, "button": "left", "buttons": 1, "clickCount": clicks})
+	// The file is ready to work in once its language has colored it.
+	p.until(`new Set([...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].map((s) => getComputedStyle(s).color)).size > 2`)
+	// The word is found by its letters, because a line is one piece of text until its language has colored it. It is
+	// selected by dragging over it: the editor counts a double click by its own clock, which a slow test does not meet.
+	var span struct{ Left, Right, Y float64 }
+	p.eval(`(() => { const walk = document.createTreeWalker(`+word+`, NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode()); ) { const i = n.textContent.indexOf("streamed"); if (i < 0) continue;
+		const range = document.createRange(); range.setStart(n, i); range.setEnd(n, i + 8); const r = range.getBoundingClientRect(); return { left: r.left, right: r.right, y: r.y + r.height / 2 }; } })()`, &span)
+	// Now and then the editor takes no selection from the first drag, for a reason not found yet, so the test drags
+	// again before it gives up.
+	for try := 1; ; try++ {
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": span.Left + 1, "y": span.Y, "button": "left", "buttons": 1, "clickCount": 1})
+		for _, x := range []float64{span.Left + 20, span.Right - 1} {
+			p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": x, "y": span.Y, "button": "left", "buttons": 1})
 		}
+		p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": span.Right - 1, "y": span.Y, "button": "left", "clickCount": 1})
+		var offered bool
+		for end := time.Now().Add(2 * time.Second); !offered && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			p.eval(`!!document.querySelector(".review-pick-button button")`, &offered)
+		}
+		if offered {
+			break
+		}
+		if try == 3 {
+			t.Fatal("selecting text three times offered no comment")
+		}
+		t.Logf("the selection offered no comment, try %d", try)
 	}
 	p.tap(`document.querySelector(".review-pick-button button")`)
 	p.until(`document.activeElement === document.querySelector(".review-zone textarea")`)
@@ -2504,6 +2524,12 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	if len(list) != 3 || list[0] != "on|a.ts:1const first = 2;" || !strings.HasPrefix(list[1], "|a.ts:62const last") || list[2] != "|b.ts:1export const b = 2;" {
 		t.Fatalf("the changes: %q", list)
 	}
+	// The lines the changes add and take away are counted, each in its color.
+	var stat []string
+	p.eval(`[...document.querySelectorAll(".review-label b")].map((b) => b.textContent + " " + (getComputedStyle(b).color !== getComputedStyle(b.parentElement).color))`, &stat)
+	if !slices.Equal(stat, []string{"+3 true", "-3 true"}) {
+		t.Fatalf("the lines added and taken away: %q", stat)
+	}
 	// The files have icons by their kind, and folders one that says whether they are open.
 	var icons []string
 	p.eval(`[...document.querySelectorAll(".review-tree li")].map((li) => li.textContent + " " + li.querySelector(".kind").className.replace("icon kind icon-", ""))`, &icons)
@@ -2553,7 +2579,7 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	p.tap(`document.querySelector(".review-zone button[aria-label='Send feedback']")`)
 	p.until(`document.querySelector(".review-thread .said.review.fresh") && document.querySelector(".review-threads li.fresh") && document.querySelector(".review-changes li.feedback.fresh")`)
 	threads := e.threads(id)
-	if len(threads) != 1 || threads[0].Change == "" || threads[0].Line != 62 || !strings.HasPrefix(threads[0].Quote, "const last = \"a very long line") {
+	if len(threads) != 1 || threads[0].Change == "" || threads[0].Line != 62 || !strings.HasPrefix(string(threads[0].Quote), "const last = \"a very long line") {
 		t.Fatalf("the feedback thread: %+v", threads)
 	}
 	p.shot("review-changes")
@@ -2577,7 +2603,368 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	p.until(fmt.Sprintf(`Math.abs((%s) - (%v)) <= 2`, scroll, top))
 
 	// Typing an answer takes the pulse away.
-	p.tap(`document.querySelector(".review-thread textarea")`)
+	p.eval(`document.querySelector(".review-thread textarea").focus()`, nil)
 	p.call("Input.insertText", map[string]any{"text": "ok"})
 	p.until(`!document.querySelector(".review-thread .said.fresh") && !document.querySelector(".review-threads li.fresh")`)
+}
+
+// The change the arrows are on is framed in the code and in the list of changes, and the frame moves with the arrows,
+// also between two changes that are in view together and into another file.
+func TestReviewMarksTheCurrentChange(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	file := func(lines int, marks map[int]string) string {
+		var b strings.Builder
+		for i := 1; i <= lines; i++ {
+			if m, ok := marks[i]; ok {
+				fmt.Fprintf(&b, "const %s = %d;\n", m, i)
+			} else {
+				fmt.Fprintf(&b, "// line %d\n", i)
+			}
+		}
+		return b.String()
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	write(e.work, "a_long.ts", file(300, nil))
+	write(e.work, "b_other.ts", file(40, nil))
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	// Three changes of the first file are in view together; one of them is two lines long, one only adds a line.
+	long := file(300, map[int]string{5: "MARK_A1", 9: "MARK_A2", 10: "MARK_A2b", 250: "MARK_A4"})
+	long = strings.Replace(long, "// line 14\n", "// line 14\nconst MARK_A3 = 0;\n", 1)
+	write(c.Dir, "a_long.ts", long)
+	write(c.Dir, "b_other.ts", file(40, map[int]string{20: "MARK_B1"}))
+
+	p := e.openPage(1700, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	// The frame is read as the lines it lies on, per side, and the entry of the list that is marked.
+	read := `(() => { const lines = (side) => { const ed = document.querySelector(".review-editor .editor." + side); if (!ed) return ""; const tops = [...ed.querySelectorAll(".review-current")].map((m) => Math.round(m.getBoundingClientRect().top));
+			return [...ed.querySelectorAll(".view-line")].filter((l) => tops.includes(Math.round(l.getBoundingClientRect().top))).map((l) => l.textContent.replaceAll("\u00a0", " ").trim()).sort().join(" + "); };
+		const first = document.querySelector(".review-editor .editor.modified .review-current-first, .review-editor .editor.original .review-current-first");
+		return { at: document.querySelector(".review-nav .at")?.textContent ?? "", old: lines("original"), new: lines("modified"), list: [...document.querySelectorAll(".review-changes li.on")].map((l) => l.querySelector(".name").textContent).join(" + "),
+			frame: first ? getComputedStyle(first).borderTopColor + " " + getComputedStyle(first).borderTopWidth : "" }; })()`
+	type state struct{ At, Old, New, List, Frame string }
+	step := func(how string, want state) {
+		t.Helper()
+		var got state
+		for end := time.Now().Add(6 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			p.eval(read, &got)
+			got.Frame = ""
+			if got == want {
+				return
+			}
+			if time.Now().After(end) {
+				p.shot("review-current-failed")
+				t.Fatalf("after %s:\n got %+v\nwant %+v", how, got, want)
+			}
+		}
+	}
+	next, prev := `document.querySelector(".review-nav button[aria-label='Next']")`, `document.querySelector(".review-nav button[aria-label='Previous']")`
+	step("opening the review", state{At: "Change 1 of 5", Old: "// line 5", New: "const MARK_A1 = 5;", List: "const MARK_A1 = 5;"})
+	var frame struct{ Frame string }
+	p.eval(read, &frame)
+	if frame.Frame != "rgb(255, 255, 255) 1px" {
+		t.Fatalf("the frame of the current change: %q", frame.Frame)
+	}
+	p.tap(next)
+	step("Next to a change in view beside the first", state{At: "Change 2 of 5", Old: "// line 10 + // line 9", New: "const MARK_A2 = 9; + const MARK_A2b = 10;", List: "const MARK_A2 = 9;"})
+	p.shot("review-current")
+	p.tap(next)
+	step("Next to a change that only adds a line", state{At: "Change 3 of 5", New: "const MARK_A3 = 0;", List: "const MARK_A3 = 0;"})
+	p.tap(next)
+	step("Next to a change further down", state{At: "Change 4 of 5", Old: "// line 250", New: "const MARK_A4 = 250;", List: "const MARK_A4 = 250;"})
+	p.tap(next)
+	step("Next into another file", state{At: "Change 5 of 5", Old: "// line 20", New: "const MARK_B1 = 20;", List: "const MARK_B1 = 20;"})
+	p.tap(prev)
+	step("Previous into the first file", state{At: "Change 4 of 5", Old: "// line 250", New: "const MARK_A4 = 250;", List: "const MARK_A4 = 250;"})
+	// A click on a change in the list moves the frame too, and a file opened from the tree marks its first change.
+	p.click(`document.querySelectorAll(".review-changes li")[1]`)
+	step("a click in the list of changes", state{At: "Change 2 of 5", Old: "// line 10 + // line 9", New: "const MARK_A2 = 9; + const MARK_A2b = 10;", List: "const MARK_A2 = 9;"})
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("b_other.ts"))`)
+	step("opening another file from the tree", state{At: "Change 5 of 5", Old: "// line 20", New: "const MARK_B1 = 20;", List: "const MARK_B1 = 20;"})
+}
+
+// The frame of the current change lies exactly on the lines the editor colors for it, on both sides, for every change
+// of a file whose changes sit close together: modified lines, lines only added, lines only taken away.
+func TestReviewFrameLiesOnTheChangedLines(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	before := []string{
+		`import { Separator } from "ui/components/separator";`,
+		`import { Legacy } from "ui/components/legacy";`,
+		`import { LegacyRow } from "ui/components/legacy-row";`,
+		`import { LegacyCell } from "ui/components/legacy-cell";`,
+		`import { Tooltip, TooltipContent, TooltipTrigger } from "ui/components/tooltip";`,
+		`import { childCrid, childOf, specRow } from "ui/lib/editable-table";`,
+		`import { useMemo, useState } from "react";`,
+		`import { createPortal } from "react-dom";`,
+		`import { toast } from "sonner";`,
+		`import { useStore } from "zustand";`,
+		`import { runWorkflowFunction } from "../../hooks/workflow-functions";`,
+		`import { buildConfigurationExportRef } from "../../lib/file-download-tokens";`,
+		`import { useKettlewebClient } from "../../lib/kettleweb/use-kettleweb-client";`,
+		`import { oldHelper } from "../../lib/old-helper";`,
+		`import { last } from "../../lib/last";`,
+	}
+	after := []string{
+		`import { Separator } from "ui/components/separator";`,
+		`import { TableAlert } from "ui/components/editable-table";`,
+		`import { Tooltip, TooltipContent, TooltipTrigger } from "ui/components/tooltip";`,
+		`import { childCrid, childOf, specRow } from "ui/lib/editable-table";`,
+		`import { useRouter } from "@tanstack/react-router";`,
+		`import { useEffect, useMemo, useState } from "react";`,
+		`import { createPortal } from "react-dom";`,
+		`import { toast } from "sonner";`,
+		`import { useStore } from "zustand";`,
+		`import { FeatureFlagNames } from "../../constants/feature-flags";`,
+		`import { useFeatureFlag } from "../../hooks/use-feature-flags";`,
+		`import { runWorkflowFunction } from "../../hooks/workflow-functions";`,
+		`import { downloadFile } from "../../lib/download";`,
+		`import { buildConfigurationBcSetRef, buildConfigurationExportRef } from "../../lib/file-download-tokens";`,
+		`import { useKettlewebClient } from "../../lib/kettleweb/use-kettleweb-client";`,
+		`import { last } from "../../lib/last";`,
+	}
+	filler := strings.Repeat("// filler\n", 20)
+	git(e.work, "init", "-q", "-b", "trunk")
+	os.WriteFile(filepath.Join(e.work, "table.tsx"), []byte(strings.Join(before, "\n")+"\n"+filler), 0o644)
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	os.WriteFile(filepath.Join(c.Dir, "table.tsx"), []byte(strings.Join(after, "\n")+"\n"+filler), 0o644)
+
+	p := e.openPage(1900, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	p.until(`document.querySelector(".review-nav .at") && document.querySelector(".review-editor .editor.modified .line-insert")`)
+	// Per side: the line numbers the frame lies on, and the runs of lines the editor colors as changed.
+	read := `(() => { const side = (name, colored) => { const ed = document.querySelector(".review-editor .editor." + name); const tops = (sel) => new Set([...ed.querySelectorAll(sel)].map((m) => Math.round(m.getBoundingClientRect().top)));
+			const framed = tops(".view-overlays .review-current"), marked = tops(".view-overlays ." + colored); const rows = [...ed.querySelectorAll(".margin-view-overlays > div")].map((d) => [Math.round(d.getBoundingClientRect().top), d.querySelector(".line-numbers")?.textContent]).filter((r) => r[1]).sort((a, b) => a[0] - b[0]);
+			const runs = []; let run = []; for (const [top, n] of rows) { if (marked.has(top)) run.push(n); else if (run.length) { runs.push(run.join(",")); run = []; } } if (run.length) runs.push(run.join(","));
+			return { frame: rows.filter((r) => framed.has(r[0])).map((r) => r[1]).join(","), runs }; };
+		return { at: document.querySelector(".review-nav .at").textContent, old: side("original", "line-delete"), new: side("modified", "line-insert") }; })()`
+	type side struct {
+		Frame string
+		Runs  []string
+	}
+	var got struct {
+		At       string
+		Old, New side
+	}
+	// The frame is right when it is one of the colored runs of its side, there is a frame at all, and it has moved on
+	// from the change before.
+	last := ""
+	walk := func(what string) {
+		t.Helper()
+		p.click(`document.querySelector(".review-changes li")`)
+		p.until(`document.querySelector(".review-nav .at").textContent.startsWith("Change 1 of")`)
+		var total int
+		p.eval(`Number(document.querySelector(".review-nav .at").textContent.split(" of ")[1])`, &total)
+		if total < 5 {
+			t.Fatalf("%s: only %d changes in the file", what, total)
+		}
+		for n := 1; n <= total; n++ {
+			want := fmt.Sprintf("Change %d of %d", n, total)
+			ok := func() bool {
+				p.eval(read, &got)
+				frame := got.Old.Frame + "|" + got.New.Frame
+				return got.At == want && frame != "|" && frame != last && (got.Old.Frame == "" || slices.Contains(got.Old.Runs, got.Old.Frame)) && (got.New.Frame == "" || slices.Contains(got.New.Runs, got.New.Frame))
+			}
+			for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(100 * time.Millisecond) {
+				if time.Now().After(end) {
+					p.shot("review-frame-failed")
+					t.Fatalf("%s, %s: the frame lies on old lines %q and new lines %q, after %q; the editor colors old %q and new %q", what, want, got.Old.Frame, got.New.Frame, last, got.Old.Runs, got.New.Runs)
+				}
+			}
+			last = got.Old.Frame + "|" + got.New.Frame
+			if n == 3 {
+				p.shot("review-frame")
+			}
+			p.click(`document.querySelector(".review-nav button[aria-label='Next']")`)
+		}
+	}
+	walk("as the turn left the file")
+
+	// The agent goes on working: lines come in above the changes and one change is rewritten, with no turn ending. The
+	// file is read again when it is opened, and the frame lies on its lines as they are now.
+	now := append([]string{`import { early } from "early";`, `import { earlier } from "earlier";`, `import { earliest } from "earliest";`}, after...)
+	now[8] = `import { useEffect, useMemo, useRef, useState } from "react";`
+	os.WriteFile(filepath.Join(c.Dir, "other.ts"), []byte("export const other = 1;\n"), 0o644)
+	os.WriteFile(filepath.Join(c.Dir, "table.tsx"), []byte(strings.Join(now, "\n")+"\n"+filler), 0o644)
+	p.click(`document.querySelector(".review-head button[aria-label='Refresh']")`)
+	p.until(`[...document.querySelectorAll(".review-tree .file")].some((li) => li.textContent.startsWith("other.ts"))`)
+	now = append([]string{`import { zero } from "zero";`}, now...)
+	os.WriteFile(filepath.Join(c.Dir, "table.tsx"), []byte(strings.Join(now, "\n")+"\n"+filler), 0o644)
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("other.ts"))`)
+	p.until(`document.querySelector(".review-path .mono").textContent === "other.ts"`)
+	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("table.tsx"))`)
+	p.until(`[...document.querySelectorAll(".review-editor .editor.modified .view-line")].some((l) => l.textContent.includes("zero"))`)
+	last = ""
+	walk("after the agent changed the file again")
+}
+
+// Each pull request of a session has a button that opens the review of exactly its changes, also when it is merged and
+// its branch is gone. A session with pull requests has no other review button; one without keeps the general one.
+func TestReviewOfEachPullRequest(t *testing.T) {
+	e := newEnv(t, "KK_PR_INTERVAL=0s")
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	write(e.work, "a.ts", "export const a = 1;\n")
+	write(e.work, "b.ts", "export const b = 1;\n")
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	trunk := git(e.work, "rev-parse", "HEAD")
+	// A pull request that was merged long ago: its commit is still in the repository, its branch is not.
+	git(e.work, "switch", "-q", "-c", "old-work")
+	write(e.work, "b.ts", "export const b = 2;\n")
+	git(e.work, "commit", "-q", "-am", "old work")
+	merged := git(e.work, "rev-parse", "HEAD")
+	git(e.work, "switch", "-q", "trunk")
+	git(e.work, "branch", "-q", "-D", "old-work")
+
+	plain := e.mustKK("new", "claude", "-C", e.work, "No pull request here")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	write(c.Dir, "a.ts", "export const a = 2;\n")
+	git(c.Dir, "commit", "-q", "-am", "work")
+	write(c.Dir, "c.ts", "export const c = 1;\n")
+	open := fakePR(4, "feat(export): export invoices as csv with a header row and quoted customer names", "OPEN", "export-invoices-as-csv-"+id)
+	old := fakePR(5, "fix(router): connect to systems whose certificate is larger than the buffer", "MERGED", "old-work")
+	old["headRefOid"], old["baseRefOid"] = merged, trunk
+	lost := fakePR(6, "fix(router): return only the transport asked for from a read", "CLOSED", "lost-work")
+	lost["headRefOid"] = "1111111111111111111111111111111111111111"
+	draft := fakePR(7, "fix(router): read a transport from the transport tables when it is locked", "OPEN", "export-invoices-as-csv-"+id)
+	draft["isDraft"] = true
+	e.ghPRs(open, old, lost, draft, fakePR(8, "chore: an older merged one", "MERGED", "older"), fakePR(9, "chore: an older closed one", "CLOSED", "oldest"))
+	e.mustKK("send", id, "run: gh pr edit 5 && gh pr edit 6 && gh pr edit 8 && gh pr edit 9")
+	e.waitFor("pull requests", id, func(c convView) bool { return len(c.PRs) == 6 && c.PRs[5].State != "" })
+	e.waitFor("the other session", plain, turnEnded)
+
+	p := e.openPage(1400, 900)
+	p.openSession(id)
+	panel := fmt.Sprintf(`document.querySelector("#panel-%s")`, id)
+	p.until(panel + `?.querySelectorAll(".pr-row button").length === 4`)
+	// Four rows show, the ones that still need work first, and the rest waits behind a button. Every row has its
+	// button and lies on a line of its own, the session has no general button, and the header keeps its width, wide and
+	// narrow. The state has the color of its token and keeps its word.
+	var head struct {
+		Buttons []string
+		General bool
+		Fits    bool
+		OneLine bool
+		Stacked bool
+		Colors  []string
+		More    string
+	}
+	read := `(() => { const p = ` + panel + `, h = p.querySelector(".conv-head"), box = h.getBoundingClientRect(); const rows = [...p.querySelectorAll(".pr-row")];
+		return { buttons: rows.map((r) => r.querySelector(".mono").textContent + " " + r.querySelector(".state").textContent + " " + r.querySelector("button").getAttribute("aria-label")), general: !!p.querySelector(".conv-head .actions button[aria-label='Review']"),
+			fits: h.scrollWidth <= h.clientWidth && rows.every((r) => { const b = r.getBoundingClientRect(); return b.left >= box.left && b.right <= box.right; }), oneLine: rows.every((r) => r.getBoundingClientRect().height < 30),
+			stacked: rows.every((r, i) => i === 0 || (r.getBoundingClientRect().top >= rows[i - 1].getBoundingClientRect().bottom && r.getBoundingClientRect().left === rows[0].getBoundingClientRect().left)) && [...p.querySelectorAll(".pr-extras > *")].every((x) => x.getBoundingClientRect().top >= rows[rows.length - 1].getBoundingClientRect().bottom),
+			colors: rows.map((r) => { const s = r.querySelector(".state"), probe = document.createElement("i"); probe.style.color = "var(--pr-" + s.textContent + ")"; document.body.append(probe); const want = getComputedStyle(probe).color; probe.remove();
+				return s.textContent + (getComputedStyle(s).color === want && getComputedStyle(s.querySelector(".dot")).backgroundColor === want ? " token" : " " + getComputedStyle(s).color); }),
+			more: p.querySelector(".pr-extras > button")?.textContent ?? "" }; })()`
+	for _, width := range []int{1400, 1100} {
+		p.resize(width, 900)
+		p.eval(read, &head)
+		if !slices.Equal(head.Buttons, []string{"#4 open Review #4", "#7 draft Review #7", "#5 merged Review #5", "#8 merged Review #8"}) || head.General || !head.Fits || !head.OneLine || !head.Stacked || head.More != "2 more pull requests" {
+			t.Fatalf("the header at %d wide: %+v", width, head)
+		}
+		if !slices.Equal(head.Colors, []string{"open token", "draft token", "merged token", "merged token"}) {
+			t.Fatalf("the colors of the states: %q", head.Colors)
+		}
+		p.shot(fmt.Sprintf("pr-rows-%d", width))
+	}
+	p.resize(1400, 900)
+	// The states have four colors that differ, and the rest of the row has none of them.
+	var tokens []string
+	p.eval(`["open", "draft", "merged", "closed"].map((s) => getComputedStyle(document.documentElement).getPropertyValue("--pr-" + s).trim() && (() => { const probe = document.createElement("i"); probe.style.color = "var(--pr-" + s + ")"; document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; })())`, &tokens)
+	if slices.Contains(tokens, "") || len(slices.Compact(slices.Sorted(slices.Values(tokens)))) != 4 {
+		t.Fatalf("the state tokens: %q", tokens)
+	}
+	// The rest of the rows comes on a click, closed ones in their color.
+	p.click(panel + `.querySelector(".pr-extras > button")`)
+	p.until(panel + `.querySelectorAll(".pr-row").length === 6`)
+	p.eval(read, &head)
+	if !slices.Equal(head.Buttons[4:], []string{"#6 closed Review #6", "#9 closed Review #9"}) || !slices.Equal(head.Colors[4:], []string{"closed token", "closed token"}) || !head.Stacked || head.More != "Fewer pull requests" {
+		t.Fatalf("every pull request: %+v", head)
+	}
+	p.shot("pr-rows-all")
+
+	compare := `document.querySelector(".review-head select")?.value`
+	changed := `[...document.querySelectorAll(".review-tree .file")].filter((li) => li.querySelector(".mark")).map((li) => li.textContent).join(" ")`
+	back := `document.querySelector(".review-head button[aria-label='Back to chat']")`
+	review := func(n int) string {
+		return fmt.Sprintf(`%s.querySelector(".pr-row button[aria-label='Review #%d']")`, panel, n)
+	}
+	// The open pull request: what is committed on its branch, without what is not committed yet.
+	p.click(review(4))
+	p.until(compare + ` === "pr:4" && ` + changed + ` === "a.tsM" && location.hash.endsWith("/` + id + `@pr:4")`)
+	p.shot("pr-review")
+	p.click(back)
+	// The merged one, whose branch is gone, by the commit GitHub names.
+	p.click(review(5))
+	p.until(compare + ` === "pr:5" && ` + changed + ` === "b.tsM"`)
+	p.until(`[...document.querySelectorAll(".review-editor .editor.modified .view-line")].some((l) => l.textContent.replaceAll(" ", " ").includes("export const b = 2;"))`)
+	p.click(back)
+	// One whose commits are nowhere says so, and leads on to the whole session.
+	p.click(review(6))
+	p.until(`document.querySelector(".review-empty p")?.textContent.includes("The changes of pull request #6 cannot be shown here")`)
+	p.shot("pr-review-gone")
+	p.click(`document.querySelector(".review-empty button")`)
+	p.until(compare + ` === "all" && ` + changed + ` === "a.tsM c.tsA"`)
+	// The Compare choice moves the address along, and an address with a pull request leads to its review.
+	p.eval(`(() => { const s = document.querySelector(".review-head select"); s.value = "pr:7"; s.dispatchEvent(new Event("change", { bubbles: true })); })()`, nil)
+	p.until(`location.hash.endsWith("/` + id + `@pr:7") && ` + changed + ` === "a.tsM"`)
+	p.eval(`location.hash = location.hash.replace("@pr:7", "@pr:5")`, nil)
+	p.until(compare + ` === "pr:5" && ` + changed + ` === "b.tsM"`)
+	p.click(back)
+	// The letter underlined on a row's button opens that row's review.
+	var key string
+	p.eval(review(4)+`.dataset.key`, &key)
+	if key == "" {
+		t.Fatal("the review button of a row has no letter")
+	}
+	p.eval(`document.activeElement?.blur()`, nil)
+	p.press(key, int(strings.ToUpper(key)[0]), key)
+	p.until(compare + ` === "pr:4" && !document.querySelector(".review-keep").hidden`)
+	p.click(back)
+
+	// A session without a pull request keeps the one button, which opens everything it changed.
+	p.openSession(plain)
+	general := fmt.Sprintf(`document.querySelector("#panel-%s .conv-head .actions button[aria-label='Review']")`, plain)
+	p.until(general + fmt.Sprintf(` && !document.querySelector("#panel-%s .pr-row")`, plain))
+	p.click(general)
+	p.until(compare + ` === "all" && location.hash.endsWith("/` + plain + `") && document.querySelector(".review-head h1").textContent.includes("No pull request")`)
 }

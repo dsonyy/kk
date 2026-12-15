@@ -242,3 +242,45 @@ func TestActivity(t *testing.T) {
 		t.Fatalf("cursor row: %+v", k)
 	}
 }
+
+// A session closed before kk counted usage has none stored. kk counts it once at start, with turns and tools.
+func TestActivityOfSessionClosedBeforeMetering(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-m", "opus", "-C", e.work, "ask a subagent")
+	waitUsage(e, id, answerTokens+1100, opusAnswer+haikuAgent)
+	e.mustKK("close", id)
+	var before activityRow
+	for _, r := range activity(e) {
+		if r.ID == id {
+			before = r
+		}
+	}
+	if before.Turns != 1 || before.Tools["Bash"] != 1 || !near(before.Cost, opusAnswer+haikuAgent) {
+		t.Fatalf("row before: %+v", before)
+	}
+	e.stop()
+	path := filepath.Join(e.home, "conversations", id+".yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c Conversation
+	if err := yaml.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	c.Transcripts = nil
+	raw, _ = yaml.Marshal(c)
+	os.WriteFile(path, raw, 0o644)
+	e.start()
+	var after activityRow
+	for _, r := range activity(e) {
+		if r.ID == id {
+			after = r
+		}
+	}
+	today := time.Now().Format(time.DateOnly)
+	if after.Turns != 1 || after.Tools["Bash"] != 1 || !near(after.Cost, opusAnswer+haikuAgent) || !near(after.Days[today].Cost, opusAnswer+haikuAgent) ||
+		!near(after.Models["claude-haiku-5-5"].Cost, haikuAgent) {
+		t.Fatalf("row after a start: %+v", after)
+	}
+}

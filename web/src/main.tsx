@@ -14,7 +14,7 @@ import { fitTables } from "./tables";
 import { CardTitle, Star } from "./card";
 import { arrange, ChainLinks, ChainRefs, type Chains } from "./chain";
 import { AgentsFold, AgentTile, agentState, useUnfolded } from "./subagents";
-import { byActivity, byName, Filters, matches, shortName, useFilter, acknowledge, blinks } from "./filter";
+import { byActivity, byName, bySidebar, Filters, matches, shortName, useFilter, acknowledge, blinks } from "./filter";
 import { Attachments, PromptInput, useAttachments, useSkills, withPaths } from "./prompt";
 import { UserMessage, useRewind } from "./rewind";
 import { SettingsView } from "./settings";
@@ -26,7 +26,7 @@ import { Diagrams, loadDiagram, useDrawings } from "./diagrams";
 import { Logs, reportErrors } from "./logs";
 import { ScheduleDialog, scheduleText } from "./schedule";
 import { Stats } from "./stats";
-import { PullRequests } from "./prs";
+import { PullRequests, reviewed } from "./prs";
 import { Review } from "./review";
 import { deliver, type Alert } from "./notify";
 import "./app.css";
@@ -116,7 +116,7 @@ function Markdown({ text, images = [], partial, tasks }: { text: string; images?
 // opens, so at most one panel is unpinned.
 type Panel = { id: string; pinned: boolean };
 
-// Where the page is: the tab, the directory (empty for All), that directory's open panels and the session under review.
+// Where the page is: the tab, the directory (empty until there is one), that directory's open panels and the session under review.
 // The hash holds it as tab/directory/panels/review. A hash from before the directories holds only the panels.
 type Place = { tab: Tab; dir: string; panels: Panel[]; review: string };
 
@@ -185,20 +185,14 @@ function App() {
   // A directory opens with the view the user looked at last.
   const lastView = useRef<Tab>(isView(tab) ? tab : "Agents");
   if (isView(tab)) lastView.current = tab;
-  // Inside a directory the directory filter has nothing to choose; it stays saved for All.
-  const mine = dir ? sessions.filter((c) => c.project === dir) : sessions;
-  const scoped = dir ? { ...filter, dirs: [] } : filter;
-  const shown = mine.filter((c) => matches(scoped, c));
-  // Closed sessions come after the open ones in the sidebar; both keep the last active first.
-  const list = [...shown.filter((c) => !c.closed), ...shown.filter((c) => c.closed)];
-  const empty = mine.length ? "No sessions match the filters." : dir ? "No sessions in this directory." : "No sessions yet.";
-  const filters = () => (
-    <Filters sessions={mine} shown={shown.length} filter={scoped} dirs={!dir} onChange={(f) => setFilter(dir ? { ...f, dirs: filter.dirs } : f)} />
-  );
+  const mine = sessions.filter((c) => c.project === dir);
+  const shown = mine.filter((c) => matches(filter, c));
+  const list = [...shown].sort(bySidebar);
+  const empty = mine.length ? "No sessions match the filters." : dir ? "No sessions in this directory." : sessions.length ? "Pick a directory in More." : "No sessions yet.";
+  const filters = () => <Filters sessions={mine} shown={shown.length} filter={filter} onChange={setFilter} />;
   // Groups whose sessions are all closed start collapsed; opening one lasts until the page reloads.
   const [unfolded, setUnfolded] = useState<string[]>([]);
   const unfold = (key: string, on: boolean) => setUnfolded(on ? [...unfolded, key] : unfolded.filter((k) => k !== key));
-  const allClosed = (inGroup: (c: Conversation) => boolean) => sessions.filter(inGroup).every((c) => c.closed);
   const [details, setDetails] = useState<Record<string, Conversation>>({});
   const [creating, setCreating] = useState(false);
   const reviewed = useRef(false);
@@ -341,8 +335,12 @@ function App() {
     localStorage.setItem("kk.hiddenTabs", JSON.stringify(next));
     setHidden(next);
   };
+  // Closing the shown tab goes to the one beside it.
   const hideTab = (d: string) => {
-    if (d === placeRef.current.dir) go({ dir: "" });
+    if (d === placeRef.current.dir) {
+      const rest = tabDirs.filter((x) => x !== d);
+      pick(rest[Math.min(tabDirs.indexOf(d), rest.length - 1)] ?? "");
+    }
     storeHidden([...hidden, d]);
   };
   useEffect(() => {
@@ -358,12 +356,16 @@ function App() {
     localStorage.setItem("kk.tabs", JSON.stringify(tabDirs));
     setKept(tabDirs);
   }, [konduktors, tabDirs.join("\n")]);
+  // A view always shows a directory once there is one.
+  useEffect(() => {
+    if (isView(tab) && !dir && konduktors && tabDirs.length) pick(tabDirs[0]);
+  }, [tab, dir, konduktors, tabDirs.join("\n")]);
   const hiddenLive = live.filter((d) => d !== dir && hidden.includes(d)).sort((a, b) => byName(label(a), label(b)));
   const finished = projects.filter((p) => !live.includes(p)).sort((a, b) => byActivity(inDir(a), inDir(b)));
-  // The top tabs are numbered from 1 in the order they stand: All, the directories, then the global tabs. A digit opens
+  // The top tabs are numbered from 1 in the order they stand: the directories, then the global tabs. A digit opens
   // its tab, and Alt with the digit does it while typing.
   const order = useRef<(() => void)[]>([]);
-  order.current = [...["", ...tabDirs].map((d) => () => pick(d)), ...globals.map((t) => () => go({ tab: t }))];
+  order.current = [...tabDirs.map((d) => () => pick(d)), ...globals.map((t) => () => go({ tab: t }))];
   const number = (i: number) => (i < 9 ? String(i + 1) : undefined);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -414,17 +416,7 @@ function App() {
     return () => window.removeEventListener("resize", reveal);
   }, [dir, tab]);
 
-  const [collapsed, setCollapsed] = useState<string[]>(() => JSON.parse(localStorage.getItem("kk.collapsed") || "[]"));
-  const collapse = (key: string, on: boolean) => {
-    const next = on ? [...collapsed, key] : collapsed.filter((p) => p !== key);
-    localStorage.setItem("kk.collapsed", JSON.stringify(next));
-    setCollapsed(next);
-  };
-  // In All the sidebar groups sessions by directory, work in progress first. Inside a directory the open sessions form one
-  // list, and the closed ones sit below it in a group that starts collapsed.
-  const groups = new Map<string, Conversation[]>();
-  for (const c of list) groups.set(c.project, [...(groups.get(c.project) ?? []), c]);
-  const keys = [...groups.keys()].sort((a, b) => byActivity(groups.get(a)!, groups.get(b)!));
+  // The open sessions form one list in the sidebar, and the closed ones sit below it in a group that starts collapsed.
   const going = list.filter((c) => !c.closed);
   const gone = list.filter((c) => c.closed);
   const goneKey = `${dir}\nclosed`;
@@ -459,11 +451,11 @@ function App() {
     document.getElementById(`panel-${focus.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
     document.querySelector(`.sidebar .tile[data-chain="${focus.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [focus]);
-  // A session opens in its own directory, unless All is shown or the directory is given.
+  // A session opens in its own directory, unless the directory is given.
   const show = (id: string, to?: string) => {
     const cur = placeRef.current;
     const project = sessions.find((c) => c.id === id.split(":")[0])?.project;
-    const target = to ?? (cur.dir && project ? project : cur.dir);
+    const target = to ?? project ?? cur.dir;
     const list = target === cur.dir ? cur.panels : (storedPanels()[target] ?? []);
     const slot = list.findIndex((p) => !p.pinned);
     const next = list.some((p) => p.id === id) ? list : slot < 0 ? [...list, { id, pinned: false }] : list.map((p, i) => (i === slot ? { id, pinned: false } : p));
@@ -478,7 +470,9 @@ function App() {
     localStorage.setItem("kk.conductor", "");
     setKonduktor(true);
     setAway(undefined);
-    if (konduktorOf(placeRef.current.dir)?.id !== id) pick(k.scope ?? "");
+    if (konduktorOf(placeRef.current.dir)?.id === id) return;
+    if (k.scope) pick(k.scope);
+    else setAway("");
   };
   useEffect(() => {
     if (!toOpen || !konduktors) return;
@@ -500,11 +494,10 @@ function App() {
           <b>k</b>ondu<b>k</b>tor
         </span>
         <div class="dirs" ref={dirsRef}>
-          <DirTab n={number(0)} name="All" title="Every directory" list={sessions} konduktor={konduktorOf("")} on={isView(tab) && !dir} onPick={() => pick("")} />
           {tabDirs.map((d, i) => (
             <DirTab
               key={d}
-              n={number(i + 1)}
+              n={number(i)}
               name={label(d)}
               title={d}
               mono
@@ -528,7 +521,7 @@ function App() {
           />
         )}
         {globals.map((t, i) => (
-          <a class={t === tab ? "tab global on" : "tab global"} data-n={number(tabDirs.length + 1 + i)} onClick={() => go({ tab: t })}>
+          <a class={t === tab ? "tab global on" : "tab global"} data-n={number(tabDirs.length + i)} onClick={() => go({ tab: t })}>
             {t}
           </a>
         ))}
@@ -552,8 +545,8 @@ function App() {
                 {views.map((v) => (
                   <Button key={v} label={v} class={v === tab ? "tab on" : "tab"} aria-pressed={v === tab} onClick={() => go({ tab: v })} />
                 ))}
-                <span class="where mono" title={dir || undefined}>
-                  {dir || "Every directory"}
+                <span class="where mono" title={dir}>
+                  {dir}
                 </span>
               </nav>
             </Scope>
@@ -571,7 +564,7 @@ function App() {
             {/* The review stays in the page once it was opened, so coming back to it finds it as it was left. */}
             {(reviewed.current ||= tab === "Review") && (
               <div class="review-keep" hidden={tab !== "Review"}>
-                <Review all={sessions} sessions={dir ? inDir(dir) : sessions} shown={tab === "Review"} id={place.review} onPick={(id) => go({ review: id })} onBack={(id) => show(id)} />
+                <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
               </div>
             )}
             <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents"}>
@@ -583,40 +576,9 @@ function App() {
               </Scope>
               <div class="groups">
                 {list.length === 0 && <div class="empty">{empty}</div>}
-                {dir ? (
-                  <>
-                    {going.length > 0 && <Tiles list={going} all={sessions} open={open} onOpen={show} />}
-                    {gone.length > 0 && (
-                      <Group
-                        all={sessions}
-                        name="Closed"
-                        muted
-                        list={gone}
-                        open={open}
-                        collapsed={!unfolded.includes(goneKey)}
-                        onCollapse={(on) => unfold(goneKey, !on)}
-                        onOpen={show}
-                      />
-                    )}
-                  </>
-                ) : (
-                  keys.map((key) => {
-                    const closed = allClosed((c) => c.project === key);
-                    return (
-                      <Group
-                        key={key}
-                        all={sessions}
-                        title={key}
-                        name={label(key)}
-                        mono
-                        list={groups.get(key)!}
-                        open={open}
-                        collapsed={closed ? !unfolded.includes(key) : collapsed.includes(key)}
-                        onCollapse={(on) => (closed ? unfold(key, !on) : collapse(key, on))}
-                        onOpen={show}
-                      />
-                    );
-                  })
+                {going.length > 0 && <Tiles list={going} all={sessions} open={open} onOpen={show} />}
+                {gone.length > 0 && (
+                  <Group all={sessions} name="Closed" list={gone} open={open} collapsed={!unfolded.includes(goneKey)} onCollapse={(on) => unfold(goneKey, !on)} onOpen={show} />
                 )}
               </div>
               <Glenz page={`${tab} ${dir} ${konduktor} ${sessions.length} ${open.filter((id) => details[id]).join()}`} />
@@ -629,10 +591,9 @@ function App() {
                   <ConversationView
                     key={id}
                     c={details[id]}
-                    before={sessions.find((x) => x.id === details[id].after)}
                     of={sessions.find((x) => x.id === details[id].subagent?.of)}
                     onShow={show}
-                    onReview={() => go({ tab: "Review", review: id })}
+                    onReview={(compare) => go({ tab: "Review", review: compare ? `${id}@${compare}` : id })}
                     onAcknowledge={() => acknowledge(details[id]) && setAcknowledged((n) => n + 1)}
                     reload={(from) => loadDetail(id, from)}
                     onHide={() => hide(id)}
@@ -803,7 +764,6 @@ let konduktorNames = new Map<string, string>();
 function stateLabel(c: Conversation) {
   if (c.closed) return "Closed";
   if (c.sleeping) return "Sleeping";
-  if (c.status === "queued") return "Queued";
   if (c.waiting_for === "conductor") {
     const turn = `${(c.konduktor && konduktorNames.get(c.konduktor)) || "konduktor"}'s turn`;
     return c.status === "exited" ? `Exited · ${turn}` : turn;
@@ -812,7 +772,7 @@ function stateLabel(c: Conversation) {
   if (c.waiting_for === "user") return c.status === "exited" ? "Exited · your turn" : "Your turn";
   // A review agent that is done waits for the next comment, not for the user.
   if (c.reviews && c.status === "idle") return "Waiting for comments";
-  return { starting: "Starting", working: "Working", background: "Background working", idle: "Your turn", exited: "Exited", queued: "Queued" }[c.status];
+  return { starting: "Starting", working: "Working", background: "Background working", idle: "Your turn", exited: "Exited" }[c.status];
 }
 
 function Dot({ c }: { c: Conversation }) {
@@ -836,10 +796,7 @@ const loudest = (list: Conversation[]) => list.filter((c) => !c.closed && loudne
 
 type GroupProps = {
   all: Conversation[];
-  title?: string;
   name: string;
-  mono?: boolean;
-  muted?: boolean;
   list: Conversation[];
   open: string[];
   collapsed: boolean;
@@ -847,15 +804,15 @@ type GroupProps = {
   onOpen: (id: string) => void;
 };
 
-function Group({ all, title, name, mono, muted, list, open, collapsed, onCollapse, onOpen }: GroupProps) {
+function Group({ all, name, list, open, collapsed, onCollapse, onOpen }: GroupProps) {
   const loud = loudest(list);
   const unread = list.some((c) => c.unread && !open.includes(c.id));
   const cls = ["group", collapsed && loud && attention(loud), collapsed && unread && "unread"];
   return (
     <details class={cls.filter(Boolean).join(" ")} open={!collapsed} onToggle={(e) => e.currentTarget.open === collapsed && onCollapse(!collapsed)}>
-      <summary title={title}>
+      <summary>
         <Icon name="chevron" />
-        <span class={["name", mono && "mono", muted && "muted"].filter(Boolean).join(" ")}>{name}</span>
+        <span class="name muted">{name}</span>
         {collapsed && loud && (
           <span class={`state ${loud.waiting_for}`} title={loud.escalation || loud.attention || undefined}>
             <Dot c={loud} />
@@ -879,7 +836,7 @@ function Tiles({ list, all, open, onOpen }: { list: Conversation[]; all: Convers
           r.a ? (
             <AgentTile key={r.id} row={r} on={open.includes(r.id)} onOpen={() => onOpen(r.id)} />
           ) : (
-            <Tile key={r.id} c={r.c} chains={chains} on={open.includes(r.id)} onOpen={() => onOpen(r.id)} />
+            <Tile key={r.id} c={r.c} chains={chains} on={open.includes(r.id)} onOpen={onOpen} />
           ),
         )}
       </ul>
@@ -888,13 +845,13 @@ function Tiles({ list, all, open, onOpen }: { list: Conversation[]; all: Convers
 }
 
 // A card holds only what tells sessions apart at a glance; the rest is in the head of the open session.
-function Tile({ c, chains, on, onOpen }: { c: Conversation; chains: Chains; on: boolean; onOpen: () => void }) {
+function Tile({ c, chains, on, onOpen }: { c: Conversation; chains: Chains; on: boolean; onOpen: (id: string) => void }) {
   const pulse = attention(c);
-  const cls = ["tile", on && "on", pulse || (["working", "background", "queued"].includes(c.status) && c.status), c.unread && !on && "unread", c.closed ? "closed" : c.status === "exited" && "exited", blinks(c) && "yours"];
+  const cls = ["tile", on && "on", pulse || (["working", "background"].includes(c.status) && c.status), c.unread && !on && "unread", c.closed ? "closed" : c.status === "exited" && "exited", blinks(c) && "yours"];
   return (
-    <li class={cls.filter(Boolean).join(" ")} data-chain={c.id} onClick={onOpen} title={c.attention || c.escalation || undefined}>
+    <li class={cls.filter(Boolean).join(" ")} data-chain={c.id} onClick={() => onOpen(c.id)} title={c.attention || c.escalation || undefined}>
       <CardTitle c={c} />
-      <ChainRefs chains={chains} id={c.id} />
+      <ChainRefs chains={chains} id={c.id} onOpen={onOpen} />
       <div class={`state ${c.waiting_for}`}>
         {!pulse && !blinks(c) && <Dot c={c} />}
         {stateLabel(c)}
@@ -1096,18 +1053,17 @@ type ConversationViewProps = {
   pinned?: boolean;
   onPin?: (on: boolean) => void;
   // The session this one follows in a chain.
-  before?: Conversation;
   // The session that started this subagent.
   of?: Conversation;
   onShow?: (id: string) => void;
   // Opens the review of the session's changes.
-  onReview?: () => void;
+  onReview?: (compare: string) => void;
   onAcknowledge?: () => void;
   // What the konduktor panel shows in place of the title.
   head?: preact.ComponentChildren;
 };
 
-function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, onShow, onReview, onAcknowledge, head }: ConversationViewProps) {
+function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head }: ConversationViewProps) {
   const [chosen, setView] = useState<"chat" | "terminal" | "browser" | "media" | "diagrams">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
@@ -1197,14 +1153,13 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
   }, []);
 
   const exited = c.status === "exited";
-  const queued = c.status === "queued" && !c.closed;
   const users = c.users + c.queued.length;
   const working = useRef(false);
   working.current = c.status === "working";
   const sending = pending.filter((p) => users < p.expect);
   // A rewind lowers the count again, which must not bring back messages that already arrived.
   if (sending.length < pending.length) setPending(sending);
-  const busy = !exited && !c.attention && c.status !== "queued" && (c.status !== "idle" || sending.length > 0);
+  const busy = !exited && !c.attention && (c.status !== "idle" || sending.length > 0);
   const last = c.events[c.events.length - 1];
 
   const send = async (text: string, files: Attachment[]) => {
@@ -1257,7 +1212,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
               type="button"
               class="head-window"
               aria-label="Close"
-              title={side ? "Stop this konduktor, your next message to it starts it again" : queued ? "Drop the queued session, it moves to the closed ones" : "Stop the agent and move the session to the closed ones"}
+              title={side ? "Stop this konduktor, your next message to it starts it again" : "Stop the agent and move the session to the closed ones"}
               onClick={close}
             >
               <Icon name="close" />
@@ -1272,40 +1227,41 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
           )}
           <div class="actions">
             <div class="button-row">
-              {!queued && (
-                <div class="modes">
-                  <Button label="Chat" class={view === "chat" ? "small on" : "small"} onClick={() => setView("chat")} />
-                  {!c.closed && !sub && <Button label="Terminal" icon="terminal" class={view === "terminal" ? "small on" : "small"} onClick={() => setView("terminal")} />}
-                  {!c.closed && !sub && (
-                    <Button label="Browser" icon="globe" class={view === "browser" ? "small on" : "small"} title="This session's tab of kk's browser. You and the agent use the same page." onClick={() => setView("browser")} />
-                  )}
+              <div class="modes">
+                <Button label="Chat" class={view === "chat" ? "small on" : "small"} onClick={() => setView("chat")} />
+                {!c.closed && !sub && <Button label="Terminal" icon="terminal" class={view === "terminal" ? "small on" : "small"} onClick={() => setView("terminal")} />}
+                {!c.closed && !sub && (
+                  <Button label="Browser" icon="globe" class={view === "browser" ? "small on" : "small"} title="This session's tab of kk's browser. You and the agent use the same page." onClick={() => setView("browser")} />
+                )}
+                <Button
+                  label="Media"
+                  icon="image"
+                  class={view === "media" ? "small on" : "small"}
+                  data-count={images.length || undefined}
+                  title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
+                  onClick={() => setView("media")}
+                />
+                {diagrams.length > 0 && (
                   <Button
-                    label="Media"
-                    icon="image"
-                    class={view === "media" ? "small on" : "small"}
-                    data-count={images.length || undefined}
-                    title={images.length ? `${images.length} ${images.length === 1 ? "image" : "images"}` : "No images"}
-                    onClick={() => setView("media")}
+                    label="Diagrams"
+                    icon="diagram"
+                    class={view === "diagrams" ? "small on" : "small"}
+                    data-count={diagrams.length}
+                    title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
+                    onClick={() => setView("diagrams")}
                   />
-                  {diagrams.length > 0 && (
-                    <Button
-                      label="Diagrams"
-                      icon="diagram"
-                      class={view === "diagrams" ? "small on" : "small"}
-                      data-count={diagrams.length}
-                      title={`${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}`}
-                      onClick={() => setView("diagrams")}
-                    />
-                  )}
-                </div>
+                )}
+              </div>
+              {/* A session with pull requests is reviewed by pull request, from their rows. One without has this way in. */}
+              {onReview && c.reviewable && !sub && !reviewed(c).length && (
+                <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={() => onReview("")} />
               )}
-              {onReview && c.reviewable && !sub && <Button label="Review" icon="search" class="small" data-count={c.review_open || undefined} title="See the whole project with what this session changed, side by side" onClick={onReview} />}
             </div>
             {!sub && (
               <div class="button-row">
                 {(exited || c.closed) && <Button label={c.closed ? "Reopen" : "Resume"} icon="play" class="small primary" onClick={resume} />}
                 <Controls c={c} reload={reload} />
-                {!side && !c.closed && !queued && (
+                {!side && !c.closed && (
                   <Button label="Schedule" icon="clock" class={c.schedule ? "small on" : "small"} title="Resume the session with a prompt on set days and times" onClick={() => setScheduling(true)} />
                 )}
               </div>
@@ -1330,9 +1286,9 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
             {sub ? (
               <span title={usageTitle(sub.usage, c.harness)}>{usageLabel(sub.usage)}</span>
             ) : (
-              !side && !queued && <span title={usageTitle(c.usage, c.harness)}>{usageLabel(c.usage)}</span>
+              !side && <span title={usageTitle(c.usage, c.harness)}>{usageLabel(c.usage)}</span>
             )}
-            {!side && !queued && <span>Last {when(sub ? sub.last : c.last_message)}</span>}
+            {!side && <span>Last {when(sub ? sub.last : c.last_message)}</span>}
             {sub?.branch && (
               <span class="branch mono" title={sub.worktree}>
                 <Icon name="worktree" />
@@ -1356,7 +1312,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
               </span>
             )}
           </div>
-          {!sub && <PullRequests c={c} />}
+          {!sub && <PullRequests c={c} onReview={onReview} />}
         </header>
         {view === "terminal" && <Terminal path={`/api/conversations/${c.id}/terminal`} />}
         {view === "browser" && <BrowserPage id={c.id} />}
@@ -1373,8 +1329,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
           }}
         >
           <div class="feed-inner" ref={inner}>
-            {queued && <Queued c={c} before={before} onShow={onShow} reload={reload} />}
-            {c.events.length === 0 && !c.attention && !busy && !queued && <div class="empty">No messages yet.</div>}
+            {c.events.length === 0 && !c.attention && !busy && <div class="empty">No messages yet.</div>}
             <Feed c={c} live={live.current} rewind={sub ? undefined : rewind} retry={c.status === "idle" && !sending.length && !sub ? () => send(RETRY, []) : undefined} />
             {c.queued.map((e, i) => (
               <div class="msg user queued" key={`q${i}`} title="The agent reads this message at its next step">
@@ -1441,7 +1396,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, before, of, 
             ))}
           </div>
         )}
-        {(view === "chat" || view === "browser") && !queued && !sub && <Composer c={c} exited={exited || !!c.closed} onResume={resume} onSend={send} insert={composer} />}
+        {(view === "chat" || view === "browser") && !sub && <Composer c={c} exited={exited || !!c.closed} onResume={resume} onSend={send} insert={composer} />}
         {scheduling && <ScheduleDialog c={c} onClose={() => setScheduling(false)} />}
       </Scope>
     </Tag>
@@ -1492,94 +1447,6 @@ function Title({ c }: { c: Conversation }) {
         }}
       />
     </h1>
-  );
-}
-
-// Queued shows the prepared prompt of a session that waits for its start, for the user to edit or start it.
-function Queued({ c, before, onShow, reload }: { c: Conversation; before?: Conversation; onShow?: (id: string) => void; reload: () => void }) {
-  const saved = c.prompt ?? "";
-  const [text, setText] = useState(saved);
-  const [base, setBase] = useState(saved);
-  const [busy, setBusy] = useState(false);
-  const area = useRef<HTMLTextAreaElement>(null);
-  const skills = useSkills(c.harness, c.dir);
-  const attachments = useAttachments();
-  // A prompt changed elsewhere replaces the one shown, unless the user has edited it here.
-  if (saved !== base) {
-    setBase(saved);
-    if (text === base) setText(saved);
-  }
-  const prompt = withPaths(text, attachments.items as Attachment[]);
-  const dirty = prompt !== saved;
-  const empty = !prompt.trim();
-  useLayoutEffect(() => {
-    const el = area.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight + 2, 420)}px`;
-  }, [text]);
-  const run = (start: boolean) => {
-    if (busy || empty || attachments.uploading) return;
-    setBusy(true);
-    act(async () => {
-      try {
-        if (dirty) {
-          await api("POST", `/api/conversations/${c.id}/prompt`, { prompt });
-          setText(prompt);
-          attachments.setItems([]);
-        }
-        if (start) await api("POST", `/api/conversations/${c.id}/start`, {});
-        reload();
-      } finally {
-        setBusy(false);
-      }
-    });
-  };
-  return (
-    <section class="queued-card">
-      <header>
-        <Icon name="chain" />
-        {before ? (
-          <span class="after">
-            Queued after{" "}
-            <button type="button" class="link" title="Open that session" onClick={() => onShow?.(before.id)}>
-              {before.title || "Untitled"}
-            </button>
-            <span class={`state ${before.waiting_for}`}>
-              <Dot c={before} />
-              {stateLabel(before)}
-            </span>
-          </span>
-        ) : (
-          <span class="after">Queued</span>
-        )}
-      </header>
-      <p class="hint">
-        Nothing starts by itself. When the session before it has finished, konduktor checks the work and starts this one with a handoff added to the prompt. You can
-        start it yourself any time.
-      </p>
-      <Field label="Prepared prompt">
-        <PromptInput
-          inputRef={area}
-          value={text}
-          onValue={setText}
-          skills={skills}
-          attachments={attachments}
-          onEnter={(e) => {
-            if (e.ctrlKey || e.metaKey) {
-              e.preventDefault();
-              run(false);
-            }
-          }}
-        />
-      </Field>
-      <div class="row">
-        {dirty && <Button label="Revert" class="small" title="Go back to the saved prompt" onClick={() => (setText(saved), attachments.setItems([]))} />}
-        <Button label="Attach" icon="file" class="small" title="Attach files, or paste or drop them" onClick={attachments.pick} />
-        <Button label="Save prompt" class="small" disabled={!dirty || empty || busy || attachments.uploading} onClick={() => run(false)} />
-        <Button label="Start" icon="play" class="small primary" title="Start the agent with this prompt now" disabled={empty || busy || attachments.uploading} onClick={() => run(true)} />
-      </div>
-    </section>
   );
 }
 
@@ -1684,7 +1551,7 @@ type PickProps = {
   onPick: (dir: string) => void;
 };
 
-// The head of the konduktor panel: a menu of All and every directory, and while the menu's choice differs from the tab,
+// The head of the konduktor panel: a menu of the main konduktor and every directory, and while the menu's choice differs from the tab,
 // the way back to the tab's directory.
 function KonduktorPick({ dirs, shown, of, label, tab, onPick }: PickProps) {
   const [at, setAt] = useState<{ top: number; left: number }>();
@@ -1702,7 +1569,7 @@ function KonduktorPick({ dirs, shown, of, label, tab, onPick }: PickProps) {
     };
   }, [at]);
   const k = of(shown);
-  const name = (d: string) => (d ? label(d) : "All");
+  const name = (d: string) => (d ? label(d) : "main");
   return (
     <div class="konduktor-pick" ref={ref}>
       <h1>
@@ -1825,7 +1692,7 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
   const [prompt, setPrompt] = useState("");
   const [harness, setHarness] = useState(localStorage.getItem("kk.harness") || "claude");
   const [models, setModels] = useState<Record<string, string>>(() => JSON.parse(localStorage.getItem("kk.models") || "{}"));
-  // The directory shown, or in All the one used last.
+  // The directory shown, or the one used last.
   const [dir, setDir] = useState(here || localStorage.getItem("kk.dir") || "");
   const [busy, setBusy] = useState(false);
   const [past, setPast] = useState<PastSession[]>([]);

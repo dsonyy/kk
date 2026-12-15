@@ -303,8 +303,8 @@ func (b *Browser) tool(ctx context.Context, tab *Tab, name string, raw json.RawM
 	return nil, fmt.Errorf("no tool %s", name)
 }
 
-// act sends input to a page. Chrome answers only once the page handled it, and a page that opens a dialog in its
-// handler is blocked until the dialog is answered, so an open dialog ends the wait.
+// act sends input to a page. Chrome answers only once the page handled it, which a page does not do while a dialog
+// it opened in its handler is up, nor always once a window it opened took its place. Either ends the wait.
 func (b *Browser) act(ctx context.Context, tab *Tab, c *cdp, session, method string, params any) error {
 	done := make(chan error, 1)
 	go func() { done <- c.call(ctx, session, method, params, nil) }()
@@ -313,7 +313,10 @@ func (b *Browser) act(ctx context.Context, tab *Tab, c *cdp, session, method str
 		case err := <-done:
 			return err
 		case <-time.After(50 * time.Millisecond):
-			if b.dialog(tab) != nil {
+			b.mu.Lock()
+			moved := tab.dialog != nil || tab.opening > 0 || tab.gone || len(tab.pages) == 0 || tab.pages[len(tab.pages)-1].Session != session
+			b.mu.Unlock()
+			if moved {
 				return nil
 			}
 		}
