@@ -320,7 +320,7 @@ export function BrowserView({ sessions, rev }: { sessions: Conversation[]; rev: 
   const add = () =>
     act(async () => {
       const tab = await api<BrowserTab>("POST", "/api/browser");
-      await load();
+      setTabs((list) => (list?.some((t) => t.id === tab.id) ? list : [...(list ?? []), tab]));
       pick(tab.id);
     });
   return (

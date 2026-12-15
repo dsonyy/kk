@@ -94,3 +94,26 @@ func TestBrowserInputIsPrompt(t *testing.T) {
 		t.Fatalf("the picture of the typed text took %v", d)
 	}
 }
+
+// A new tab of the user is there at once, with its picture.
+func TestBrowserNewTabIsPrompt(t *testing.T) {
+	e, _ := browserEnv(t)
+	// The first tab starts Chrome, which takes its time once.
+	e.post("/api/browser", nil)
+	for round := 0; round < 3; round++ {
+		time.Sleep(2 * time.Second)
+		start := time.Now()
+		_, body := e.post("/api/browser", nil)
+		var tab tabView
+		json.Unmarshal([]byte(body), &tab)
+		opened := time.Since(start)
+		_, frames := e.watch(tab.ID)
+		for *frames == 0 && time.Since(start) < 20*time.Second {
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Logf("tab opened in %v, first picture after %v", opened, time.Since(start))
+		if d := time.Since(start); d > 300*time.Millisecond {
+			t.Errorf("a new tab took %v to show", d)
+		}
+	}
+}

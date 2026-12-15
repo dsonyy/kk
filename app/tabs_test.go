@@ -43,7 +43,9 @@ func browserEnv(t *testing.T) (*env, string) {
 			cancel()
 			<-c.gone
 			// Chrome's helpers write into the profile for a moment after it.
-			time.Sleep(500 * time.Millisecond)
+			for end := time.Now().Add(10 * time.Second); os.RemoveAll(filepath.Join(e.home, "chrome")) != nil && time.Now().Before(end); {
+				time.Sleep(100 * time.Millisecond)
+			}
 		}
 	})
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
