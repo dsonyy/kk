@@ -118,6 +118,14 @@ func serve() error {
 		reviews: newReviews(store.dir), reviewPending: map[string][]string{}, reviewSeen: map[string]snapshot{}, prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{}, prHeads: map[string]prHeadTry{},
 	}
 	s.browser = &Browser{s: s, tabs: map[string]*Tab{}}
+	// A Chrome left by the kk before this one is found now, so its tabs and a spare page are there when first asked for.
+	go func() {
+		s.browser.starting.Lock()
+		defer s.browser.starting.Unlock()
+		if _, err := s.browser.connect(false); err != nil {
+			log.Printf("browser: %v", err)
+		}
+	}()
 	os.Remove(sockPath())
 	unixLn, err := net.Listen("unix", sockPath())
 	if err != nil {

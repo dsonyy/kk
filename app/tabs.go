@@ -29,11 +29,14 @@ type Browser struct {
 	conn     *cdp
 	identity identity
 	tabs     map[string]*Tab
-	// spare is an empty page made ahead of time. Chrome takes seconds to open a window, so the next tab takes this
-	// one and another is made behind it. warming says that one is being made.
-	spare   *tabPage
+	// spares are empty pages made ahead of time. Chrome takes seconds to open a window, so a new tab takes one of
+	// these and another is made behind it. warming says that they are being made.
+	spares  []*tabPage
 	warming bool
 }
+
+// sparePages is how many tabs can be opened in a row without waiting for Chrome.
+const sparePages = 2
 
 // Tab is one tab of the browser. Its pages are a stack: the tab's own page and on top the windows that page opened,
 // such as a sign-in popup. The top one is what the agent drives and the user sees.
@@ -124,7 +127,7 @@ func (b *Browser) connect(launch bool) (*cdp, error) {
 		return nil, err
 	}
 	b.mu.Lock()
-	b.conn, b.identity, b.tabs, b.spare, b.warming = c, id, map[string]*Tab{}, nil, false
+	b.conn, b.identity, b.tabs, b.spares, b.warming = c, id, map[string]*Tab{}, nil, false
 	b.mu.Unlock()
 	saved := map[string][]string{}
 	if data, err := os.ReadFile(b.path()); err == nil {
@@ -179,22 +182,37 @@ func (b *Browser) blank(c *cdp) (*tabPage, error) {
 	return b.attach(ctx, c, t.TargetID)
 }
 
-// warm makes the spare page when there is none.
+// warm makes spare pages until there are enough.
 func (b *Browser) warm(c *cdp) {
 	b.mu.Lock()
-	busy := b.conn != c || b.spare != nil || b.warming
+	busy := b.conn != c || b.warming
 	b.warming = b.warming || !busy
 	b.mu.Unlock()
 	if busy {
 		return
 	}
-	p, err := b.blank(c)
-	b.mu.Lock()
-	b.warming = false
-	if err == nil && b.conn == c {
-		b.spare = p
+	for {
+		b.mu.Lock()
+		enough := b.conn != c || len(b.spares) >= sparePages
+		if enough {
+			b.warming = false
+		}
+		b.mu.Unlock()
+		if enough {
+			return
+		}
+		p, err := b.blank(c)
+		b.mu.Lock()
+		if err != nil {
+			b.warming = false
+		} else if b.conn == c {
+			b.spares = append(b.spares, p)
+		}
+		b.mu.Unlock()
+		if err != nil {
+			return
+		}
 	}
-	b.mu.Unlock()
 }
 
 func (b *Browser) path() string { return filepath.Join(b.s.store.dir, "tabs.yaml") }
@@ -265,9 +283,9 @@ func (b *Browser) open(id string, create bool) (*Tab, error) {
 	}
 	b.mu.Lock()
 	tab = b.tabs[id]
-	p := b.spare
-	if tab == nil && create {
-		b.spare = nil
+	var p *tabPage
+	if tab == nil && create && len(b.spares) > 0 {
+		p, b.spares = b.spares[0], b.spares[1:]
 	}
 	b.mu.Unlock()
 	if tab != nil {
@@ -452,9 +470,7 @@ func (b *Browser) handle(c *cdp, e cdpEvent) {
 		}
 		json.Unmarshal(e.Params, &t)
 		b.mu.Lock()
-		if b.spare != nil && b.spare.Target == t.TargetID {
-			b.spare = nil
-		}
+		b.spares = slices.DeleteFunc(b.spares, func(p *tabPage) bool { return p.Target == t.TargetID })
 		tab, i := b.find(func(p *tabPage) bool { return p.Target == t.TargetID })
 		if tab != nil {
 			tab.pages = slices.Delete(tab.pages, i, i+1)
