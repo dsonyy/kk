@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -74,17 +75,21 @@ func (s *Server) handleTabView(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	v := &viewer{wake: make(chan struct{}, 1), out: make(chan []byte, 4)}
+	// A viewer that knows how wide it draws the page says so at once, and the picture starts at that width.
+	if width, err := strconv.Atoi(r.URL.Query().Get("width")); err == nil {
+		v.need = b.need(width)
+	}
 	v.wake <- struct{}{}
 	b.mu.Lock()
 	tab.viewers[v] = true
 	b.mu.Unlock()
 	log.Printf("browser tab %s watched", tab.ID)
-	b.cast(tab)
+	b.cast(tab, false)
 	defer func() {
 		b.mu.Lock()
 		delete(tab.viewers, v)
 		b.mu.Unlock()
-		b.cast(tab)
+		b.cast(tab, false)
 	}()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -156,16 +161,13 @@ func (b *Browser) input(ctx context.Context, tab *Tab, v *viewer, in viewInput) 
 	defer cancel()
 	switch in.T {
 	case "need":
-		width, _ := b.size()
-		need := min(max(in.Width, 320), width*pageScale)
-		// A step of 160 pixels keeps a resize of the panel from restarting the picture all the time.
-		need = (need + 159) / 160 * 160
+		need := b.need(in.Width)
 		b.mu.Lock()
 		changed := v.need != need
 		v.need = need
 		b.mu.Unlock()
 		if changed {
-			go b.cast(tab)
+			go b.cast(tab, false)
 		}
 	case "mouse":
 		event := map[string]any{"type": in.Type, "x": in.X, "y": in.Y, "button": in.Button, "buttons": in.Buttons,
@@ -205,6 +207,13 @@ func (b *Browser) input(ctx context.Context, tab *Tab, v *viewer, in viewInput) 
 		b.answer(ctx, tab, c, session, in.Accept, in.Text)
 	}
 	return nil
+}
+
+// need rounds the width a viewer asks for. A step of 160 pixels keeps a resize of the panel from restarting the
+// picture all the time.
+func (b *Browser) need(width int) int {
+	page, _ := b.size()
+	return (min(max(width, 320), page*pageScale) + 159) / 160 * 160
 }
 
 // flow sends a mouse move or a wheel turn to the page, one at a time: while the page still has the last one, the next

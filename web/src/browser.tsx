@@ -16,15 +16,79 @@ const EDITING = ["a", "c", "x", "z", "y"];
 
 const modifiers = (e: MouseEvent | KeyboardEvent) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 
+type Status = "connecting" | "open" | "closed";
+
+// watchTab connects to a tab of kk's browser and draws its pictures on a canvas for as long as it is watched.
+function watchTab(id: string, on: { canvas: { current: HTMLCanvasElement | null }; state: (s: PageState) => void; status: (s: Status) => void }, width = 0) {
+  let ws: WebSocket;
+  let retry = 0;
+  let stopped = false;
+  const connect = () => {
+    on.status("connecting");
+    ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/browser/${id}/view${width ? `?width=${width}` : ""}`);
+    ws.binaryType = "blob";
+    ws.onopen = () => on.status("open");
+    ws.onmessage = async (e) => {
+      if (typeof e.data === "string") {
+        const message = JSON.parse(e.data);
+        if (message.copied !== undefined) navigator.clipboard?.writeText(message.copied).catch(() => {});
+        else on.state(message);
+        return;
+      }
+      const picture = await createImageBitmap(e.data);
+      const c = on.canvas.current;
+      if (!c || stopped) return;
+      if (c.width !== picture.width || c.height !== picture.height) {
+        c.width = picture.width;
+        c.height = picture.height;
+      }
+      c.getContext("2d")!.drawImage(picture, 0, 0);
+      picture.close();
+    };
+    // The server closes a tab that is gone with a normal close; anything else is a restart, and the view connects again.
+    ws.onclose = (e) => {
+      if (stopped) return;
+      if (e.code === 1000) return on.status("closed");
+      on.status("connecting");
+      retry = window.setTimeout(connect, 2000);
+    };
+  };
+  connect();
+  return {
+    send: (message: object) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(message)),
+    stop: () => {
+      stopped = true;
+      clearTimeout(retry);
+      ws.close();
+    },
+  };
+}
+
+// BrowserPreview is a small live picture of a session's tab, to see what the agent's browser shows without opening
+// it. It takes no input.
+export function BrowserPreview({ id }: { id: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [state, setState] = useState<PageState | null>(null);
+  const [status, setStatus] = useState<Status>("connecting");
+  useEffect(() => watchTab(id, { canvas, state: setState, status: setStatus }, Math.ceil(box.current!.clientWidth * devicePixelRatio)).stop, [id]);
+  if (status === "closed") return null;
+  return (
+    <div class="browser-preview" ref={box} title={state ? `Browser: ${state.title || state.url}` : "Browser"} style={state ? { aspectRatio: `${state.width} / ${state.height}` } : undefined}>
+      <canvas ref={canvas} />
+    </div>
+  );
+}
+
 // BrowserPage shows one tab of kk's browser, live, and passes the mouse and the keyboard on to it. The page keeps the
 // size from the settings whatever the size of the view; the view scales it, and the user zooms and moves it inside.
 export function BrowserPage({ id }: { id: string }) {
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
-  const socket = useRef<WebSocket | null>(null);
+  const socket = useRef<{ send: (message: object) => void } | null>(null);
   const [state, setState] = useState<PageState | null>(null);
-  const [status, setStatus] = useState<"connecting" | "open" | "closed">("connecting");
+  const [status, setStatus] = useState<Status>("connecting");
   const [attempt, setAttempt] = useState(0);
   const [address, setAddress] = useState<string | null>(null);
   const [zoom, setZoom] = useState<Zoom | null>(null);
@@ -33,50 +97,13 @@ export function BrowserPage({ id }: { id: string }) {
   const space = useRef({ held: false, used: false });
   const drag = useRef<{ x: number; y: number } | null>(null);
 
-  const send = (message: object) => socket.current?.readyState === WebSocket.OPEN && socket.current.send(JSON.stringify(message));
+  const send = (message: object) => socket.current?.send(message);
 
   useEffect(() => {
     setState(null);
-    setStatus("connecting");
-    let ws: WebSocket;
-    let retry = 0;
-    let stopped = false;
-    const connect = () => {
-      ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/browser/${id}/view`);
-      ws.binaryType = "blob";
-      socket.current = ws;
-      ws.onopen = () => setStatus("open");
-      ws.onmessage = async (e) => {
-        if (typeof e.data === "string") {
-          const message = JSON.parse(e.data);
-          if (message.copied !== undefined) navigator.clipboard?.writeText(message.copied).catch(() => {});
-          else setState(message);
-          return;
-        }
-        const picture = await createImageBitmap(e.data);
-        const c = canvas.current;
-        if (!c || stopped) return;
-        if (c.width !== picture.width || c.height !== picture.height) {
-          c.width = picture.width;
-          c.height = picture.height;
-        }
-        c.getContext("2d")!.drawImage(picture, 0, 0);
-        picture.close();
-      };
-      // The server closes a tab that is gone with a normal close; anything else is a restart, and the view connects again.
-      ws.onclose = (e) => {
-        if (stopped) return;
-        if (e.code === 1000) return setStatus("closed");
-        setStatus("connecting");
-        retry = window.setTimeout(connect, 2000);
-      };
-    };
-    connect();
-    return () => {
-      stopped = true;
-      clearTimeout(retry);
-      ws.close();
-    };
+    const tab = watchTab(id, { canvas, state: setState, status: setStatus });
+    socket.current = tab;
+    return tab.stop;
   }, [id, attempt]);
 
   useEffect(() => {

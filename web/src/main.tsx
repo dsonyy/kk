@@ -20,7 +20,7 @@ import { UserMessage, useRewind } from "./rewind";
 import { SettingsView } from "./settings";
 import { Button, Check, Field, Scope } from "./mnemonic";
 import { Terminal } from "./terminal";
-import { BrowserPage, BrowserView } from "./browser";
+import { BrowserPage, BrowserPreview, BrowserView, type BrowserTab } from "./browser";
 import { Media, media } from "./media";
 import { Diagrams, loadDiagram, useDrawings } from "./diagrams";
 import { Logs, reportErrors } from "./logs";
@@ -177,6 +177,13 @@ function App() {
   const [, setAcknowledged] = useState(0);
   // browserRev grows whenever the tabs of kk's browser change, so the Browser view loads its list again.
   const [browserRev, setBrowserRev] = useState(0);
+  // The sessions that have a tab in kk's browser show a small live picture of it in their head.
+  const [browsing, setBrowsing] = useState<string[]>([]);
+  useEffect(() => {
+    api<BrowserTab[]>("GET", "/api/browser")
+      .then((tabs) => setBrowsing(tabs.map((t) => t.id)))
+      .catch(() => {});
+  }, [browserRev]);
   const [filter, setFilter] = useFilter();
   const [place, setPlace] = useState<Place>(readHash);
   const placeRef = useRef(place);
@@ -591,6 +598,7 @@ function App() {
                   <ConversationView
                     key={id}
                     c={details[id]}
+                    browsing={browsing.includes(id)}
                     of={sessions.find((x) => x.id === details[id].subagent?.of)}
                     onShow={show}
                     onReview={(compare) => go({ tab: "Review", review: compare ? `${id}@${compare}` : id })}
@@ -614,7 +622,7 @@ function App() {
             <div class="conversation placeholder">konduktor is not running.</div>
           ) : shownKonduktor ? (
             details[shownKonduktor.id] ? (
-              <ConversationView key={shownKonduktor.id} c={details[shownKonduktor.id]} reload={(from) => loadDetail(shownKonduktor.id, from)} side head={konduktorHead} />
+              <ConversationView key={shownKonduktor.id} c={details[shownKonduktor.id]} browsing={browsing.includes(shownKonduktor.id)} reload={(from) => loadDetail(shownKonduktor.id, from)} side head={konduktorHead} />
             ) : (
               <div class="conversation placeholder">Loading…</div>
             )
@@ -1059,11 +1067,13 @@ type ConversationViewProps = {
   // Opens the review of the session's changes.
   onReview?: (compare: string) => void;
   onAcknowledge?: () => void;
+  // The session has a tab in kk's browser.
+  browsing?: boolean;
   // What the konduktor panel shows in place of the title.
   head?: preact.ComponentChildren;
 };
 
-function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head }: ConversationViewProps) {
+function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head, browsing }: ConversationViewProps) {
   const [chosen, setView] = useState<"chat" | "terminal" | "browser" | "media" | "diagrams">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
@@ -1185,10 +1195,13 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
       onHide?.();
     });
   const Tag = side ? "div" : "main";
+  // The preview stands in for the tab while the panel shows something else.
+  const preview = browsing && view !== "browser" && !c.closed && !sub;
   return (
     <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`}>
       <Scope>
-        <header class="conv-head">
+        <header class={preview ? "conv-head with-preview" : "conv-head"}>
+          {preview && <BrowserPreview id={c.id} />}
           {onPin && (
             <button
               type="button"
