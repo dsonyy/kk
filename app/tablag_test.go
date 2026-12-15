@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,6 +52,13 @@ func TestBrowserInputIsPrompt(t *testing.T) {
 		id := e.mustKK("new", "claude", "-C", e.work, fmt.Sprint("hello ", i))
 		e.mcp(id).tool("browser_navigate", map[string]any{"url": site})
 		ids = append(ids, id)
+	}
+	// Chrome stops drawing a page it takes for covered by another window, and each tab is a window.
+	time.Sleep(3 * time.Second)
+	for _, id := range ids {
+		if got := e.mcp(id).tool("browser_evaluate", map[string]any{"expression": "document.visibilityState"}); got != `"visible"` {
+			t.Errorf("the page of tab %s is %s", id, got)
+		}
 	}
 	m := e.mcp(ids[0])
 	ws, frames := e.watch(ids[0])
@@ -116,4 +124,26 @@ func TestBrowserNewTabIsPrompt(t *testing.T) {
 			t.Errorf("a new tab took %v to show", d)
 		}
 	}
+}
+
+// An address typed into the bar of a new tab opens the page.
+func TestBrowserAddressBarOfNewTab(t *testing.T) {
+	e, site := browserEnv(t)
+	e.post("/api/browser", nil)
+	time.Sleep(3 * time.Second)
+	p := e.openPage(1440, 900)
+	p.view("Browser")
+	p.click(`[...document.querySelectorAll(".browser-view .sidebar button")].find((b) => b.textContent.trim() === "New tab")`)
+	p.until(`document.querySelectorAll(".browser-tabs .tile").length === 2 && document.querySelector(".browser-bar input").value === "about:blank"`)
+	p.tap(`document.querySelector(".browser-bar input")`)
+	for _, r := range strings.TrimPrefix(site, "http://") + "/second" {
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": string(r), "text": string(r)})
+		p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": string(r)})
+	}
+	var typed string
+	p.eval(`document.querySelector(".browser-bar input").value`, &typed)
+	t.Logf("typed %q", typed)
+	p.press("Enter", 13, "\r")
+	p.until(`document.querySelector(".browser-bar input").value.endsWith("/second")`)
+	p.until(`document.querySelector(".browser-tabs .tile.on").innerText.includes("Second")`)
 }
