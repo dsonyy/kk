@@ -31,19 +31,19 @@ type Server struct {
 	bin   string
 	token string
 
-	mu       sync.Mutex
-	settings Settings
-	tails    map[string]*Tail
+	// The settings have a lock of their own: every view of a session asks for them, and mu is held while transcripts are read.
+	settingsMu sync.Mutex
+	settings   Settings
+
+	mu    sync.Mutex
+	tails map[string]*Tail
 	// subagents holds the tails of the transcripts of agents' subagents, by path. They keep only the usage.
 	subagents map[string]*Tail
 	// metas holds the meta files of Claude Code subagents, by path.
 	metas map[string]metaFile
 	// peeks holds the full tails of the subagents someone looks at, by path.
-	peeks    map[string]*peek
-	grouping chan string
-	subs     map[chan string]bool
-	// asked counts, per conversation without a group, the user messages the last question about its group covered.
-	asked map[string]int
+	peeks map[string]*peek
+	subs  map[chan string]bool
 	ticks int
 	// ticking runs one tick at a time: the Stop hook runs one of its own.
 	ticking sync.Mutex
@@ -75,8 +75,10 @@ type Server struct {
 	prLater map[string]bool
 	// prRefs holds, per conversation, the numbers and branches its transcript names that GitHub has to turn into pull
 	// requests, with whether the agent works on each. prSeen holds every one that was ever taken.
-	prRefs  map[string]map[string]bool
-	prSeen  map[string]bool
+	prRefs map[string]map[string]bool
+	prSeen map[string]bool
+	// prHeads holds the last commit of the pull requests whose branch is gone, by repository and link, as fetched.
+	prHeads map[string]prHeadTry
 	reviews *reviews
 	// reviewPending holds, per review agent, the messages that wait until it takes them.
 	reviewPending map[string][]string
@@ -171,7 +173,6 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/stop", s.handleStop)
 	api("POST /api/conversations/{id}/reset", s.handleReset)
 	api("POST /api/conversations/{id}/escalate", s.handleEscalate)
-	api("POST /api/conversations/{id}/group", s.handleSetGroup)
 	api("POST /api/conversations/{id}/prs", s.handleReportPR)
 	api("GET /api/conversations/{id}/review", s.handleReview)
 	api("GET /api/conversations/{id}/review/file", s.handleReviewFile)
@@ -188,12 +189,9 @@ func (s *Server) routes() *http.ServeMux {
 	api("PUT /api/conversations/{id}/title", s.handleTitle)
 	api("PUT /api/conversations/{id}/schedule", s.handleSchedule)
 	api("DELETE /api/conversations/{id}/schedule", s.handleUnschedule)
-	api("POST /api/conversations/{id}/start", s.handleStart)
-	api("POST /api/conversations/{id}/prompt", s.handlePrompt)
 	api("POST /api/conversations/{id}/handover", s.handleHandover)
 	api("GET /api/konduktors", s.handleKonduktors)
 	api("POST /api/konduktors", s.handleStartKonduktor)
-	api("GET /api/groups", s.handleGroups)
 	api("POST /api/hook/{id}/{event}", s.handleHook)
 	api("GET /api/harnesses", func(*http.Request) (any, error) { return harnesses(), nil })
 	api("GET /api/skills", s.handleSkills)
@@ -201,6 +199,7 @@ func (s *Server) routes() *http.ServeMux {
 	api("GET /api/stats", s.handleStats)
 	api("GET /api/activity", s.handleActivity)
 	api("GET /api/repo", handleRepo)
+	api("GET /api/contributors", handleContributors)
 	api("GET /api/browse", handleBrowse)
 	api("POST /api/pick", handlePick)
 	api("GET /api/dirs", func(*http.Request) (any, error) {
@@ -324,10 +323,6 @@ func (s *Server) view(c Conversation) convView {
 	v := convView{Conversation: c, Konduktor: s.konduktorOf(c, s.konduktors()), Project: c.Project(), InWorktree: inWorktree(c), Reviewable: c.Role == "" && c.Reviews == "" && inRepo(c.Dir), Unread: c.Unread(), WaitingFor: c.WaitingFor(s.cfg().coordinator()), RunDone: c.RunDone(), Actions: actions(c), Events: []Event{}, Queued: []Event{}}
 	v.Title = c.shownTitle()
 	v.ReviewOpen, v.ReviewRev = s.reviews.state(c.ID)
-	// A review agent belongs to the feature of the session it reviews.
-	if owner, ok := s.store.get(c.Reviews); ok && c.Reviews != "" {
-		v.Group = owner.Group
-	}
 	if c.Schedule != nil {
 		v.NextRun = c.Schedule.next(time.Now())
 	}
@@ -439,12 +434,8 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 		Session string `json:"session"`
 		// Worktree starts the agent in a new git worktree of dir, on its own branch.
 		Worktree bool `json:"worktree"`
-		// Group puts the conversation in a feature group. Without it kk decides from the prompt.
-		Group string `json:"group"`
 		// Konduktor hands a conversation the user starts to the konduktor, as if the konduktor had started it.
 		Konduktor bool `json:"conductor"`
-		// After queues the conversation behind another one. It waits with its prompt until kk start.
-		After string `json:"after"`
 	}
 	if err := decode(r, &in); err != nil {
 		return nil, err
@@ -460,15 +451,9 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.Group != "" && cleanGroup(in.Group) == "" {
-		return nil, fail(400, "a group name is 1 to %d characters and not %q", groupMaxLen, ungrouped)
-	}
 	now := time.Now()
 	byAgent := !byUser(r) || in.Konduktor
 	if in.Session != "" {
-		if in.After != "" {
-			return nil, fail(400, "an earlier session resumes now and cannot wait for another")
-		}
 		if in.Worktree {
 			return nil, fail(400, "an earlier session resumes in its own directory, not in a new worktree")
 		}
@@ -482,7 +467,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 				continue
 			}
 			c := Conversation{ID: newID(), Harness: in.Harness, Model: in.Model, Dir: p.Dir, Title: p.Title, Session: p.ID, Transcript: p.path, Created: now, Seen: now, ByAgent: byAgent}
-			c.Group = s.groupName(c.Project(), in.Group)
 			s.own(&c, r, in.Konduktor)
 			if err := s.launch(&c, true, in.Prompt); err != nil {
 				return nil, err
@@ -490,7 +474,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 			if byUser(r) && in.Konduktor {
 				s.handOver(c.ID, waitingUser)
 			}
-			s.queueGroup(c.ID)
 			return s.view(c), nil
 		}
 		return nil, fail(400, "no %s session %s", in.Harness, in.Session)
@@ -499,22 +482,12 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 		return nil, fail(400, "prompt is empty")
 	}
 	c := Conversation{ID: newID(), Harness: in.Harness, Model: in.Model, Dir: dir, Prompt: in.Prompt, Title: firstLine(in.Prompt, 80), Created: now, Seen: now, ByAgent: byAgent}
-	if in.After != "" {
-		c.Group = s.groupName(c.Project(), in.Group)
-		s.own(&c, r, in.Konduktor)
-		c, err := s.queue(c, in.After, in.Worktree)
-		if err != nil {
-			return nil, err
-		}
-		return s.view(c), nil
-	}
 	if in.Worktree {
 		c.Repo = dir
 		if c.Dir, err = addWorktree(dir, worktreeBranch(c.Title, c.ID)); err != nil {
 			return nil, err
 		}
 	}
-	c.Group = s.groupName(c.Project(), in.Group)
 	s.own(&c, r, in.Konduktor)
 	if err := s.launch(&c, false, ""); err != nil {
 		return nil, err
@@ -522,7 +495,6 @@ func (s *Server) handleCreate(r *http.Request) (any, error) {
 	if byUser(r) && in.Konduktor {
 		s.handOver(c.ID, waitingUser)
 	}
-	s.queueGroup(c.ID)
 	return s.view(c), nil
 }
 
@@ -657,8 +629,6 @@ func (s *Server) handleSend(r *http.Request) (any, error) {
 		}
 		text := from + "\n" + in.Text
 		switch {
-		case c.Status == statusQueued:
-			return nil, fail(409, "the session is queued and has not started")
 		case !s.alive(c):
 			// One that sleeps or exited comes back with the message, as it does for a comment.
 			resume := s.canResume(c)
@@ -676,9 +646,6 @@ func (s *Server) handleSend(r *http.Request) (any, error) {
 			return nil, err
 		}
 		return map[string]bool{"ok": true}, nil
-	}
-	if c.Status == statusQueued {
-		return nil, fail(409, "the session is queued, start it first")
 	}
 	if !s.alive(c) {
 		return nil, fail(409, "the agent is not running, resume it first")
@@ -705,7 +672,23 @@ func (s *Server) handleSend(r *http.Request) (any, error) {
 		s.driven(c.ID, r)
 		s.markSeen(c.ID)
 	}
+	if !byUser(r) && c.Role == "" {
+		s.talked(r.Header.Get(agentHeader), c.ID)
+	}
 	return map[string]bool{"ok": true}, nil
+}
+
+// talked records that the agent of one session sent a message to another session, for the line between their cards.
+func (s *Server) talked(from, to string) {
+	if _, changed := s.store.update(from, func(c *Conversation) bool {
+		if c.Role != "" || c.ID == to || slices.Contains(c.Talks, to) {
+			return false
+		}
+		c.Talks = append(c.Talks, to)
+		return true
+	}); changed {
+		s.publish(from)
+	}
 }
 
 func (s *Server) handleKeys(r *http.Request) (any, error) {
@@ -948,17 +931,6 @@ func (s *Server) handleResume(r *http.Request) (any, error) {
 	if s.alive(c) {
 		return nil, fail(409, "the agent is already running")
 	}
-	if c.Status == statusQueued {
-		if !c.Closed {
-			return nil, fail(409, "the session is queued, start it instead")
-		}
-		c, _ = s.store.update(c.ID, func(c *Conversation) bool {
-			c.Closed, c.ClosedAt = false, time.Time{}
-			return true
-		})
-		s.publish(c.ID)
-		return s.view(c), nil
-	}
 	if c.Role != "" {
 		k, err := s.konduktorFor(c.Scope, "")
 		if err != nil {
@@ -999,13 +971,10 @@ func (s *Server) handleClose(r *http.Request) (any, error) {
 	}
 	s.store.update(c.ID, func(c *Conversation) bool {
 		c.Closed, c.ClosedAt, c.Attention = true, time.Now(), ""
-		if c.Status != statusQueued {
-			c.Status = statusExited
-		}
+		c.Status = statusExited
 		c.Sleeping, c.Schedule = false, nil
 		return true
 	})
-	s.closeNotice(c.ID)
 	// A review agent has nothing to answer once its session is closed.
 	if a, ok := s.reviewAgent(c.ID); ok && !a.Closed {
 		s.controlled(a.ID)
@@ -1250,7 +1219,6 @@ func (s *Server) tick() {
 	now := time.Now()
 	startTimeout := s.cfg().startTimeout()
 	notify := s.cfg().coordinator()
-	queued := s.queued()
 	for _, c := range s.store.list() {
 		if c.Closed {
 			continue
@@ -1322,18 +1290,11 @@ func (s *Server) tick() {
 		if changed || events != nil {
 			s.publish(c.ID)
 		}
-		// A group that could not be decided is asked for again when the user has said more.
-		if events != nil && c.Role == "" && c.Group == "" {
-			if n := len(userTexts(events.Events)); n > s.asked[c.ID] {
-				s.asked[c.ID] = n
-				s.queueGroup(c.ID)
-			}
-		}
 		cur, _ := s.store.get(c.ID)
 		s.flushReview(cur)
 		s.alertUser(cur, now)
 		if notify {
-			s.observe(cur, events != nil, len(queued[c.ID]) > 0, now)
+			s.observe(cur, events != nil, now)
 		}
 		if c.Role == coordinatorID {
 			s.maybeCompact(c, now)

@@ -12,7 +12,7 @@ type Choice = { key: string; label: string };
 type Change = { id: string; path: string; old_line: number; old_count: number; new_line: number; new_count: number; text: string; quote: string };
 type Tree = { root: string; compare: string; compares: Choice[]; files: Entry[]; changes: Change[] };
 // Both versions of the file at path.
-type Sides = { path: string; old: string | null; new: string | null; binary: boolean; large: boolean };
+type Sides = { path: string; old: string | null; new: string | null; binary: boolean; large: boolean; changes: Change[] };
 
 // A folder of the project with the folders and files right inside it. Changed counts the changed files anywhere below.
 type Folder = { name: string; path: string; folders: Folder[]; files: Entry[]; changed: number };
@@ -101,16 +101,23 @@ const MARK = { modified: "M", added: "A", deleted: "D" };
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 // shown is false while another view covers the review, which stays in the page.
-type ReviewProps = { all: Conversation[]; sessions: Conversation[]; shown: boolean; id: string; onPick: (id: string) => void; onBack: (id: string) => void };
+// at names the session under review and, after an @, what to compare: "id@pr:12" is the review of its pull request 12.
+type ReviewProps = { all: Conversation[]; sessions: Conversation[]; shown: boolean; at: string; onPick: (id: string) => void; onBack: (id: string) => void };
 
 // Review shows one session's whole project with the files it changed marked, and the chosen file complete, the version
 // before on the left and the one after on the right.
-export function Review({ all, sessions, shown, id, onPick, onBack }: ReviewProps) {
-  const c = all.find((s) => s.id === id);
+export function Review({ all, sessions, shown, at, onPick, onBack }: ReviewProps) {
+  const [id, want = ""] = at.split("@");
+  // A session that is missing from the list for a moment, as while the list is read again, keeps its review: taking it
+  // away would lose the selection, a comment being written and the place in the file.
+  const last = useRef<Conversation | undefined>(undefined);
+  const found = all.find((s) => s.id === id);
+  if (found || last.current?.id !== id) last.current = found;
+  const c = last.current;
   // Until the sessions are loaded, the one in the address is not missing yet.
-  if (id && !all.length) return <main class="review" />;
+  if (id && !all.length && !c) return <main class="review" />;
   if (!c) return <Pick sessions={sessions} onPick={onPick} />;
-  return <SessionReview key={id} c={c} visible={shown} onBack={() => onBack(id)} onOther={() => onPick("")} />;
+  return <SessionReview key={id} c={c} visible={shown} want={want} onCompare={(key) => onPick(`${id}@${key}`)} onBack={() => onBack(id)} onOther={() => onPick("")} />;
 }
 
 function Pick({ sessions, onPick }: { sessions: Conversation[]; onPick: (id: string) => void }) {
@@ -137,12 +144,15 @@ function Pick({ sessions, onPick }: { sessions: Conversation[]; onPick: (id: str
   );
 }
 
-function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visible: boolean; onBack: () => void; onOther: () => void }) {
+type SessionReviewProps = { c: Conversation; visible: boolean; want: string; onCompare: (key: string) => void; onBack: () => void; onOther: () => void };
+
+// want is the comparison the address asks for, such as one pull request. It wins over the one the review was left on.
+function SessionReview({ c, visible, want, onCompare, onBack, onOther }: SessionReviewProps) {
   const mem = useMemo(() => {
     if (!kept.has(c.id)) kept.set(c.id, { compare: "all", path: "", toggled: {}, at: 0, views: new Map() });
     return kept.get(c.id)!;
   }, []);
-  const [compare, setCompare] = useState(mem.compare);
+  const [compare, setCompare] = useState(want || mem.compare);
   const [tree, setTree] = useState<Tree>();
   const [failed, setFailed] = useState("");
   const [path, setPath] = useState(mem.path);
@@ -157,6 +167,8 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
   const [fileFailed, setFileFailed] = useState("");
   const [refreshed, setRefreshed] = useState(0);
   const commented = useRef(new Set<string>());
+  // The comparison of the tree on screen.
+  const treeOf = useRef("");
   // The folders the user opened or shut by hand; every other one is open when something below it changed.
   const [toggled, setToggled] = useState<Record<string, boolean>>(mem.toggled);
   Object.assign(mem, { compare, path, toggled, at });
@@ -189,7 +201,15 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
         setTree(t);
         setFailed("");
         // A file that left the tree stays open while it has comments, which are read there.
-        setPath((p) => (t.files.some((f) => f.path === p) || (p && commented.current.has(p)) ? p : (t.files.find((f) => f.status)?.path ?? "")));
+        // Another comparison opens on a file it changed, unless the file on screen is one of them.
+        const moved = treeOf.current !== "" && treeOf.current !== t.compare;
+        treeOf.current = t.compare;
+        setPath((p) => {
+          const here = t.files.find((f) => f.path === p);
+          const stay = here ? !moved || !!here.status : !!p && commented.current.has(p);
+          return stay ? p : (t.files.find((f) => f.status)?.path ?? "");
+        });
+        if (moved) setAt(0);
       })
       .catch((e) => !stale && setFailed((e as Error).message));
     return () => {
@@ -205,7 +225,7 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
     let stale = false;
     api<Omit<Sides, "path">>("GET", `/api/conversations/${c.id}/review/file?compare=${encodeURIComponent(compare)}&path=${encodeURIComponent(path)}`)
       // The same content keeps the editor as it is, with its scroll position and a comment being typed.
-      .then((s) => !stale && setSides((was) => (was && was.path === path && was.old === s.old && was.new === s.new && was.binary === s.binary && was.large === s.large ? was : { ...s, path })))
+      .then((s) => !stale && setSides((was) => (was && was.path === path && was.old === s.old && was.new === s.new && was.binary === s.binary && was.large === s.large && was.changes.map((ch) => `${ch.id} ${ch.new_line}`).join() === s.changes.map((ch) => `${ch.id} ${ch.new_line}`).join() ? was : { ...s, path })))
       .catch((e) => {
         if (stale) return;
         setSides(undefined);
@@ -241,6 +261,27 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
         ...(draft && draft.path === path ? [{ key: "draft", side: draft.side, line: draft.end, el: host("draft") }] : []),
       ]
     : [];
+  const changes = tree?.changes ?? [];
+  const cur = changes.length ? changes[Math.min(at, changes.length - 1)] : undefined;
+  // The change the arrows are on as it is in the file on screen. The list of changes is read when a turn ends and the
+  // file when it is opened, so while the agent works the same lines may have moved; a change whose own lines were
+  // rewritten since is the one nearest to where it was.
+  const near = (list: Change[], to: Change) => list.reduce<Change | undefined>((best, ch) => (!best || Math.abs(lineOfChange(ch) - lineOfChange(to)) < Math.abs(lineOfChange(best) - lineOfChange(to)) ? ch : best), undefined);
+  const onScreen = sides?.path === path ? sides : undefined;
+  const curNow = cur && cur.path === path && onScreen ? (onScreen.changes.find((ch) => ch.id === cur.id) ?? near(onScreen.changes, cur) ?? cur) : undefined;
+  // A file that was read with other changes than the list has means the list is old, and it is read again.
+  const asked = useRef("");
+  useEffect(() => {
+    if (!onScreen || !tree || tree.compare !== compare) return;
+    const sign = (list: Change[]) => list.map((ch) => `${ch.id}:${ch.old_line}:${ch.new_line}`).join();
+    const now = sign(onScreen.changes);
+    if (now === sign(tree.changes.filter((ch) => ch.path === path)) || asked.current === `${path} ${now}`) return;
+    asked.current = `${path} ${now}`;
+    setRefreshed((n) => n + 1);
+  }, [onScreen, tree]);
+  // The change the arrows are on stays in sight in the list of changes too.
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => list.current?.querySelector("li.on")?.scrollIntoView({ block: "nearest" }), [cur?.id]);
   const shown = useRef<Sides | undefined>(undefined);
   // The comparison and file the editor shows, under which the place in it is kept.
   const shownAs = useRef("");
@@ -262,12 +303,22 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
         fresh = true;
       }
       editor.current!.zones(placed);
+      // The change the arrows are on is framed, on each side that has lines of it, where it is in the file as read.
+      editor.current!.mark(
+        curNow
+          ? [
+              ...(curNow.old_count > 0 ? [{ side: "old" as const, line: curNow.old_line, end: curNow.old_line + curNow.old_count - 1 }] : []),
+              ...(curNow.new_count > 0 ? [{ side: "new" as const, line: curNow.new_line, end: curNow.new_line + curNow.new_count - 1 }] : []),
+            ]
+          : [],
+      );
       // The file opens where the user left it, also when its content has changed since. The threads are in place by
       // then, because they take room above that place.
-      const was = fresh && mem.views.get(shownAs.current);
+      // A jump to a line of the file wins over where the user was in it.
+      const was = fresh && !(jump && jump.path === path) && mem.views.get(shownAs.current);
       if (was) editor.current!.restore(was);
       if (jump && jump.path === path) {
-        editor.current!.reveal(jump.side, jump.thread ? lineOf(jump.thread, jump.side === "old" ? file.old : file.new) : jump.line);
+        editor.current!.reveal(jump.side, jump.thread ? lineOf(jump.thread, jump.side === "old" ? file.old : file.new) : curNow ? lineOfChange(curNow) : jump.line);
         setJump(undefined);
       }
     };
@@ -285,7 +336,7 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
     return () => {
       stale = true;
     };
-  }, [file, placed.map((z) => `${z.key} ${z.side} ${z.line}`).join(), jump]);
+  }, [file, placed.map((z) => `${z.key} ${z.side} ${z.line}`).join(), jump, curNow?.id, curNow?.old_line, curNow?.new_line, curNow?.old_count, curNow?.new_count]);
   useEffect(
     () => () => {
       keep();
@@ -310,6 +361,11 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
     editor.current?.inline(inline);
     editor.current?.blanks(blanks);
   }, [wrap, inline, blanks]);
+  useEffect(() => {
+    if (!want || want === compare) return;
+    keep();
+    setCompare(want);
+  }, [want]);
   // A comment being written belongs to its file and comparison.
   useEffect(() => {
     setDraft((d) => (d && d.path === path ? d : undefined));
@@ -330,8 +386,6 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
     setJump({ path: t.path, side: t.side, line: t.line, thread: t });
   };
 
-  const changes = tree?.changes ?? [];
-  const cur = changes.length ? changes[Math.min(at, changes.length - 1)] : undefined;
   const feedback = new Map(threads.filter((t) => t.change).map((t) => [t.change!, t]));
   const good = changes.filter((ch) => approved.includes(ch.id)).length;
   const goTo = (i: number) => {
@@ -409,6 +463,8 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
                 onChange={(e) => {
                   keep();
                   setCompare(e.currentTarget.value);
+                  // The address follows, so the same link leads here again.
+                  onCompare(e.currentTarget.value);
                 }}
               >
                 {tree.compares.map((o) => (
@@ -419,7 +475,7 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
               </select>
             </Field>
           )}
-          {tree && <span class="count">{changed === 1 ? "1 file changed" : `${changed} files changed`}</span>}
+          {tree && !failed && <span class="count">{changed === 1 ? "1 file changed" : `${changed} files changed`}</span>}
           <div class="modes">
             <Button label="Wrap" class={wrap ? "small on" : "small"} aria-pressed={wrap} title="Break long lines instead of scrolling them" onClick={() => setWrap(!wrap)} />
             <Button label="Inline" class={inline ? "small on" : "small"} aria-pressed={inline} title="Show both versions in one column instead of side by side" onClick={() => setInline(!inline)} />
@@ -429,7 +485,23 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
           <Button label="Other session" class="small" title="Choose another session to review" onClick={onOther} />
         </header>
       </Scope>
-      {failed && <p class="review-empty">{failed}</p>}
+      {failed && (
+        <div class="review-empty">
+          <p>{failed}</p>
+          {compare !== "all" && (
+            <Scope>
+              <Button
+                label="Show everything this session changed"
+                class="small"
+                onClick={() => {
+                  setCompare("all");
+                  onCompare("all");
+                }}
+              />
+            </Scope>
+          )}
+        </div>
+      )}
       {/* The editor lives in this box, so it stays in the page while a message stands in for it. */}
       {
         <div class="review-body" hidden={!!failed}>
@@ -444,7 +516,7 @@ function SessionReview({ c, visible, onBack, onOther }: { c: Conversation; visib
                     {good} of {changes.length} approved
                   </span>
                 </h2>
-                <ul class="review-changes">
+                <ul class="review-changes" ref={list}>
                   {changes.map((ch, i) => (
                     <li
                       key={ch.id + i}

@@ -22,7 +22,9 @@ function setup() {
   colors = new Set(names.map((n) => rgba(v(n.slice(2)))?.hex).filter((c) => c !== undefined));
   const read = (names: string[]) => names.map((n) => rgba(v(n))!);
   greys = { paper: read(PAPER), ink: read(INK), any: read([...PAPER, ...INK]) };
-  const series = [0, 1, 2, 3].map((i) => v(`series-${i}`));
+  const series = CHARTS.map(v);
+  const tints = CHARTS.map((n) => v(`${n}-fill`));
+  charts = read(CHARTS).map((color, i) => ({ color, tint: tints[i] }));
   // cycle gives count numbered colours of a theme the colours of the list in turn.
   const cycle = (name: string, from: number, count: number, list: string[]) => Object.fromEntries([...Array(count)].map((_, i) => [`${name}${i + from}`, list[i % list.length]]));
   mermaid.initialize({
@@ -82,10 +84,10 @@ function setup() {
       ...cycle("pie", 1, 12, series),
       ...cycle("venn", 1, 8, series),
       ...cycle("git", 0, 8, series),
-      ...cycle("gitBranchLabel", 0, 8, [v("invert-text"), v("invert-text"), bright, bright]),
+      ...cycle("gitBranchLabel", 0, 8, [v("invert-text")]),
       ...cycle("gitInv", 0, 8, [bg]),
-      ...cycle("cScale", 0, 12, [surface2, strong, line, surface]),
-      ...cycle("cScalePeer", 0, 12, [dim]),
+      ...cycle("cScale", 0, 12, tints),
+      ...cycle("cScalePeer", 0, 12, series),
       ...cycle("cScaleInv", 0, 12, [bright]),
       ...cycle("cScaleLabel", 0, 12, [bright]),
       ...cycle("surface", 0, 5, [surface, surface2]),
@@ -154,12 +156,18 @@ function rgba(color: string) {
   const got = read("#000");
   if (got !== read("#fff")) return;
   const [r, g, b, a = 1] = got.startsWith("#") ? [1, 3, 5].map((i) => parseInt(got.slice(i, i + 2), 16)) : got.match(/[\d.]+/g)!.map(Number);
-  return { hex: `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`, a, light: 0.299 * r + 0.587 * g + 0.114 * b };
+  const [max, min] = [Math.max(r, g, b), Math.min(r, g, b)];
+  const d = max - min || 1;
+  const hue = 60 * (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  return { hex: `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`, r, g, b, a, light: 0.299 * r + 0.587 * g + 0.114 * b, chroma: max - min, hue };
 }
 
-// A foreign colour that fills a shape becomes the app's dark grey of the nearest lightness, so a diagram's own colours
-// keep their weight under the theme's light text, and one that paints text becomes the theme's text colour.
-const PAPER = ["bg", "read-bg", "surface", "surface-2", "line", "line-strong", "series-2", "series-3"];
+// A foreign grey that fills a shape becomes the app's dark grey of the nearest lightness, so a diagram's own colours
+// keep their weight under the theme's light text, and one that paints text becomes the theme's text colour. A foreign
+// colour becomes the chart colour of the nearest hue, as a dark tint where it fills a shape under text.
+const PAPER = ["bg", "read-bg", "surface", "surface-2", "line", "line-strong"];
+const CHARTS = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `chart-${i}`);
+let charts: { color: Color; tint: string }[] = [];
 const INK = ["read-strong"];
 type Role = "paper" | "ink" | "any";
 type Color = NonNullable<ReturnType<typeof rgba>>;
@@ -169,8 +177,13 @@ let greys: Record<Role, Color[]> = { paper: [], ink: [], any: [] };
 function ownColor(color: string, role: Role) {
   const c = rgba(color);
   if (!c || !c.a || colors.has(c.hex)) return color;
+  const alpha = (hex: string) => (c.a < 1 ? `${hex}${Math.round(c.a * 255).toString(16).padStart(2, "0")}` : hex);
+  if (c.chroma >= 60 && role !== "ink") {
+    const near = charts.reduce((a, b) => (Math.min(Math.abs(b.color.hue - c.hue), 360 - Math.abs(b.color.hue - c.hue)) < Math.min(Math.abs(a.color.hue - c.hue), 360 - Math.abs(a.color.hue - c.hue)) ? b : a));
+    return alpha(role === "paper" ? near.tint : near.color.hex);
+  }
   const grey = greys[role].reduce((a, b) => (Math.abs(b.light - c.light) < Math.abs(a.light - c.light) ? b : a)).hex;
-  return c.a < 1 ? `${grey}${Math.round(c.a * 255).toString(16).padStart(2, "0")}` : grey;
+  return alpha(grey);
 }
 
 const COLOR_PROPS = "fill|stroke|color|stop-color|flood-color|lighting-color|background|background-color|border|border-color|outline-color";

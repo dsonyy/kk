@@ -210,7 +210,7 @@ func TestDiagrams(t *testing.T) {
 	}
 }
 
-const diagramGallery = "Every kind.\n\n```mermaid\ngitGraph\n  commit\n  branch feature\n  commit tag: \"v1\"\n  checkout main\n  merge feature\n```\n\n```mermaid\njourney\n  title A day\n  section Morning\n    Read mail: 3: User\n    Review code: 5: User, Agent\n```\n\n```mermaid\nmindmap\n  root((kk))\n    Server\n      Transcripts\n    Web\n      Diagrams\n```\n\n```mermaid\ntimeline\n  title Releases\n  2025 : first version\n  2026 : diagrams : konduktors\n```\n\n```mermaid\nquadrantChart\n  title Effort and value\n  x-axis Low effort --> High effort\n  y-axis Low value --> High value\n  Diagrams: [0.3, 0.8]\n  Inbox: [0.7, 0.2]\n```\n\n```mermaid\nstateDiagram-v2\n  [*] --> idle\n  idle --> working\n  note right of working: the agent types\n```\n\n```mermaid\nsequenceDiagram\n  User->>+kk: send\n  kk->>+Agent: type\n  Note right of Agent: thinks\n  Agent-->>-kk: line\n  kk-->>-User: shown\n```\n\n```mermaid\ngantt\n  title Plan\n  dateFormat YYYY-MM-DD\n  section Build\n  Done part :done, a, 2026-12-01, 3d\n  Hot part :crit, active, b, after a, 3d\n  Later :c, after b, 3d\n```\n\n```mermaid\nxychart-beta\n  title Tokens\n  x-axis [mon, tue, wed]\n  bar [3, 5, 2]\n  line [2, 4, 3]\n```\n\n```mermaid\nflowchart LR\n  A[Own colours] --> B[Still greys]\n  classDef hot fill:#f96,stroke:#00f,color:#0a0\n  class A hot\n  style B fill:pink,stroke:#0c3\n```\n"
+const diagramGallery = "Every kind.\n\n```mermaid\ngitGraph\n  commit\n  branch feature\n  commit tag: \"v1\"\n  checkout main\n  merge feature\n```\n\n```mermaid\njourney\n  title A day\n  section Morning\n    Read mail: 3: User\n    Review code: 5: User, Agent\n```\n\n```mermaid\nmindmap\n  root((kk))\n    Server\n      Transcripts\n    Web\n      Diagrams\n```\n\n```mermaid\ntimeline\n  title Releases\n  2025 : first version\n  2026 : diagrams : konduktors\n```\n\n```mermaid\nquadrantChart\n  title Effort and value\n  x-axis Low effort --> High effort\n  y-axis Low value --> High value\n  Diagrams: [0.3, 0.8]\n  Inbox: [0.7, 0.2]\n```\n\n```mermaid\nstateDiagram-v2\n  [*] --> idle\n  idle --> working\n  note right of working: the agent types\n```\n\n```mermaid\nsequenceDiagram\n  User->>+kk: send\n  kk->>+Agent: type\n  Note right of Agent: thinks\n  Agent-->>-kk: line\n  kk-->>-User: shown\n```\n\n```mermaid\ngantt\n  title Plan\n  dateFormat YYYY-MM-DD\n  section Build\n  Done part :done, a, 2026-12-01, 3d\n  Hot part :crit, active, b, after a, 3d\n  Later :c, after b, 3d\n```\n\n```mermaid\nxychart-beta\n  title Tokens\n  x-axis [mon, tue, wed]\n  bar [3, 5, 2]\n  line [2, 4, 3]\n```\n\n```mermaid\nflowchart LR\n  A[Own colours] --> B[Chart colours]\n  classDef hot fill:#f96,stroke:#00f,color:#0a0\n  class A hot\n  style B fill:pink,stroke:#0c3\n```\n"
 
 // TestDiagramColours draws every kind of diagram and finds no colour that is not one of the app's, Mermaid's defaults
 // and a diagram's own styles alike, and no time axis with a label twice.
@@ -246,6 +246,18 @@ func TestDiagramColours(t *testing.T) {
 		probe.remove();
 		return { foreign: [...foreign], twice };
 	})()`, &report)
+	var fills []string
+	p.eval(`(() => {
+		const root = getComputedStyle(document.documentElement), names = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].flatMap((i) => [[root.getPropertyValue("--chart-" + i + "-fill").trim(), "fill " + i], [root.getPropertyValue("--chart-" + i).trim(), "chart " + i]]));
+		const probe = document.body.appendChild(document.createElement("i")), hex = (c) => { probe.style.color = c; const [r, g, b] = getComputedStyle(probe).color.match(/\d+/g).map(Number); return "#" + [r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("") };
+		const flow = [...`+msg+`.querySelectorAll(".diagram svg")].at(-1);
+		const out = [...flow.querySelectorAll(".node")].map((n) => { const s = getComputedStyle(n.querySelector("rect, path, polygon")); return names[hex(s.fill)] + " / " + names[hex(s.stroke)] });
+		probe.remove();
+		return out;
+	})()`, &fills)
+	if !slices.Equal(fills, []string{"fill 2 / chart 7", "fill 8 / chart 6"}) {
+		t.Fatalf("a diagram's own colours as chart colours: %q", fills)
+	}
 	p.shot("diagrams-gallery")
 	if len(report.Foreign) > 0 || len(report.Twice) > 0 {
 		t.Fatalf("colours that are not the app's:\n%s\ntime axes with a label twice: %q", strings.Join(report.Foreign, "\n"), report.Twice)

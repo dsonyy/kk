@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Conversation } from "./api";
 import { Button, Check } from "./mnemonic";
 
-export type Filter = { dirs: string[]; states: string[]; starred: boolean };
+export type Filter = { states: string[]; starred: boolean };
 
 const yourTurn = (c: Conversation) => !c.closed && c.waiting_for === "user";
 // A konduktor waits for the user whenever it is idle; only an agent stopped mid-task awaits an answer.
@@ -25,7 +25,6 @@ const states: Record<string, (c: Conversation) => boolean> = {
   "konduktor's turn": (c) => !c.closed && c.waiting_for === "conductor",
   "Action required": (c) => !c.closed && !!c.attention,
   Idle: (c) => !c.closed && c.status === "idle",
-  Queued: (c) => !c.closed && c.status === "queued",
   Exited: (c) => !c.closed && c.status === "exited" && !c.sleeping,
   Sleeping: (c) => !c.closed && !!c.sleeping,
   Scheduled: (c) => !!c.schedule,
@@ -34,14 +33,14 @@ const states: Record<string, (c: Conversation) => boolean> = {
 };
 
 export function matches(f: Filter, c: Conversation) {
-  return (!f.dirs.length || f.dirs.includes(c.project)) && (!f.states.length || f.states.some((s) => states[s]?.(c))) && (!f.starred || !!c.starred);
+  return (!f.states.length || f.states.some((s) => states[s]?.(c))) && (!f.starred || !!c.starred);
 }
 
 export function useFilter(): [Filter, (f: Filter) => void] {
   const [filter, setFilter] = useState<Filter>(() => {
-    const f: Filter = { dirs: [], states: [], starred: false, ...JSON.parse(localStorage.getItem("kk.filter") || "{}") };
+    const f: Filter = { states: [], starred: false, ...JSON.parse(localStorage.getItem("kk.filter") || "{}") };
     const renamed: Record<string, string> = { "Conductor's turn": "konduktor's turn", "Closed < 48h": "Closed < 7d" };
-    return { ...f, states: f.states.map((s) => renamed[s] ?? s) };
+    return { states: f.states.map((s) => renamed[s] ?? s), starred: f.starred };
   });
   return [
     filter,
@@ -66,6 +65,18 @@ export const groupTime = (list: Conversation[]) => Math.max(...list.map(inProgre
 // The default order of groups: those with a session in progress first, then the finished ones, each the most recent first.
 export const byActivity = (a: Conversation[], b: Conversation[]) => Number(inProgress(b)) - Number(inProgress(a)) || groupTime(b) - groupTime(a);
 
+// The sidebar: action required the longest waiting first, then starred the oldest first, then the rest the last active
+// first, then closed the last closed first.
+const tier = (c: Conversation) => (c.closed ? 3 : c.attention ? 0 : c.starred ? 1 : 2);
+export function bySidebar(a: Conversation, b: Conversation) {
+  const t = tier(a);
+  if (t !== tier(b)) return t - tier(b);
+  if (t === 0) return lastActive(a) - lastActive(b);
+  if (t === 1) return time(a.created) - time(b.created);
+  if (t === 2) return lastActive(b) - lastActive(a);
+  return finished(b) - finished(a);
+}
+
 const collator = new Intl.Collator("en", { sensitivity: "base", numeric: true });
 export const byName = (a: string, b: string) => collator.compare(a, b);
 
@@ -76,9 +87,9 @@ export function shortName(project: string, all: string[]) {
   return all.filter((p) => p.endsWith(`/${last}`)).length > 1 ? parts.slice(-2).join("/") : last;
 }
 
-type MenuProps = { label: string; options: [string, string][]; selected: string[]; mono?: boolean; onChange: (selected: string[]) => void };
+type MenuProps = { label: string; options: [string, string][]; selected: string[]; onChange: (selected: string[]) => void };
 
-function Menu({ label, options, selected, mono, onChange }: MenuProps) {
+function Menu({ label, options, selected, onChange }: MenuProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -99,9 +110,9 @@ function Menu({ label, options, selected, mono, onChange }: MenuProps) {
     <div class="menu" ref={ref}>
       <Button label={text} class={selected.length ? "small on" : "small"} aria-expanded={open} onClick={() => setOpen(!open)} />
       {open && (
-        <div class={mono ? "menu-list mono" : "menu-list"}>
+        <div class="menu-list">
           {options.map(([value, text]) => (
-            <div key={value} title={mono ? value : undefined}>
+            <div key={value}>
               <Check label={text} checked={selected.includes(value)} onChange={(e) => toggle(value, e.currentTarget.checked)} />
             </div>
           ))}
@@ -111,15 +122,12 @@ function Menu({ label, options, selected, mono, onChange }: MenuProps) {
   );
 }
 
-// dirs shows the directory menu, which only All needs.
-type FiltersProps = { sessions: Conversation[]; shown: number; filter: Filter; dirs: boolean; onChange: (f: Filter) => void };
+type FiltersProps = { sessions: Conversation[]; shown: number; filter: Filter; onChange: (f: Filter) => void };
 
-export function Filters({ sessions, shown, filter, dirs, onChange }: FiltersProps) {
-  const projects = [...new Set([...sessions.map((c) => c.project), ...filter.dirs])].sort();
-  const active = filter.dirs.length + filter.states.length > 0 || filter.starred;
+export function Filters({ sessions, shown, filter, onChange }: FiltersProps) {
+  const active = filter.states.length > 0 || filter.starred;
   return (
     <div class="filters">
-      {dirs && <Menu label="Directory" mono options={projects.map((p) => [p, shortName(p, projects)])} selected={filter.dirs} onChange={(d) => onChange({ ...filter, dirs: d })} />}
       <Menu label="State" options={Object.keys(states).map((s) => [s, s])} selected={filter.states} onChange={(s) => onChange({ ...filter, states: s })} />
       <Button
         label="Starred"
@@ -129,7 +137,7 @@ export function Filters({ sessions, shown, filter, dirs, onChange }: FiltersProp
         title="Show only starred sessions"
         onClick={() => onChange({ ...filter, starred: !filter.starred })}
       />
-      {active && <Button label="Clear" class="small" title="Show all sessions" onClick={() => onChange({ dirs: [], states: [], starred: false })} />}
+      {active && <Button label="Clear" class="small" title="Show all sessions" onClick={() => onChange({ states: [], starred: false })} />}
       {active && (
         <span class="muted">
           {shown} of {sessions.length}
