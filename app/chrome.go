@@ -9,12 +9,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
+	"go.yaml.in/yaml/v3"
 )
 
 // cdp is a connection to Chrome over the DevTools protocol. Answers go back to the caller; events queue up for one
@@ -172,6 +174,22 @@ func attachChrome(dir string) (*cdp, error) {
 	return dialCDP("ws://127.0.0.1:" + port + path)
 }
 
+// chromeFlags are the flags kk starts Chrome with. Every tab is a window of its own, and Chrome stops drawing a window
+// it takes for covered by another, so that is switched off, with the slowing down of pages in the background.
+var chromeFlags = []string{"--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
+	"--disable-blink-features=AutomationControlled", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+	"--disable-background-timer-throttling"}
+
+func chromeFlagsPath(dir string) string { return dir + ".yaml" }
+
+// staleChrome says whether the Chrome on the profile in dir was started with other flags than kk uses now.
+func staleChrome(dir string) bool {
+	var saved []string
+	data, _ := os.ReadFile(chromeFlagsPath(dir))
+	yaml.Unmarshal(data, &saved)
+	return !slices.Equal(saved, chromeFlags)
+}
+
 // launchChrome starts a headless Chrome on the profile in dir, in a session of its own so that it outlives kk: kk
 // restarts on every redeploy and connects to the same Chrome again.
 func launchChrome(dir string, width, height int) error {
@@ -183,15 +201,15 @@ func launchChrome(dir string, width, height int) error {
 		return err
 	}
 	os.Remove(filepath.Join(dir, "DevToolsActivePort"))
-	args := []string{"--headless=new", "--user-data-dir=" + dir, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
-		"--disable-blink-features=AutomationControlled", fmt.Sprintf("--window-size=%d,%d", width, height)}
+	args := append(slices.Clone(chromeFlags), "--user-data-dir="+dir, fmt.Sprintf("--window-size=%d,%d", width, height))
 	cmd := exec.Command(path, append(args, strings.Fields(os.Getenv("KK_CHROME_FLAGS"))...)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	go cmd.Wait()
-	return nil
+	data, _ := yaml.Marshal(chromeFlags)
+	return os.WriteFile(chromeFlagsPath(dir), data, 0o600)
 }
 
 // identity is how a page of kk's Chrome names itself to sites: as the same Chrome without "Headless", which some

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -94,6 +95,19 @@ func (b *Browser) connect(launch bool) (*cdp, error) {
 	}
 	dir := filepath.Join(b.s.store.dir, "chrome")
 	c, err := attachChrome(dir)
+	// A Chrome started by an older kk with other flags is replaced, at the cost of its open tabs.
+	if err == nil && staleChrome(dir) {
+		ctx, cancel := cdpContext()
+		c.call(ctx, "", "Browser.close", nil, nil)
+		cancel()
+		select {
+		case <-c.gone:
+		case <-time.After(10 * time.Second):
+		}
+		log.Print("browser restarted for new flags")
+		err, launch = errors.New("restarting"), true
+		time.Sleep(time.Second)
+	}
 	if err != nil {
 		if !launch {
 			return nil, nil
