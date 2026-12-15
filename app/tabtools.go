@@ -247,7 +247,22 @@ func (b *Browser) tool(ctx context.Context, tab *Tab, name string, raw json.RawM
 		var shot struct {
 			Data string `json:"data"`
 		}
-		if err := c.call(ctx, session, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80, "captureBeyondViewport": a.Full}, &shot); err != nil {
+		// The page draws at pageScale; the agent gets one pixel per CSS pixel, which is what its x and y count in.
+		width, height := b.size()
+		size := []float64{float64(width), float64(height)}
+		if a.Full {
+			if err := evaluate(ctx, c, session, `[document.documentElement.scrollWidth, document.documentElement.scrollHeight]`, &size); err != nil || len(size) != 2 {
+				return nil, errors.New("could not measure the page")
+			}
+		}
+		clip := map[string]any{"x": 0, "y": 0, "width": size[0], "height": min(size[1], 12000), "scale": 1.0 / pageScale}
+		if !a.Full {
+			var at []float64
+			if evaluate(ctx, c, session, `[scrollX, scrollY]`, &at) == nil && len(at) == 2 {
+				clip["x"], clip["y"] = at[0], at[1]
+			}
+		}
+		if err := c.call(ctx, session, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80, "captureBeyondViewport": true, "clip": clip}, &shot); err != nil {
 			return nil, err
 		}
 		return []toolContent{{Type: "image", Data: shot.Data, MimeType: "image/jpeg"}}, nil

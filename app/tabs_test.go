@@ -35,7 +35,7 @@ func browserEnv(t *testing.T) (*env, string) {
 	if chromePath() == "" {
 		t.Skip("needs Chrome")
 	}
-	e := newEnv(t, "KK_CHROME_FLAGS=--use-mock-keychain --password-store=basic")
+	e := newEnv(t, "KK_CHROME_FLAGS=--use-mock-keychain --password-store=basic "+os.Getenv("KK_TEST_CHROME_FLAGS"))
 	t.Cleanup(func() {
 		if c, err := attachChrome(filepath.Join(e.home, "chrome")); err == nil {
 			ctx, cancel := cdpContext()
@@ -334,7 +334,7 @@ func TestBrowserInChat(t *testing.T) {
 	p := e.openPage(1100, 900, `localStorage.setItem("kk.conductor", "hidden")`)
 	p.openSession(id)
 	p.click(`[...document.querySelectorAll(".panels button")].find((b) => b.textContent.trim() === "Browser")`)
-	p.until(`document.querySelector(".browser-stage canvas")?.width === 1440 && document.querySelector(".browser-bar input").value.startsWith("http://127.0.0.1")`)
+	p.until(`document.querySelector(".browser-stage canvas")?.width > 300 && document.querySelector(".browser-stage canvas").style.width === "1440px" && document.querySelector(".browser-bar input").value.startsWith("http://127.0.0.1")`)
 	p.until(`document.querySelector(".conversation .prompt textarea")`)
 	fit := p.canvas()
 	if fit.Width > fit.StageWidth+0.5 || fit.Height > fit.StageHeight+0.5 || !close2(fit.Width/fit.Height*900, 1440) || !close2(fit.Width, fit.StageWidth) {
@@ -428,7 +428,7 @@ func TestBrowserTab(t *testing.T) {
 	e.mcp(id).tool("browser_navigate", map[string]any{"url": site})
 	tiles := `[...document.querySelectorAll(".browser-tabs .tile")].map((t) => t.innerText.replace(/\s+/g, " ").trim()).join("|")`
 	p.until(tiles + ` === "Shopping session Shop"`)
-	p.until(`document.querySelector(".browser-stage canvas")?.width === 1440`)
+	p.until(`document.querySelector(".browser-stage canvas")?.width > 300 && document.querySelector(".browser-stage canvas").style.width === "1440px"`)
 	p.click(`[...document.querySelectorAll(".browser-view .sidebar button")].find((b) => b.textContent.trim() === "New tab")`)
 	p.until(tiles + `.startsWith("Shopping session Shop|Your tab")`)
 	p.until(`document.querySelector(".browser-tabs .tile.on")?.innerText.includes("Your tab")`)
