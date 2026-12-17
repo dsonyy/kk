@@ -4,8 +4,8 @@ import { Button, Scope } from "./mnemonic";
 
 export type BrowserTab = { id: string; url: string; title: string };
 
-// The tab the Browser view shows is remembered, and whoever opens the view on a tab sets it first.
-export const CHOSEN_TAB = "kk.browser.tab";
+// The tab the Browser view shows is remembered.
+const CHOSEN_TAB = "kk.browser.tab";
 
 type PageState = { url: string; title: string; width: number; height: number; dialog: { type: string; message: string } | null };
 // A view shows the page at a scale and an offset inside its stage. Without a scale of its own it fits the stage.
@@ -68,7 +68,7 @@ function watchTab(id: string, on: { canvas: { current: HTMLCanvasElement | null 
 }
 
 // BrowserPreview is a small live picture of a session's tab, to see what the agent's browser shows without opening
-// it. The page gets no input from it; a click opens the tab in the Browser view.
+// it. The page gets no input from it; a click opens the tab over the screen.
 export function BrowserPreview({ id, onOpen }: { id: string; onOpen?: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const box = useRef<HTMLButtonElement>(null);
@@ -82,7 +82,7 @@ export function BrowserPreview({ id, onOpen }: { id: string; onOpen?: () => void
       class="browser-preview"
       ref={box}
       aria-label="Open the browser"
-      title={`Open this session's tab in the Browser view${state ? `: ${state.title || state.url}` : ""}`}
+      title={`Open this session's tab over this screen${state ? `: ${state.title || state.url}` : ""}`}
       style={state ? { aspectRatio: `${state.width} / ${state.height}` } : undefined}
       onClick={onOpen}
     >
@@ -93,7 +93,8 @@ export function BrowserPreview({ id, onOpen }: { id: string; onOpen?: () => void
 
 // BrowserPage shows one tab of kk's browser, live, and passes the mouse and the keyboard on to it. The page keeps the
 // size from the settings whatever the size of the view; the view scales it, and the user zooms and moves it inside.
-export function BrowserPage({ id }: { id: string }) {
+// With onClose the bar starts with a button that closes the view.
+export function BrowserPage({ id, onClose }: { id: string; onClose?: () => void }) {
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
@@ -256,6 +257,11 @@ export function BrowserPage({ id }: { id: string }) {
     <div class="browser-page" data-scope="browser">
       <Scope>
         <form class="browser-bar" onSubmit={go}>
+          {onClose && (
+            <button type="button" class="icon-button" aria-label="Close the browser" title="Close the browser" onClick={onClose}>
+              <i class="icon icon-close" />
+            </button>
+          )}
           <Button label="Back" class="small" onClick={() => send({ t: "back" })} />
           <Button label="Forward" class="small" onClick={() => send({ t: "forward" })} />
           <Button label="Reload" class="small" onClick={() => send({ t: "reload" })} />

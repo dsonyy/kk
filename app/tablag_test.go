@@ -150,7 +150,7 @@ func TestBrowserAddressBarOfNewTab(t *testing.T) {
 }
 
 // A session that has a tab shows a small live picture of it at the bottom of the head of its chat. A click on it opens
-// the tab in the Browser view.
+// the tab over the screen, and the X in its corner closes it again.
 func TestBrowserPreviewInChatHead(t *testing.T) {
 	e, site := browserEnv(t)
 	with := e.mustKK("new", "claude", "-C", e.work, "hello")
@@ -191,11 +191,21 @@ func TestBrowserPreviewInChatHead(t *testing.T) {
 			t.Fatal("the preview did not follow the page")
 		}
 	}
-	// A click opens the Browser view on this session's tab.
+	// A click opens this session's tab over the screen, which keeps its tab and its panels underneath.
 	p.tap(fmt.Sprintf(`document.querySelector("#panel-%s .browser-preview")`, with))
-	p.until(`document.querySelector(".views .tab.on")?.textContent === "Browser" && document.querySelector(".browser-tabs .tile.on")?.innerText.includes("Shopping session")`)
-	p.until(`document.querySelector(".browser-view .browser-bar input").value.startsWith("http://127.0.0.1") && !document.querySelector(".browser-view .browser-bar input").value.endsWith("/second")`)
+	p.until(`document.querySelector(".browser-over .browser-bar input")?.value.startsWith("http://127.0.0.1") && !document.querySelector(".browser-over .browser-bar input").value.endsWith("/second")`)
+	var over struct {
+		Tab                                            string
+		Left, Top, Width, BodyLeft, BodyTop, BodyWidth float64
+	}
+	p.eval(`(() => { const x = document.querySelector(".browser-over [aria-label='Close the browser']").getBoundingClientRect(), o = document.querySelector(".browser-over").getBoundingClientRect(), b = document.querySelector(".view-body").getBoundingClientRect();
+		return { tab: document.querySelector(".views .tab.on").textContent, left: x.left - o.left, top: x.top - o.top, width: o.width, bodyLeft: o.left - b.left, bodyTop: o.top - b.top, bodyWidth: b.width } })()`, &over)
+	if over.Tab != "Agents" || over.Left > 20 || over.Top > 20 || over.BodyLeft != 0 || over.BodyTop != 0 || over.Width != over.BodyWidth {
+		t.Fatalf("the browser over the screen: %+v", over)
+	}
 	p.shot("browser-preview-opened")
+	p.tap(`document.querySelector(".browser-over [aria-label='Close the browser']")`)
+	p.until(fmt.Sprintf(`!document.querySelector(".browser-over") && document.querySelector("#panel-%s .browser-preview canvas") && document.querySelector(".views .tab.on").textContent === "Agents"`, with))
 }
 
 // pixels sums up a canvas, to tell whether its picture changed.
