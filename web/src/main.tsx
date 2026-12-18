@@ -308,8 +308,10 @@ function App() {
     } catch (e) {
       // A session out of sight keeps what it showed: the refresh is tried again when it is shown.
       if (!isOpen(id)) return;
-      // A failed load, such as during a server restart, leaves a pinned panel that has something to show.
-      if (!(placeRef.current.panels.find((p) => p.id === id)?.pinned && loaded.current.has(id))) hide(id);
+      // A failed load leaves a panel that has something to show when it is pinned, or when kk could not be reached at all,
+      // as during its restart.
+      const unreachable = e instanceof TypeError;
+      if (!(loaded.current.has(id) && (unreachable || placeRef.current.panels.find((p) => p.id === id)?.pinned))) hide(id);
       flash((e as Error).message);
     }
   }, []);
@@ -416,9 +418,10 @@ function App() {
     localStorage.setItem("kk.tabs", JSON.stringify(tabDirs));
     setKept(tabDirs);
   }, [konduktors, tabDirs.join("\n")]);
-  // A view always shows a directory once there is one.
+  // A view always shows a directory once there is one. The directory has to be still missing: an old hash may have just
+  // been given its own in this same update.
   useEffect(() => {
-    if (isView(tab) && !dir && konduktors && tabDirs.length) pick(tabDirs[0]);
+    if (isView(tab) && !dir && !placeRef.current.dir && konduktors && tabDirs.length) pick(tabDirs[0]);
   }, [tab, dir, konduktors, tabDirs.join("\n")]);
   const hiddenLive = live.filter((d) => d !== dir && hidden.includes(d)).sort((a, b) => byName(label(a), label(b)));
   const finished = projects.filter((p) => !live.includes(p)).sort((a, b) => byActivity(inDir(a), inDir(b)));
@@ -654,21 +657,6 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {/* The review lies over the agents and stays in the page once it was opened, so coming back to it, also from another
-                directory, finds it as it was left. Each directory keeps its own. */}
-            {reviewDirs.current.map((d) => (
-              <ReviewWindow key={d} open={tab === "Review" && d === dir} onClose={() => placeRef.current.tab === "Review" && placeRef.current.dir === d && go({ tab: under.current })}>
-                <Review
-                  all={sessions}
-                  sessions={inDir(d)}
-                  shown={tab === "Review" && d === dir}
-                  at={d === dir ? place.review : (reviews.current[d] ?? "")}
-                  chat={d === dir ? reviewChat : null}
-                  onPick={(at) => go({ review: at })}
-                  onBack={(id) => show(id)}
-                />
-              </ReviewWindow>
-            ))}
             <aside class="sidebar" data-scope="sidebar" hidden={beneath !== "Agents" && beneath !== "Queue"}>
               <Scope>
                 <div class="sidebar-head">
@@ -765,6 +753,21 @@ function App() {
             />
           )}
         </CoordinatorPanel>
+        {/* The review lies over everything below the top bar and stays in the page once it was opened, so coming back to it,
+            also from another directory, finds it as it was left. Each directory keeps its own. */}
+        {reviewDirs.current.map((d) => (
+          <ReviewWindow key={d} open={tab === "Review" && d === dir} onClose={() => placeRef.current.tab === "Review" && placeRef.current.dir === d && go({ tab: under.current })}>
+            <Review
+              all={sessions}
+              sessions={inDir(d)}
+              shown={tab === "Review" && d === dir}
+              at={d === dir ? place.review : (reviews.current[d] ?? "")}
+              chat={d === dir ? reviewChat : null}
+              onPick={(at) => go({ review: at })}
+              onBack={(id) => show(id)}
+            />
+          </ReviewWindow>
+        ))}
       </div>
       {creating && (
         <NewSession
@@ -1562,7 +1565,7 @@ function Title({ c }: { c: Conversation }) {
         ref={input}
         aria-label="Title"
         placeholder="Untitled"
-        value={current}
+        defaultValue={current}
         onBlur={(e) => save(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key !== "Enter" && e.key !== "Escape") return;
@@ -2027,23 +2030,33 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
   );
 }
 
-// ReviewWindow opens the review over the whole page like an opened diagram, and keeps it in the page while closed.
+// ReviewWindow opens the review like an opened diagram over everything below the top bar, and keeps it in the page while
+// closed. It is not modal: the directory tabs above it stay in reach, and the page under it is not made inert, which
+// would style the whole page again on every opening.
 function ReviewWindow({ open, onClose, children }: { open: boolean; onClose: () => void; children: preact.ComponentChildren }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
   useLayoutEffect(() => {
     const d = dialog.current!;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) d.show();
     if (!open && d.open) d.close();
+    if (!open) return;
+    // Esc outside a field closes the review, wherever the focus is, unless an opened diagram or another window takes it.
+    const onKey = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement;
+      if (e.key !== "Escape" || e.defaultPrevented || at.closest?.("input, textarea, select, [contenteditable], dialog:modal")) return;
+      e.preventDefault();
+      close.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [open]);
   return (
     <dialog
       ref={dialog}
       class="overlay viewer review-window"
       aria-label="Review"
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
       onClose={(e) => !e.currentTarget.open && onClose()}
       onClick={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => {

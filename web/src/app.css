@@ -194,7 +194,7 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .views .tab.on { background: var(--bg); color: var(--text-strong); border-bottom-color: var(--bg); }
 .views .where { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; padding: 0 var(--gap); border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: 12px; }
 
-.workspace { flex: 1; min-height: 0; display: flex; }
+.workspace { position: relative; flex: 1; min-height: 0; display: flex; }
 
 .sidebar { position: relative; flex: none; width: 300px; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--surface); }
 .sidebar-head { flex: none; padding: var(--gap); }
@@ -860,6 +860,7 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .review-pick a:hover { border-color: var(--line-strong); color: var(--text-strong); position: relative; }
 .review-pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-pick .mono { font-size: 12px; color: var(--text-dim); }
+.review-window { position: absolute; z-index: 6; }
 .review-window > main { flex: 1; min-height: 0; align-self: stretch; border: 1px solid var(--line); background: var(--bg); }
 .view-keep { flex: 1; min-width: 0; display: flex; }
 .review-label { flex: none; display: flex; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 8px 2px; font-size: 11px; font-weight: 400; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em; }
