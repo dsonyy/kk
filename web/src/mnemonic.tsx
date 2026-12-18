@@ -85,7 +85,7 @@ document.addEventListener("keydown", (e) => {
   const typing = target.closest?.("input, textarea, select, [contenteditable]");
   if (typing && !e.altKey) return;
   const key = letter.toLowerCase();
-  const root = document.querySelector(".overlay") ?? document;
+  const root = document.querySelector(".overlay:not(dialog:not([open]))") ?? document;
   const candidates = [...root.querySelectorAll<HTMLElement>(`[data-key="${key}"]`)].filter(
     (el) => el.getClientRects().length > 0 && !(el as HTMLButtonElement).disabled,
   );

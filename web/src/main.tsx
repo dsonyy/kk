@@ -573,13 +573,13 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {/* The review stays in the page once it was opened, so coming back to it finds it as it was left. */}
+            {/* The review lies over the agents and stays in the page once it was opened, so coming back to it finds it as it was left. */}
             {(reviewed.current ||= tab === "Review") && (
-              <div class="review-keep" hidden={tab !== "Review"}>
+              <ReviewWindow open={tab === "Review"} onClose={() => placeRef.current.tab === "Review" && go({ tab: "Agents" })}>
                 <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
-              </div>
+              </ReviewWindow>
             )}
-            <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents"}>
+            <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents" && tab !== "Review"}>
               <Scope>
                 <div class="sidebar-head">
                   <Button label="New session" icon="plus" class="primary" onClick={() => setCreating(true)} />
@@ -596,7 +596,7 @@ function App() {
               <Glenz page={`${tab} ${dir} ${konduktor} ${sessions.length} ${open.filter((id) => details[id]).join()}`} />
               <Load />
             </aside>
-            <div class="panels" hidden={tab !== "Agents"}>
+            <div class="panels" hidden={tab !== "Agents" && tab !== "Review"}>
               {open.length === 0 && <main class="conversation placeholder">Pick a session on the left or start a new one.</main>}
               {panels.map(({ id, pinned }) =>
                 details[id] ? (
@@ -1895,6 +1895,39 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
         </form>
       </Scope>
     </div>
+  );
+}
+
+// ReviewWindow opens the review over the whole page like an opened diagram, and keeps it in the page while closed.
+function ReviewWindow({ open, onClose, children }: { open: boolean; onClose: () => void; children: preact.ComponentChildren }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const d = dialog.current!;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={dialog}
+      class="overlay viewer review-window"
+      aria-label="Review"
+      onClose={onClose}
+      onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+      onKeyDown={(e) => {
+        // Esc in a field leaves the field, as everywhere else, and the next one closes the review.
+        const at = e.target as HTMLElement;
+        if (e.key !== "Escape" || e.defaultPrevented || !at.closest("input, textarea, select, [contenteditable]")) return;
+        e.preventDefault();
+        at.blur();
+      }}
+    >
+      <Scope>
+        <div class="viewer-bar">
+          <Button label="Close" icon="close" autofocus onClick={() => dialog.current!.close()} />
+        </div>
+      </Scope>
+      {children}
+    </dialog>
   );
 }
 

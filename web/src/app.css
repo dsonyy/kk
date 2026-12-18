@@ -845,8 +845,7 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .review-pick a:hover { border-color: var(--line-strong); color: var(--text-strong); position: relative; }
 .review-pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .review-pick .mono { font-size: 12px; color: var(--text-dim); }
-.review-keep { flex: 1; min-width: 0; display: flex; }
-.review-keep[hidden] { display: none; }
+.review-window > main { flex: 1; min-height: 0; align-self: stretch; border: 1px solid var(--line); background: var(--bg); }
 .review-label { flex: none; display: flex; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 8px 2px; font-size: 11px; font-weight: 400; color: var(--text-dim); text-transform: uppercase; letter-spacing: .04em; }
 .review-label span { text-transform: none; letter-spacing: 0; }
 .review-label b { font-weight: 400; letter-spacing: 0; }
