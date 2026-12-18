@@ -81,7 +81,9 @@ type Server struct {
 	prSeen map[string]bool
 	// prHeads holds the last commit of the pull requests whose branch is gone, by repository and link, as fetched.
 	prHeads map[string]prHeadTry
-	reviews *reviews
+	// reviewCache holds the review of each pull request by conversation and comparison, read ahead.
+	reviewCache map[string]reviewed
+	reviews     *reviews
 	// reviewPending holds, per review agent, the messages that wait until it takes them.
 	reviewPending map[string][]string
 	// reviewSeen holds, per review agent, the state of its session's files when it got its last message.
