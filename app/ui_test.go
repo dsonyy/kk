@@ -1275,8 +1275,8 @@ func TestResumeEarlierSessionFromItsTile(t *testing.T) {
 	resumed(typed)
 }
 
-// A page that outlives a restart of the server loads again when the server brings a new build, but not while it holds
-// unsent text or a field is being edited, and only once for a build.
+// A page that outlives a restart of the server loads again when the server brings a new build, with its drafts, but not while
+// a field is being edited, and only once for a build.
 func TestPageReloadsOnNewBuild(t *testing.T) {
 	e := newEnv(t)
 	id := e.mustKK("new", "claude", "-C", e.work, "hello")
@@ -1310,21 +1310,15 @@ func TestPageReloadsOnNewBuild(t *testing.T) {
 	}
 
 	p.eval(oldBuild, nil)
+	p.eval(`document.querySelector(".panels textarea").focus()`, nil)
 	setText("unsent")
 	restart()
-	var text string
-	if p.eval(`document.querySelector(".panels textarea").value`, &text); !loaded() || text != "unsent" {
-		t.Fatalf("the page with unsent text after a new build: loaded %v, text %q", loaded(), text)
-	}
-
-	p.eval(`document.querySelector(".panels textarea").focus()`, nil)
-	setText("")
 	time.Sleep(300 * time.Millisecond)
 	if !loaded() {
 		t.Fatal("the page loaded again while a field was being edited")
 	}
 	p.eval(`document.querySelector(".panels textarea").blur()`, nil)
-	p.until(`window.loaded === undefined && document.querySelector(".tile")`)
+	p.until(`window.loaded === undefined && document.querySelector(".panels textarea")?.value === "unsent"`)
 
 	p.eval(`window.loaded = 1`, nil)
 	p.eval(oldBuild, nil)
@@ -1332,6 +1326,82 @@ func TestPageReloadsOnNewBuild(t *testing.T) {
 	if !loaded() {
 		t.Fatal("the page loaded again for a build it already loaded")
 	}
+}
+
+// What is written into a field and not sent is there again after its chat was closed, the page loaded again and kk
+// restarted, with its files, until it is sent.
+func TestDraftsSurvive(t *testing.T) {
+	e := newEnv(t)
+	a := e.mustKK("new", "claude", "-C", e.work, "first")
+	b := e.mustKK("new", "claude", "-C", e.work, "second")
+	e.waitFor("first answer", a, turnEnded)
+	e.waitFor("second answer", b, turnEnded)
+	p := e.openPage(1600, 900)
+	box := fmt.Sprintf(`document.querySelector("#panel-%s .composer textarea")`, a)
+	write := func(el, text string) {
+		t.Helper()
+		p.until(el)
+		p.eval(fmt.Sprintf(`(() => { const a = %s; a.value = %q; a.dispatchEvent(new Event("input", { bubbles: true })) })()`, el, text), nil)
+	}
+	saved := func(text string) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			data, _ := os.ReadFile(filepath.Join(e.home, "drafts.yaml"))
+			if strings.Contains(string(data), text) {
+				return
+			}
+		}
+		t.Fatalf("the draft %q was not saved", text)
+	}
+	reload := func() {
+		t.Helper()
+		p.eval(`window.loaded = 1`, nil)
+		p.call("Page.reload", nil)
+		p.until(`window.loaded === undefined && document.querySelector(".tile")`)
+	}
+
+	p.openSession(a)
+	write(box, "half a thought")
+	p.eval(fmt.Sprintf(`document.querySelector("#panel-%s").dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: (() => { const d = new DataTransfer(); d.items.add(new File(["notes"], "notes.txt")); return d })() }))`, a), nil)
+	p.openSession(b)
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .composer textarea") && !%s`, b, box))
+	p.openSession(a)
+	p.until(box + `?.value === "half a thought"`)
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .attachments a")?.title === "notes.txt"`, a))
+	saved("notes.txt")
+
+	reload()
+	p.until(box + `?.value === "half a thought"`)
+	e.stop()
+	e.start()
+	reload()
+	p.until(box + `?.value === "half a thought"`)
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .attachments a")?.title === "notes.txt"`, a))
+
+	p.click(fmt.Sprintf(`document.querySelector("#panel-%s .composer button.primary")`, a))
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		data, _ := os.ReadFile(filepath.Join(e.home, "drafts.yaml"))
+		if !strings.Contains(string(data), "half a thought") && strings.Contains(e.mustKK("show", a), "half a thought") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the draft was not sent, or is still kept: %s", data)
+		}
+	}
+	reload()
+	p.until(box + `?.value === ""`)
+
+	prompt := `document.querySelector(".new-session textarea")`
+	p.click(`document.querySelector(".sidebar-head > button")`)
+	write(prompt, "a new task")
+	p.eval(`document.querySelector(".overlay").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))`, nil)
+	p.until(`!` + prompt)
+	p.click(`document.querySelector(".sidebar-head > button")`)
+	p.until(prompt + `?.value === "a new task"`)
+	saved("a new task")
+	reload()
+	p.click(`document.querySelector(".sidebar-head > button")`)
+	p.until(prompt + `?.value === "a new task"`)
 }
 
 func TestStarredSessions(t *testing.T) {

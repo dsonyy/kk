@@ -217,6 +217,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/conversations/{id}/pasted/{uuid}/{block}", s.handlePasted)
 	api("GET /api/browser-settings", func(*http.Request) (any, error) { return s.browserSettings(), nil })
 	api("PUT /api/browser-settings", s.handleSaveBrowserSettings)
+	api("PUT /api/drafts", s.handleSaveDraft)
 	api("GET /api/settings", s.handleSettings)
 	api("PUT /api/settings", s.handleSaveSettings)
 	mux.HandleFunc("GET /api/events", s.handleEvents)
@@ -242,6 +243,8 @@ func (s *Server) routes() *http.ServeMux {
 				data, _ := json.Marshal(st)
 				page = bytes.Replace(page, []byte("</head>"), []byte(`<script type="application/json" id="kk-browser">`+string(data)+`</script></head>`), 1)
 			}
+			drafts, _ := json.Marshal(s.drafts())
+			page = bytes.Replace(page, []byte("</head>"), []byte(`<script type="application/json" id="kk-drafts">`+string(drafts)+`</script></head>`), 1)
 			w.Write(page)
 			return
 		}
@@ -260,10 +263,10 @@ var indexPage, clientBuild = func() ([]byte, string) {
 }()
 
 // logged reports whether a successful request is an action for the log: reads, hooks and client errors log what happens
-// on their own, the browser sends its settings on every change, and the claims on notifications are logged as the
+// on their own, the browser sends its settings and the drafts on every change, and the claims on notifications are logged as the
 // notification.
 func logged(r *http.Request) bool {
-	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/browser-settings" && !strings.HasSuffix(r.URL.Path, "/tool") && !strings.HasPrefix(r.URL.Path, "/api/notifications/")
+	return r.Method != http.MethodGet && !strings.HasPrefix(r.URL.Path, "/api/hook/") && r.URL.Path != "/api/logs" && r.URL.Path != "/api/browser-settings" && r.URL.Path != "/api/drafts" && !strings.HasSuffix(r.URL.Path, "/tool") && !strings.HasPrefix(r.URL.Path, "/api/notifications/")
 }
 
 // who names who made a request for the log.
