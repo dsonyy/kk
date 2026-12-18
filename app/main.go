@@ -118,6 +118,7 @@ func serve() error {
 		reviews: newReviews(store.dir), reviewPending: map[string][]string{}, reviewSeen: map[string]snapshot{}, prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{}, prHeads: map[string]prHeadTry{}, reviewCache: map[string]reviewed{},
 	}
 	s.browser = &Browser{s: s, tabs: map[string]*Tab{}}
+	go retireChrome(s.store.dir)
 	// A Chrome left by the kk before this one is found now, so its tabs and a spare page are there when first asked for.
 	go func() {
 		s.browser.starting.Lock()
