@@ -205,7 +205,9 @@ function App() {
   const [details, setDetails] = useState<Record<string, Conversation>>({});
   const [creating, setCreating] = useState(false);
   const [widths, setWidths] = useState(columnWidths);
-  const reviewed = useRef(false);
+  // The directories whose review was opened; each keeps its own in the page.
+  const reviewDirs = useRef<string[]>([]);
+  if (tab === "Review" && !reviewDirs.current.includes(dir)) reviewDirs.current.push(dir);
   const opened = useRef<Partial<Record<Tab, boolean>>>({});
   const reviews = useRef<Record<string, string>>({});
   const loaded = useRef(new Set<string>());
@@ -595,12 +597,19 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {/* The review stays in the page once it was opened, so coming back to it finds it as it was left. */}
-            {(reviewed.current ||= tab === "Review") && (
-              <div class="review-keep" hidden={tab !== "Review"}>
-                <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
+            {/* The review stays in the page once it was opened, so coming back to it, also from another directory, finds it as it was left. */}
+            {reviewDirs.current.map((d) => (
+              <div key={d} class="review-keep" hidden={tab !== "Review" || d !== dir}>
+                <Review
+                  all={sessions}
+                  sessions={inDir(d)}
+                  shown={tab === "Review" && d === dir}
+                  at={d === dir ? place.review : (reviews.current[d] ?? "")}
+                  onPick={(at) => go({ review: at })}
+                  onBack={(id) => show(id)}
+                />
               </div>
-            )}
+            ))}
             <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents"}>
               <Scope>
                 <div class="sidebar-head">
