@@ -603,10 +603,11 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .diagrams .thumb { display: block; width: 100%; aspect-ratio: 16 / 10; padding: 8px; overflow: hidden; background: var(--bg); border: 1px solid var(--text-dim); cursor: zoom-in; }
 .diagrams .thumb:hover { border-color: var(--text-strong); }
 .diagrams .thumb-svg, .diagrams .thumb svg { display: block; width: 100%; height: 100%; max-width: none !important; }
-.new-session { width: min(720px, 100%); height: min(720px, 100%); overflow-y: scroll; display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--line-strong); background: var(--surface); }
+.new-session { width: min(720px, 100%); height: min(1080px, 100%); overflow-y: scroll; display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid var(--line-strong); background: var(--surface); }
 .new-session h1 { font-size: 16px; color: var(--text-strong); }
 .field { display: flex; flex-direction: column; gap: 6px; color: var(--text-dim); }
 .field textarea { min-height: 160px; resize: vertical; color: var(--text); }
+.new-session:not(.schedule) .field textarea { min-height: max(160px, min(520px, 100dvh - 2 * var(--gap) - 560px)); }
 .new-session > h1:not(:first-child) { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .past { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .past .tile { gap: 6px; padding: 10px 12px; min-width: 0; }
