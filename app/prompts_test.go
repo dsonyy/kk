@@ -113,7 +113,7 @@ func TestKonduktorPrompt(t *testing.T) {
 		}
 	}
 	// The default tells the konduktor to name sessions to the user by title, as badges the web app renders.
-	if !strings.Contains(read(), "name it by its title as a link to session:<id>, for example [Billing export](session:3fa2b1c0)") {
+	if !strings.Contains(read(), `name it with the tag <kk:session id="3fa2b1c0"/>`) {
 		t.Fatalf("the default prompt does not describe session badges:\n%s", read())
 	}
 	if !strings.Contains(read(), "as a fenced code block in Mermaid") {
