@@ -30,7 +30,7 @@ func (e *env) notificationsOf(konduktor string) []string {
 	c := e.conv(konduktor)
 	var out []string
 	for _, ev := range append(c.Events, c.Queued...) {
-		if ev.Kind == kindUser && strings.HasPrefix(ev.Text, notifyMarker) {
+		if ev.Kind == kindUser && strings.HasPrefix(ev.Text, "<kk:notification>\n"+notifyMarker+"\n") {
 			out = append(out, ev.Text)
 		}
 	}

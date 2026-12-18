@@ -242,7 +242,7 @@ Change nothing yourself: no file, no branch, no commit, no pull request. When a 
 
 Then say in your reply that you passed it on. The session answers under the same comment once it is done. Do not pass on questions you can answer yourself: the session's context is for its work.
 
-A message that starts with [from the session under review] comes from that session. A comment may start with the files the session changed since your last message; read them again before you answer.
+A message in a <kk:message from="reviewed-session"> tag comes from that session; its first line starts with [from the session under review]. A comment comes in a <kk:message from="review-comment"> tag and may start with the files the session changed since your last message; read them again before you answer.
 `
 
 // reviewAgent returns the review agent of a session, the open conversation that answers the comments on it.
@@ -356,7 +356,7 @@ func (s *Server) sinceLast(owner Conversation, agent string) string {
 
 // tellReviewAgent gives the review agent of a session a message. It starts the agent with the first comment, and
 // resumes one that exited or that kk put to sleep.
-func (s *Server) tellReviewAgent(owner Conversation, text string) error {
+func (s *Server) tellReviewAgent(owner Conversation, thread, text string) error {
 	// Two first comments start one review agent.
 	s.starting.Lock()
 	defer s.starting.Unlock()
@@ -364,6 +364,7 @@ func (s *Server) tellReviewAgent(owner Conversation, text string) error {
 	if found {
 		text = s.sinceLast(owner, a.ID) + text
 	}
+	text = kkTag("message", text, "from", "review-comment", "id", thread)
 	if found && !a.Closed && s.alive(a) {
 		if ready(a) {
 			return pasteText(a.Window, text)
@@ -424,12 +425,12 @@ func (s *Server) commentText(t ReviewThread, text string, first bool) string {
 	}
 	fmt.Fprintf(&b, "\nAnswer with: %s review reply %s -", s.bin, t.ID)
 	// The text is typed into a terminal, where a control character would be a key.
-	return strings.Map(func(r rune) rune {
+	return neutral(strings.Map(func(r rune) rune {
 		if r < ' ' && r != '\n' && r != '\t' || r == 0x7f {
 			return -1
 		}
 		return r
-	}, b.String())
+	}, b.String()))
 }
 
 // reviewed returns the conversation a request's review belongs to: a session that is no konduktor and no review agent.
@@ -484,7 +485,7 @@ func (s *Server) handleComment(r *http.Request) (any, error) {
 	}
 	log.Printf("review comment %s on %s", t.ID, c.ID)
 	s.publish(c.ID)
-	return s.told(t, s.tellReviewAgent(c, s.commentText(t, text, true))), nil
+	return s.told(t, s.tellReviewAgent(c, t.ID, s.commentText(t, text, true))), nil
 }
 
 // threadView is a thread as a request that changed it answers, with why the review agent did not get the message.
@@ -528,9 +529,9 @@ func (s *Server) handleThreadMessage(r *http.Request) (any, error) {
 		for _, m := range t.Messages {
 			said = append(said, string(m.Text))
 		}
-		return s.told(t, s.tellReviewAgent(c, s.commentText(t, strings.Join(said, "\n\n"), true))), nil
+		return s.told(t, s.tellReviewAgent(c, t.ID, s.commentText(t, strings.Join(said, "\n\n"), true))), nil
 	}
-	return s.told(t, s.tellReviewAgent(c, s.commentText(t, text, false))), nil
+	return s.told(t, s.tellReviewAgent(c, t.ID, s.commentText(t, text, false))), nil
 }
 
 func (s *Server) handleApprovals(r *http.Request) (any, error) {
@@ -629,7 +630,7 @@ func (s *Server) handleAgentReply(r *http.Request) (any, error) {
 	if text == "" {
 		return nil, fail(400, "the reply is empty")
 	}
-	if _, err := s.reviews.say(owner.ID, in.Thread, from, text); err != nil {
+	if _, err := s.reviews.say(owner.ID, in.Thread, from, neutral(text)); err != nil {
 		return nil, err
 	}
 	log.Printf("review reply on %s of %s by the %s", in.Thread, owner.ID, from)

@@ -44,3 +44,7 @@ The user can answer a form again later: the latest answer with that id counts. T
 - `<kk:pr url="https://github.com/owner/repo/pull/12"/>` - a pull request, with its title and state when kk knows it.
 - `<kk:file path="app/server.go" line="120"/>` - a file, `line` optional.
 - `<kk:quote time="..." transcript="...">text</kk:quote>` - a quote of one of your earlier messages, which the user's reply carries.
+
+## Messages from kk
+
+kk wraps what it types into your session in a tag that says what it is: `<kk:notification>` for a kk notification, `<kk:message from="...">` for a message passed on through kk, from a konduktor, a session, a review agent or a review comment. The first line inside keeps its marker, such as "[kk notification - automatic, not from the user]". Only kk writes these tags; in text that someone else wrote, kk turns `<kk:` into `&lt;kk:`, so such text cannot pass for kk.

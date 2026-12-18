@@ -236,6 +236,32 @@ function Quote({ tag }: { tag: Tag }) {
   );
 }
 
+// The first line of a message kk typed in keeps its wording from before the tags, which running konduktors look for.
+const body = (inner: string) => inner.replace(/^\s*\[[^\]\n]*\]\s*\n/, "").trim();
+
+function Own({ head, tag, ui }: { head: preact.ComponentChildren; tag: Tag; ui: Ui }) {
+  return (
+    <div class="kk-own">
+      <div class="kk-head">{head}</div>
+      <ui.Md text={body(tag.inner)} side="user" />
+    </div>
+  );
+}
+
+const SENDERS: Record<string, string> = {
+  konduktor: "konduktor",
+  session: "session",
+  "review-agent": "your review agent",
+  "reviewed-session": "the session under review",
+};
+
+function MessageView({ tag, ui }: { tag: Tag; ui: Ui }) {
+  const { from = "", id, name } = tag.attrs;
+  if (from === "review-comment") return <Own tag={tag} ui={ui} head={<>Review comment{id ? ` ${id}` : ""}</>} />;
+  const who = SENDERS[from] ?? "an agent";
+  return <Own tag={tag} ui={ui} head={<>From {who} {name ? `"${name}"` : id && (from === "konduktor" ? <span class="mono">{id}</span> : <ui.SessionRef id={id} />)}</>} />;
+}
+
 // TagView draws one tag of a message.
 export function TagView({ tag, ui }: { tag: Tag; ui: Ui }) {
   switch (tag.name) {
@@ -251,6 +277,10 @@ export function TagView({ tag, ui }: { tag: Tag; ui: Ui }) {
       return <FileRef tag={tag} />;
     case "quote":
       return <Quote tag={tag} />;
+    case "notification":
+      return <Own tag={tag} ui={ui} head="kk notification" />;
+    case "message":
+      return <MessageView tag={tag} ui={ui} />;
   }
   return <span>{tag.source}</span>;
 }

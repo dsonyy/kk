@@ -885,7 +885,7 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .review-editor .review-current-last { border-bottom: 1px solid var(--text-strong); }
 .review-changes li.on { outline: 1px solid var(--text-strong); outline-offset: -1px; }
 
-/* kk tags: forms an agent asks with, and references. */
+/* kk tags: forms an agent asks with, references, and the messages kk types into an agent. */
 .msg.kk { align-self: stretch; }
 .msg.kk.mine { align-self: flex-end; width: min(100%, 72ch); }
 .kk-head { color: var(--text-dim); font-size: 12px; }
@@ -901,6 +901,9 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .kk-form dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
 .kk-form dt { color: var(--text-dim); }
 .kk-form dd { margin: 0; white-space: pre-wrap; }
+.kk-own { padding: 8px 11px; border: 1px solid var(--line); background: var(--surface); }
+.kk-own > .kk-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; }
+.kk-own .md { font-size: 13px; line-height: 1.5; color: var(--text-dim); }
 .kk-file { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 5px; border: 1px solid var(--line); font-size: .85em; line-height: 1.5; vertical-align: baseline; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kk-file .icon { flex: none; width: 11px; height: 11px; }
 .md .kk-pr { display: inline-flex; max-width: min(100%, 360px); font-size: .9em; line-height: 1.4; vertical-align: baseline; text-decoration: none; }
