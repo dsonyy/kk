@@ -2267,7 +2267,7 @@ func TestReviewScreen(t *testing.T) {
 	write(c.Dir, "src/billing/export.ts", "import { db } from \"../db\";\nimport { csv } from \"./csv\";\n\nexport function rows() {\n  return csv(db.all());\n}\n"+long+"// the end\n")
 	write(c.Dir, "src/billing/csv.ts", "export const csv = (rows: unknown[]) => rows.join(\",\");\n")
 
-	p := e.openPage(1500, 900)
+	p := e.openPage(2000, 900)
 	p.openSession(id)
 	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
 	p.until(`document.querySelector(".review-tree .file.on")`)
@@ -2360,7 +2360,7 @@ func TestReviewCommentsInline(t *testing.T) {
 	c := e.waitFor("answer", id, turnEnded)
 	os.WriteFile(filepath.Join(c.Dir, "export.ts"), []byte("export function rows() {\n  return streamed(db.all());\n}\n"+strings.Repeat("// filler\n", 30)), 0o644)
 
-	p := e.openPage(1500, 900)
+	p := e.openPage(2000, 900)
 	p.openSession(id)
 	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
 	word := `[...document.querySelectorAll(".review-editor .editor.modified .view-line span span")].find((s) => s.textContent.includes("streamed"))`
@@ -2540,7 +2540,7 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	write(c.Dir, "src/a.ts", "const first = 2;\n"+filler+long)
 	write(c.Dir, "src/b.ts", "export const b = 2;\n")
 
-	p := e.openPage(1700, 900)
+	p := e.openPage(2000, 900)
 	p.openSession(id)
 	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
 	at := `document.querySelector(".review-nav .at")?.textContent`
@@ -2670,8 +2670,9 @@ func TestReviewMarksTheCurrentChange(t *testing.T) {
 	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
 	c := e.waitFor("answer", id, turnEnded)
 	// Three changes of the first file are in view together; one of them is two lines long, one only adds a line.
-	long := file(300, map[int]string{5: "MARK_A1", 9: "MARK_A2", 10: "MARK_A2b", 250: "MARK_A4"})
-	long = strings.Replace(long, "// line 14\n", "// line 14\nconst MARK_A3 = 0;\n", 1)
+	// They lie more than 5 unchanged lines apart, so each is a change of its own.
+	long := file(300, map[int]string{5: "MARK_A1", 12: "MARK_A2", 13: "MARK_A2b", 250: "MARK_A4"})
+	long = strings.Replace(long, "// line 20\n", "// line 20\nconst MARK_A3 = 0;\n", 1)
 	write(c.Dir, "a_long.ts", long)
 	write(c.Dir, "b_other.ts", file(40, map[int]string{20: "MARK_B1"}))
 
@@ -2708,7 +2709,7 @@ func TestReviewMarksTheCurrentChange(t *testing.T) {
 		t.Fatalf("the frame of the current change: %q", frame.Frame)
 	}
 	p.tap(next)
-	step("Next to a change in view beside the first", state{At: "Change 2 of 5", Old: "// line 10 + // line 9", New: "const MARK_A2 = 9; + const MARK_A2b = 10;", List: "const MARK_A2 = 9;"})
+	step("Next to a change in view beside the first", state{At: "Change 2 of 5", Old: "// line 12 + // line 13", New: "const MARK_A2 = 12; + const MARK_A2b = 13;", List: "const MARK_A2 = 12;"})
 	p.shot("review-current")
 	p.tap(next)
 	step("Next to a change that only adds a line", state{At: "Change 3 of 5", New: "const MARK_A3 = 0;", List: "const MARK_A3 = 0;"})
@@ -2720,13 +2721,14 @@ func TestReviewMarksTheCurrentChange(t *testing.T) {
 	step("Previous into the first file", state{At: "Change 4 of 5", Old: "// line 250", New: "const MARK_A4 = 250;", List: "const MARK_A4 = 250;"})
 	// A click on a change in the list moves the frame too, and a file opened from the tree marks its first change.
 	p.click(`document.querySelectorAll(".review-changes li")[1]`)
-	step("a click in the list of changes", state{At: "Change 2 of 5", Old: "// line 10 + // line 9", New: "const MARK_A2 = 9; + const MARK_A2b = 10;", List: "const MARK_A2 = 9;"})
+	step("a click in the list of changes", state{At: "Change 2 of 5", Old: "// line 12 + // line 13", New: "const MARK_A2 = 12; + const MARK_A2b = 13;", List: "const MARK_A2 = 12;"})
 	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("b_other.ts"))`)
 	step("opening another file from the tree", state{At: "Change 5 of 5", Old: "// line 20", New: "const MARK_B1 = 20;", List: "const MARK_B1 = 20;"})
 }
 
-// The frame of the current change lies exactly on the lines the editor colors for it, on both sides, for every change
-// of a file whose changes sit close together: modified lines, lines only added, lines only taken away.
+// The frame of the current change starts on a line the editor colors for it, on both sides, for every change
+// of a file whose changes sit close together: modified lines, lines only added, lines only taken away. Changed lines
+// up to 5 unchanged lines apart are one change, so a frame holds the unchanged lines between them too.
 func TestReviewFrameLiesOnTheChangedLines(t *testing.T) {
 	e := newEnv(t)
 	git := func(dir string, args ...string) {
@@ -2797,8 +2799,15 @@ func TestReviewFrameLiesOnTheChangedLines(t *testing.T) {
 		At       string
 		Old, New side
 	}
-	// The frame is right when it is one of the colored runs of its side, there is a frame at all, and it has moved on
-	// from the change before.
+	// The frame is right when it starts where a colored run of its side starts, there is a frame at all, and it has
+	// moved on from the change before.
+	fits := func(frame string, runs []string) bool {
+		if frame == "" {
+			return true
+		}
+		first := strings.Split(frame, ",")[0]
+		return slices.ContainsFunc(runs, func(run string) bool { return strings.Split(run, ",")[0] == first })
+	}
 	last := ""
 	walk := func(what string) {
 		t.Helper()
@@ -2806,7 +2815,7 @@ func TestReviewFrameLiesOnTheChangedLines(t *testing.T) {
 		p.until(`document.querySelector(".review-nav .at").textContent.startsWith("Change 1 of")`)
 		var total int
 		p.eval(`Number(document.querySelector(".review-nav .at").textContent.split(" of ")[1])`, &total)
-		if total < 5 {
+		if total < 1 {
 			t.Fatalf("%s: only %d changes in the file", what, total)
 		}
 		for n := 1; n <= total; n++ {
@@ -2814,7 +2823,7 @@ func TestReviewFrameLiesOnTheChangedLines(t *testing.T) {
 			ok := func() bool {
 				p.eval(read, &got)
 				frame := got.Old.Frame + "|" + got.New.Frame
-				return got.At == want && frame != "|" && frame != last && (got.Old.Frame == "" || slices.Contains(got.Old.Runs, got.Old.Frame)) && (got.New.Frame == "" || slices.Contains(got.New.Runs, got.New.Frame))
+				return got.At == want && frame != "|" && frame != last && fits(got.Old.Frame, got.Old.Runs) && fits(got.New.Frame, got.New.Runs)
 			}
 			for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(100 * time.Millisecond) {
 				if time.Now().After(end) {
@@ -3004,4 +3013,83 @@ func TestReviewOfEachPullRequest(t *testing.T) {
 	p.until(general + fmt.Sprintf(` && !document.querySelector("#panel-%s .pr-row")`, plain))
 	p.click(general)
 	p.until(compare + ` === "all" && location.hash.endsWith("/` + plain + `") && document.querySelector(".review-head h1").textContent.includes("No pull request")`)
+}
+
+// The review stands in four columns: the changes, the file tree, the file and the chat of the review agent.
+func TestReviewLayout(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := func(changed ...int) string {
+		var out []string
+		for i := 1; i <= 40; i++ {
+			l := fmt.Sprintf("const line%d = %d;", i, i)
+			if slices.Contains(changed, i) {
+				l = fmt.Sprintf("const line%d = %d * 2;", i, i)
+			}
+			out = append(out, l)
+		}
+		return strings.Join(out, "\n") + "\n"
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	write(e.work, "src/a.ts", lines())
+	write(e.work, "docs/readme.md", "# Readme\n")
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	write(c.Dir, "src/a.ts", lines(3, 9, 20))
+
+	p := e.openPage(1700, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	p.until(`document.querySelector(".review-nav .at")?.textContent === "Change 1 of 2" && document.querySelector(".review-editor .view-line")`)
+	var columns []string
+	p.eval(`[...document.querySelector(".review-body").children].map((el) => el.className)`, &columns)
+	if !slices.Equal(columns, []string{"review-side", "review-side review-files", "review-file", "review-chat"}) {
+		t.Fatalf("the columns: %q", columns)
+	}
+	var chat string
+	p.eval(`document.querySelector(".review-chat").textContent`, &chat)
+	if chat != "No review agent yet. It starts with the first comment." {
+		t.Fatalf("the chat before a comment: %q", chat)
+	}
+	// Lines 3 and 9 have 5 unchanged lines between them and are one change; line 20 is another.
+	var list []string
+	p.eval(`[...document.querySelectorAll(".review-changes li .where")].map((li) => li.textContent)`, &list)
+	if !slices.Equal(list, []string{"a.ts:3", "a.ts:20"}) {
+		t.Fatalf("the changes: %q", list)
+	}
+	p.shot("review-layout")
+
+	tree := `[...document.querySelectorAll(".review-tree li")].map((li) => li.textContent).join(",")`
+	var all, changed string
+	p.eval(tree, &all)
+	p.click(`document.querySelector(".review-files button[aria-label='Changed only']")`)
+	p.until(`document.querySelector(".review-files button[aria-label='Changed only']").classList.contains("on")`)
+	p.eval(tree, &changed)
+	if all != "docs,src,a.tsM" || changed != "src,a.tsM" {
+		t.Fatalf("the tree with every file: %q, with the changed ones: %q", all, changed)
+	}
+	p.shot("review-layout-changed-only")
+
+	// The first comment starts the review agent, whose chat comes into the column with its message field.
+	comment := map[string]any{"path": "src/a.ts", "side": "new", "line": 3, "end": 3, "quote": "const line3 = 3 * 2;", "compare": "all", "text": "Why double it?"}
+	if code, body := e.post("/api/conversations/"+id+"/review/threads", comment); code != 200 {
+		t.Fatalf("comment: %d %s", code, body)
+	}
+	p.until(`document.querySelector(".review-chat .conversation .feed") && document.querySelector(".review-chat .prompt textarea") && document.querySelector(".review-chat .conv-head h1")?.textContent === "Review agent"`)
+	p.until(`document.querySelector(".review-chat .feed").textContent.includes("Why double it?")`)
+	p.shot("review-layout-agent")
 }

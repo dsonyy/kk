@@ -91,7 +91,8 @@ document.addEventListener("keydown", (e) => {
   );
   if (!candidates.length) return;
   const scope = document.activeElement?.closest("[data-scope]");
-  const el = candidates.find((c) => scope && scope.contains(c)) ?? candidates[0];
+  // A scope inside another one, such as a form in a chat, keeps its letters to itself.
+  const el = candidates.find((c) => scope && c.closest("[data-scope]") === scope) ?? candidates.find((c) => scope && scope.contains(c)) ?? candidates[0];
   e.preventDefault();
   const input = el.matches("label") && el.querySelector<HTMLInputElement>("input, select, textarea");
   if (input && input.type !== "checkbox" && input.type !== "radio") input.focus();
