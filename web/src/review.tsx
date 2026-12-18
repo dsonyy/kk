@@ -8,8 +8,9 @@ import type { Diff, Picked, Side, Zone } from "./diff";
 
 type Entry = { path: string; status?: "modified" | "added" | "deleted" };
 type Choice = { key: string; label: string };
-// One run of lines that differs between the two sides of a file.
-type Change = { id: string; path: string; old_line: number; old_count: number; new_line: number; new_count: number; text: string; quote: string };
+// One run of lines that differs between the two sides of a file, with up to 5 unchanged lines inside it. Added and
+// deleted count the lines that differ.
+type Change = { id: string; path: string; old_line: number; old_count: number; new_line: number; new_count: number; added: number; deleted: number; text: string; quote: string };
 type Tree = { root: string; compare: string; compares: Choice[]; files: Entry[]; changes: Change[] };
 // Both versions of the file at path.
 type Sides = { path: string; old: string | null; new: string | null; binary: boolean; large: boolean; changes: Change[] };
@@ -102,11 +103,12 @@ const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 // shown is false while another view covers the review, which stays in the page.
 // at names the session under review and, after an @, what to compare: "id@pr:12" is the review of its pull request 12.
-type ReviewProps = { all: Conversation[]; sessions: Conversation[]; shown: boolean; at: string; onPick: (id: string) => void; onBack: (id: string) => void };
+// chat is the chat of the review agent of the session under review, shown beside the files.
+type ReviewProps = { all: Conversation[]; sessions: Conversation[]; shown: boolean; at: string; chat: preact.ComponentChildren; onPick: (id: string) => void; onBack: (id: string) => void };
 
 // Review shows one session's whole project with the files it changed marked, and the chosen file complete, the version
 // before on the left and the one after on the right.
-export function Review({ all, sessions, shown, at, onPick, onBack }: ReviewProps) {
+export function Review({ all, sessions, shown, at, chat, onPick, onBack }: ReviewProps) {
   const [id, want = ""] = at.split("@");
   // A session that is missing from the list for a moment, as while the list is read again, keeps its review: taking it
   // away would lose the selection, a comment being written and the place in the file.
@@ -117,7 +119,7 @@ export function Review({ all, sessions, shown, at, onPick, onBack }: ReviewProps
   // Until the sessions are loaded, the one in the address is not missing yet.
   if (id && !all.length && !c) return <main class="review" />;
   if (!c) return <Pick sessions={sessions} onPick={onPick} />;
-  return <SessionReview key={id} c={c} visible={shown} want={want} onCompare={(key) => onPick(`${id}@${key}`)} onBack={() => onBack(id)} onOther={() => onPick("")} />;
+  return <SessionReview key={id} c={c} visible={shown} chat={chat} want={want} onCompare={(key) => onPick(`${id}@${key}`)} onBack={() => onBack(id)} onOther={() => onPick("")} />;
 }
 
 function Pick({ sessions, onPick }: { sessions: Conversation[]; onPick: (id: string) => void }) {
@@ -144,10 +146,10 @@ function Pick({ sessions, onPick }: { sessions: Conversation[]; onPick: (id: str
   );
 }
 
-type SessionReviewProps = { c: Conversation; visible: boolean; want: string; onCompare: (key: string) => void; onBack: () => void; onOther: () => void };
+type SessionReviewProps = { c: Conversation; visible: boolean; chat: preact.ComponentChildren; want: string; onCompare: (key: string) => void; onBack: () => void; onOther: () => void };
 
 // want is the comparison the address asks for, such as one pull request. It wins over the one the review was left on.
-function SessionReview({ c, visible, want, onCompare, onBack, onOther }: SessionReviewProps) {
+function SessionReview({ c, visible, chat, want, onCompare, onBack, onOther }: SessionReviewProps) {
   const mem = useMemo(() => {
     if (!kept.has(c.id)) kept.set(c.id, { compare: "all", path: "", toggled: {}, at: 0, views: new Map() });
     return kept.get(c.id)!;
@@ -162,6 +164,8 @@ function SessionReview({ c, visible, want, onCompare, onBack, onOther }: Session
   const [wrap, setWrap] = useState(() => localStorage.getItem("kk.review.wrap") === "on");
   const [inline, setInline] = useState(() => localStorage.getItem("kk.review.inline") === "on");
   const [blanks, setBlanks] = useState(() => localStorage.getItem("kk.review.blanks") === "on");
+  // The file tree shows only the changed files and the folders they are in.
+  const [onlyChanged, setOnlyChanged] = useState(() => localStorage.getItem("kk.review.tree") === "changed");
   const [, setNoted] = useState(0);
   const [sides, setSides] = useState<Sides>();
   const [fileFailed, setFileFailed] = useState("");
@@ -357,10 +361,11 @@ function SessionReview({ c, visible, want, onCompare, onBack, onOther }: Session
     localStorage.setItem("kk.review.wrap", wrap ? "on" : "off");
     localStorage.setItem("kk.review.inline", inline ? "on" : "off");
     localStorage.setItem("kk.review.blanks", blanks ? "on" : "off");
+    localStorage.setItem("kk.review.tree", onlyChanged ? "changed" : "all");
     editor.current?.wrap(wrap);
     editor.current?.inline(inline);
     editor.current?.blanks(blanks);
-  }, [wrap, inline, blanks]);
+  }, [wrap, inline, blanks, onlyChanged]);
   useEffect(() => {
     if (!want || want === compare) return;
     keep();
@@ -427,7 +432,7 @@ function SessionReview({ c, visible, want, onCompare, onBack, onOther }: Session
   const isOpen = (f: Folder) => toggled[f.path] ?? f.changed > 0;
 
   const rows = (f: Folder, depth: number): preact.JSX.Element[] => [
-    ...f.folders.flatMap((d) => [
+    ...f.folders.filter((d) => !onlyChanged || d.changed).flatMap((d) => [
       <li key={`${d.path}/`} class={d.changed ? "folder changed" : "folder"} style={{ paddingLeft: `${depth * 12 + 6}px` }} aria-expanded={isOpen(d)} onClick={() => setToggled({ ...toggled, [d.path]: !isOpen(d) })}>
         <i class="icon icon-chevron" />
         <i class={`icon kind icon-${isOpen(d) ? "folder-open" : "folder"}`} />
@@ -436,7 +441,7 @@ function SessionReview({ c, visible, want, onCompare, onBack, onOther }: Session
       </li>,
       ...(isOpen(d) ? rows(d, depth + 1) : []),
     ]),
-    ...f.files.map((e) => (
+    ...f.files.filter((e) => !onlyChanged || e.status).map((e) => (
       <li key={e.path} class={["file", e.status, e.path === path && "on"].filter(Boolean).join(" ")} style={{ paddingLeft: `${depth * 12 + 21}px` }} title={e.path} onClick={() => pickFile(e.path)}>
         <i class={`icon kind icon-${iconOf(e.path)}`} />
         <span class="name">{base(e.path)}</span>
@@ -506,12 +511,13 @@ function SessionReview({ c, visible, want, onCompare, onBack, onOther }: Session
       {
         <div class="review-body" hidden={!!failed}>
           <div class="review-side">
+            {tree && !changes.length && <p class="review-none">No changes.</p>}
             {changes.length > 0 && (
               <>
                 <h2 class="review-label">
                   Changes
-                  <b class="add">+{changes.reduce((n, ch) => n + ch.new_count, 0)}</b>
-                  <b class="del">-{changes.reduce((n, ch) => n + ch.old_count, 0)}</b>
+                  <b class="add">+{changes.reduce((n, ch) => n + ch.added, 0)}</b>
+                  <b class="del">-{changes.reduce((n, ch) => n + ch.deleted, 0)}</b>
                   <span>
                     {good} of {changes.length} approved
                   </span>
@@ -549,7 +555,14 @@ function SessionReview({ c, visible, want, onCompare, onBack, onOther }: Session
                 ))}
               </ul>
             )}
-            <h2 class="review-label">Files</h2>
+          </div>
+          <div class="review-side review-files">
+            <Scope>
+              <h2 class="review-label">
+                Files
+                <Button label="Changed only" class={onlyChanged ? "small on" : "small"} aria-pressed={onlyChanged} title="Show only the changed files instead of all files and folders" onClick={() => setOnlyChanged(!onlyChanged)} />
+              </h2>
+            </Scope>
             <ul class="review-tree">{rows(root, 0)}</ul>
           </div>
           <section class="review-file">
@@ -596,6 +609,7 @@ function SessionReview({ c, visible, want, onCompare, onBack, onOther }: Session
             {text && here.map((t) => createPortal(<ThreadView key={t.id} c={c} t={t} gone={lineOf(t, t.side === "old" ? file.old : file.new) === 0} onNote={took} />, host(t.id)))}
             {draft && draft.path === path && createPortal(<Compose label={draft.change ? "Send feedback" : "Comment"} hint={draft.change ? "What is wrong with this change?" : undefined} onSend={comment} onCancel={() => setDraft(undefined)} />, host("draft"))}
           </section>
+          <div class="review-chat">{chat}</div>
         </div>
       }
     </main>

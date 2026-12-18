@@ -237,6 +237,9 @@ function App() {
   const [, setPoked] = useState(0);
   poke = () => setPoked((n) => n + 1);
   const isOpen = (id: string) => placeRef.current.panels.some((p) => p.id === id);
+  // The review agent whose chat the review shows.
+  const reviewer = useRef<string | undefined>(undefined);
+  const isRead = (id: string) => isOpen(id) || id === reading.current || id === reviewer.current;
 
   // Moving to another directory brings back the panels it had open.
   const go = (next: Partial<Place>) => {
@@ -289,12 +292,12 @@ function App() {
       starts.current[id] = c.from;
       setDetails((d) => ({ ...d, [id]: c }));
       loaded.current.add(id);
-      if (c.unread && (isOpen(id) || id === reading.current || queued.current[0] === id) && document.hasFocus()) {
+      if (c.unread && (isRead(id) || queued.current[0] === id) && document.hasFocus()) {
         await api("POST", `/api/conversations/${id}/seen`, {});
       }
     } catch (e) {
       if (!isOpen(id)) {
-        if (!queued.current.includes(id)) setDetails(({ [id]: _, ...d }) => d);
+        if (!queued.current.includes(id) && id !== reviewer.current) setDetails(({ [id]: _, ...d }) => d);
         return;
       }
       // A failed load, such as during a server restart, leaves a pinned panel that has something to show.
@@ -335,7 +338,7 @@ function App() {
       clearTimeout(timer);
       timer = window.setTimeout(() => {
         loadList();
-        for (const id of pending) if (isOpen(id) || id === reading.current || queued.current.includes(id)) loadDetail(id);
+        for (const id of pending) if (isRead(id) || queued.current.includes(id)) loadDetail(id);
         // A subagent changes with its session.
         for (const p of placeRef.current.panels) if (pending.has(p.id.split(":")[0]) && p.id.includes(":")) loadDetail(p.id);
         pending.clear();
@@ -344,6 +347,7 @@ function App() {
     source.onopen = () => {
       loadList();
       if (reading.current) loadDetail(reading.current);
+      if (reviewer.current) loadDetail(reviewer.current);
       for (const id of queued.current) loadDetail(id);
       for (const p of placeRef.current.panels) loadDetail(p.id);
     };
@@ -474,6 +478,20 @@ function App() {
   useEffect(() => {
     if (reading.current) loadDetail(reading.current);
   }, [reading.current]);
+  // The review agent of the session under review: the open one, else the one closed last.
+  const underReview = place.review.split("@")[0];
+  const agent = underReview ? sessions.filter((s) => s.reviews === underReview).sort((a, b) => Number(!!a.closed) - Number(!!b.closed))[0] : undefined;
+  reviewer.current = tab === "Review" ? agent?.id : undefined;
+  useEffect(() => {
+    if (reviewer.current) loadDetail(reviewer.current);
+  }, [reviewer.current]);
+  const reviewChat = !agent ? (
+    <div class="conversation placeholder">No review agent yet. It starts with the first comment.</div>
+  ) : details[agent.id] ? (
+    <ConversationView key={agent.id} c={details[agent.id]} browsing={browsing.includes(agent.id)} onBrowser={() => openBrowser(agent.id)} reload={(from) => loadDetail(agent.id, from)} head={<h1>Review agent</h1>} />
+  ) : (
+    <div class="conversation placeholder">Loading…</div>
+  );
   useEffect(() => {
     for (const id of queued.current) loadDetail(id);
   }, [queued.current.join()]);
@@ -617,7 +635,7 @@ function App() {
             {/* The review stays in the page once it was opened, so coming back to it finds it as it was left. */}
             {(reviewed.current ||= tab === "Review") && (
               <div class="review-keep" hidden={tab !== "Review"}>
-                <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
+                <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} chat={reviewChat} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
               </div>
             )}
             <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents" && tab !== "Queue"}>
