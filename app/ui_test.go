@@ -2894,6 +2894,8 @@ func TestReviewOfEachPullRequest(t *testing.T) {
 	lost["headRefOid"] = "1111111111111111111111111111111111111111"
 	draft := fakePR(7, "fix(router): read a transport from the transport tables when it is locked", "OPEN", "export-invoices-as-csv-"+id)
 	draft["isDraft"] = true
+	open["additions"], open["deletions"], open["changedFiles"] = 1240, 3, 2
+	old["additions"], old["deletions"], old["changedFiles"] = 1, 1, 1
 	e.ghPRs(open, old, lost, draft, fakePR(8, "chore: an older merged one", "MERGED", "older"), fakePR(9, "chore: an older closed one", "CLOSED", "oldest"))
 	e.mustKK("send", id, "run: gh pr edit 5 && gh pr edit 6 && gh pr edit 8 && gh pr edit 9")
 	e.waitFor("pull requests", id, func(c convView) bool { return len(c.PRs) == 6 && c.PRs[5].State != "" })
@@ -2932,6 +2934,14 @@ func TestReviewOfEachPullRequest(t *testing.T) {
 			t.Fatalf("the colors of the states: %q", head.Colors)
 		}
 		p.shot(fmt.Sprintf("pr-rows-%d", width))
+	}
+	// A row shows the size of its pull request as GitHub counts it, added lines green and removed ones red, and nothing
+	// for one GitHub gave no size.
+	var sizes []string
+	p.eval(`[...`+panel+`.querySelectorAll(".pr-row")].map((r) => { const s = r.querySelector(".size"); if (!s) return ""; const probe = (v) => { const i = document.createElement("i"); i.style.color = "var(" + v + ")"; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
+		return [...s.children].map((x) => x.textContent).join(" ") + (getComputedStyle(s.querySelector(".add")).color === probe("--diff-add-text") && getComputedStyle(s.querySelector(".del")).color === probe("--diff-del-text") ? " colored" : " plain"); })`, &sizes)
+	if !slices.Equal(sizes, []string{"+1240 −3 2 files colored", "", "+1 −1 1 file colored", ""}) {
+		t.Fatalf("the sizes of the pull requests: %q", sizes)
 	}
 	p.resize(1400, 900)
 	// The states have four colors that differ, and the rest of the row has none of them.

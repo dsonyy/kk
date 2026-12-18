@@ -11,6 +11,7 @@ import { Glenz } from "./glenz";
 import { Load } from "./load";
 import { ImageViewer, linkImages, showImages } from "./images";
 import { fitTables } from "./tables";
+import { mountTables } from "./tableview";
 import { CardTitle, Star } from "./card";
 import { arrange, ChainLinks, ChainRefs, type Chains } from "./chain";
 import { AgentsFold, AgentTile, agentState, useUnfolded } from "./subagents";
@@ -27,6 +28,7 @@ import { Logs, reportErrors } from "./logs";
 import { ScheduleDialog, scheduleText } from "./schedule";
 import { Stats } from "./stats";
 import { PullRequests, reviewed } from "./prs";
+import { Queue } from "./queue";
 import { Review } from "./review";
 import { deliver, type Alert } from "./notify";
 import "./app.css";
@@ -35,7 +37,7 @@ const COORDINATOR = "coordinator";
 // How many events a conversation loads at first, and how many more each time the user scrolls up to the oldest.
 const CHUNK = 200;
 // A directory shows its sessions in the views of the second level; the global tabs are the same in every directory.
-const views = ["Agents", "Review", "Stats", "Browser"] as const;
+const views = ["Agents", "Review", "Stats", "Browser", "Queue"] as const;
 const globals = ["Logs", "Tmux", "Settings"] as const;
 type Tab = (typeof views)[number] | (typeof globals)[number];
 const isView = (t: Tab) => (views as readonly string[]).includes(t);
@@ -90,6 +92,7 @@ function Markdown({ text, images = [], tasks }: { text: string; images?: Attachm
   useLayoutEffect(() => {
     linkImages(box.current!);
     fitTables(box.current!, key);
+    mountTables(box.current!);
     if (box.current!.querySelector("code.language-mermaid")) loadDiagram().then((m) => m.mount(box.current!));
   }, [html]);
   useLayoutEffect(() => {
@@ -194,6 +197,10 @@ function App() {
   // A directory opens with the view the user looked at last.
   const lastView = useRef<Tab>(isView(tab) ? tab : "Agents");
   if (isView(tab)) lastView.current = tab;
+  // The review lies over the Agents or the Queue view it was opened from, which stays as it was underneath.
+  const under = useRef<Tab>("Agents");
+  if (tab === "Agents" || tab === "Queue") under.current = tab;
+  const beneath = tab === "Review" ? under.current : tab;
   const mine = sessions.filter((c) => c.project === dir);
   const shown = mine.filter((c) => matches(filter, c));
   const list = [...shown].sort(bySidebar);
@@ -241,6 +248,10 @@ function App() {
   const [konduktors, setKonduktors] = useState<Conversation[]>();
   // The konduktor the visible panel shows, which the user reads.
   const reading = useRef<string | undefined>(undefined);
+  // The session the Queue view shows, and the next one, loaded ahead so it arrives ready.
+  const queued = useRef<string[]>([]);
+  const [queuedIds, setQueued] = useState<string[]>([]);
+  queued.current = beneath === "Queue" ? queuedIds : [];
   const loadList = useCallback(
     () =>
       act(async () => {
@@ -260,11 +271,14 @@ function App() {
       starts.current[id] = c.from;
       setDetails((d) => ({ ...d, [id]: c }));
       loaded.current.add(id);
-      if (c.unread && (isOpen(id) || id === reading.current) && document.hasFocus()) {
+      if (c.unread && (isOpen(id) || id === reading.current || queued.current[0] === id) && document.hasFocus()) {
         await api("POST", `/api/conversations/${id}/seen`, {});
       }
     } catch (e) {
-      if (!isOpen(id)) return setDetails(({ [id]: _, ...d }) => d);
+      if (!isOpen(id)) {
+        if (!queued.current.includes(id)) setDetails(({ [id]: _, ...d }) => d);
+        return;
+      }
       // A failed load, such as during a server restart, leaves a pinned panel that has something to show.
       if (!(placeRef.current.panels.find((p) => p.id === id)?.pinned && loaded.current.has(id))) hide(id);
       flash((e as Error).message);
@@ -303,7 +317,7 @@ function App() {
       clearTimeout(timer);
       timer = window.setTimeout(() => {
         loadList();
-        for (const id of pending) if (isOpen(id) || id === reading.current) loadDetail(id);
+        for (const id of pending) if (isOpen(id) || id === reading.current || queued.current.includes(id)) loadDetail(id);
         // A subagent changes with its session.
         for (const p of placeRef.current.panels) if (pending.has(p.id.split(":")[0]) && p.id.includes(":")) loadDetail(p.id);
         pending.clear();
@@ -312,6 +326,7 @@ function App() {
     source.onopen = () => {
       loadList();
       if (reading.current) loadDetail(reading.current);
+      for (const id of queued.current) loadDetail(id);
       for (const p of placeRef.current.panels) loadDetail(p.id);
     };
     const onHash = () => {
@@ -328,7 +343,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    for (const id of Object.keys(starts.current)) if (!open.includes(id) && id !== reading.current) delete starts.current[id];
+    for (const id of Object.keys(starts.current)) if (!open.includes(id) && id !== reading.current && !queued.current.includes(id)) delete starts.current[id];
     for (const id of open) loadDetail(id);
   }, [open.join(",")]);
 
@@ -441,6 +456,9 @@ function App() {
   useEffect(() => {
     if (reading.current) loadDetail(reading.current);
   }, [reading.current]);
+  useEffect(() => {
+    for (const id of queued.current) loadDetail(id);
+  }, [queued.current.join()]);
   const konduktorName = (k: Conversation) => (k.id === COORDINATOR ? "main" : label(k.scope ?? ""));
   konduktorNames = new Map(konduktors && konduktors.length > 1 ? konduktors.map((k) => [k.id, k.id === COORDINATOR ? "main konduktor" : `konduktor ${konduktorName(k)}`]) : []);
   const konduktorHead = (
@@ -580,11 +598,11 @@ function App() {
             )}
             {/* The review lies over the agents and stays in the page once it was opened, so coming back to it finds it as it was left. */}
             {(reviewed.current ||= tab === "Review") && (
-              <ReviewWindow open={tab === "Review"} onClose={() => placeRef.current.tab === "Review" && go({ tab: "Agents" })}>
+              <ReviewWindow open={tab === "Review"} onClose={() => placeRef.current.tab === "Review" && go({ tab: under.current })}>
                 <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
               </ReviewWindow>
             )}
-            <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents" && tab !== "Review"}>
+            <aside class="sidebar" data-scope="sidebar" hidden={beneath !== "Agents" && beneath !== "Queue"}>
               <Scope>
                 <div class="sidebar-head">
                   <Button label="New session" icon="plus" class="primary" onClick={() => setCreating(true)} />
@@ -593,7 +611,7 @@ function App() {
               </Scope>
               <div class="groups">
                 {list.length === 0 && <div class="empty">{empty}</div>}
-                {going.length > 0 && <Tiles list={going} all={sessions} open={open} onOpen={show} />}
+                {going.length > 0 && <Tiles list={going} all={sessions} open={beneath === "Queue" ? queued.current.slice(0, 1) : open} onOpen={show} />}
                 {gone.length > 0 && (
                   <Group all={sessions} name="Closed" list={gone} open={open} collapsed={!unfolded.includes(goneKey)} onCollapse={(on) => unfold(goneKey, !on)} onOpen={show} />
                 )}
@@ -601,7 +619,7 @@ function App() {
               <Glenz page={`${tab} ${dir} ${konduktor} ${sessions.length} ${open.filter((id) => details[id]).join()}`} />
               <Load />
             </aside>
-            <div class="panels" hidden={tab !== "Agents" && tab !== "Review"}>
+            <div class="panels" hidden={beneath !== "Agents"}>
               {open.length === 0 && <main class="conversation placeholder">Pick a session on the left or start a new one.</main>}
               {panels.map(({ id, pinned }) =>
                 details[id] ? (
@@ -632,6 +650,30 @@ function App() {
                 ),
               )}
             </div>
+            {beneath === "Queue" && (
+              <Queue
+                list={mine.filter((c) => !c.closed)}
+                dir={dir}
+                konduktor={konduktorOf(dir)}
+                onCurrent={setQueued}
+                onStarted={loadList}
+                chat={(id) =>
+                  details[id] ? (
+                    <ConversationView
+                      c={details[id]}
+                      browsing={browsing.includes(id)}
+                      onBrowser={() => openBrowser(id)}
+                      onShow={show}
+                      onReview={(compare) => go({ tab: "Review", review: compare ? `${id}@${compare}` : id })}
+                      onAcknowledge={() => acknowledge(details[id]) && setAcknowledged((n) => n + 1)}
+                      reload={(from) => loadDetail(id, from)}
+                    />
+                  ) : (
+                    <main class="conversation placeholder">Loading…</main>
+                  )
+                }
+              />
+            )}
           </div>
         </div>
         <CoordinatorPanel hidden={!konduktor}>
