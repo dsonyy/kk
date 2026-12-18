@@ -82,18 +82,20 @@ func (b *Browser) connect(launch bool) (*cdp, error) {
 	home := b.s.store.dir
 	dir := filepath.Join(home, "app")
 	width, height := b.size()
-	ctx, cancel := cdpContext()
-	defer cancel()
 	// The app says which of its pages belong to which tab; a restarted kk finds them all again.
 	var open map[string]struct {
 		Targets []string `json:"targets"`
 	}
 	ask := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
 		return askApp(ctx, home, "GET", fmt.Sprintf("/tabs?width=%d&height=%d", width, height), &open)
 	}
 	c, err := attachChrome(dir)
 	if err == nil {
-		err = ask()
+		if err = ask(); err != nil {
+			c.ws.CloseNow()
+		}
 	}
 	if err != nil {
 		if !launch {
@@ -102,7 +104,7 @@ func (b *Browser) connect(launch bool) (*cdp, error) {
 		if err := launchApp(home); err != nil {
 			return nil, err
 		}
-		for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 			if c, err = attachChrome(dir); err == nil {
 				if err = ask(); err == nil {
 					break
@@ -117,6 +119,8 @@ func (b *Browser) connect(launch bool) (*cdp, error) {
 	} else {
 		log.Print("browser connected")
 	}
+	ctx, cancel := cdpContext()
+	defer cancel()
 	id, err := chromeIdentity(ctx, c)
 	if err != nil {
 		return nil, err

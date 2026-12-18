@@ -145,7 +145,7 @@ function saveFrame() {
 
 function createWindow() {
   win = new BaseWindow({ width: 1400, height: 900, ...savedFrame(), show: false, title: app.getName(), backgroundColor: "#000", autoHideMenuBar: true });
-  ui = new WebContentsView({ webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false, backgroundThrottling: false } });
+  ui = new WebContentsView({ webPreferences: { preload: path.join(__dirname, "preload.js"), spellcheck: false } });
   win.contentView.addChildView(ui);
   const fill = () => {
     const [width, height] = win.getContentSize();
