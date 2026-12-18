@@ -98,7 +98,7 @@ export function SettingsView() {
 
           <h1>Browser</h1>
           <Field label="Page width, pixels">
-            {note("browser_width", "The size of a page in kk's browser, for the agents and for you. A panel that is smaller shows the page scaled down.")}
+            {note("browser_width", "The size of a page in kk's browser while only an agent uses it. A page you look at is as large as its panel.")}
             {number("browser_width")}
           </Field>
           <Field label="Page height, pixels">{number("browser_height")}</Field>
