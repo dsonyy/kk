@@ -19,7 +19,7 @@ const formMessage = `Pick one:
 <kk:confirm name="go" label="Merge now?"/>
 </kk:form>
 
-See <kk:unknown x="1"/> and ` + "`<kk:file path=\"code\"/>`" + `.`
+See <kk:file path="app/server.go" line="12"/>, <kk:pr url="https://github.com/o/r/pull/7"/> and <kk:unknown x="1"/>, and ` + "`<kk:file path=\"code\"/>`" + `.`
 
 func TestFormsInChat(t *testing.T) {
 	e := newCoordinatorEnv(t)
@@ -52,7 +52,7 @@ func TestFormsInChat(t *testing.T) {
 	if look.UserForms != 0 || !strings.Contains(look.UserText, `<kk:form id="plan"`) {
 		t.Errorf("the user's own message draws a form: %+v", look)
 	}
-	if look.Fields != 7 || look.Code != `<kk:file path="code"/>` || !strings.Contains(look.Text, `<kk:unknown x="1"/>`) {
+	if look.Fields != 7 || look.File != "app/server.go:12" || look.Pr != "#7" || look.Code != `<kk:file path="code"/>` || !strings.Contains(look.Text, `<kk:unknown x="1"/>`) {
 		t.Errorf("the agent's message: %+v", look)
 	}
 	if look.Button != "Answer" || !look.Disabled {
@@ -104,4 +104,16 @@ func TestFormsInChat(t *testing.T) {
 	p.until(answered + `.length === 2`)
 	p.until(form + `.querySelector("input[type=radio]").checked`)
 
+	// A quote of the agent's message goes into the reply box as a tag, and shows as a quote.
+	p.eval(`(() => { const t = document.querySelector(".panels .msg.assistant .md p"); t.scrollIntoView(); const r = document.createRange(); r.selectNodeContents(t); getSelection().removeAllRanges(); getSelection().addRange(r) })()`, nil)
+	p.click(`[...document.querySelectorAll(".quote-bar button")].find((b) => b.ariaLabel === "Quote")`)
+	var reply string
+	p.eval(`document.querySelector(".panels .composer textarea").value`, &reply)
+	if !strings.HasPrefix(reply, `<kk:quote time="`) || !strings.Contains(reply, "\necho: Pick one:\n</kk:quote>") {
+		t.Fatalf("the quote in the reply box: %q", reply)
+	}
+	e.mustKK("send", id, reply+"this one")
+	p.until(`document.querySelector(".panels .msg.user .kk-quote")`)
+	p.eval(`document.querySelector(".panels .msg.user .kk-quote").scrollIntoView()`, nil)
+	p.shot("form-quote")
 }

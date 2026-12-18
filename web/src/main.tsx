@@ -31,7 +31,7 @@ import { PullRequests, reviewed } from "./prs";
 import { Queue } from "./queue";
 import { Review } from "./review";
 import { deliver, type Alert } from "./notify";
-import { own, parseTags, type Side, type Tag as KkTag } from "./tags";
+import { escape, own, parseTags, type Side, type Tag as KkTag } from "./tags";
 import { Chat, TagView, type Ui } from "./tagviews";
 import { createPortal } from "preact/compat";
 import "./app.css";
@@ -219,6 +219,10 @@ function App() {
   // A directory opens with the view the user looked at last.
   const lastView = useRef<Tab>(isView(tab) ? tab : "Agents");
   if (isView(tab)) lastView.current = tab;
+  // The review lies over the Agents or the Queue view it was opened from, which stays as it was underneath.
+  const under = useRef<Tab>("Agents");
+  if (tab === "Agents" || tab === "Queue") under.current = tab;
+  const beneath = tab === "Review" ? under.current : tab;
   const mine = sessions.filter((c) => c.project === dir);
   const shown = mine.filter((c) => matches(filter, c));
   const list = [...shown].sort(bySidebar);
@@ -277,7 +281,7 @@ function App() {
   // The session the Queue view shows, and the next one, loaded ahead so it arrives ready.
   const queued = useRef<string[]>([]);
   const [queuedIds, setQueued] = useState<string[]>([]);
-  queued.current = tab === "Queue" ? queuedIds : [];
+  queued.current = beneath === "Queue" ? queuedIds : [];
   const loadList = useCallback(
     () =>
       act(async () => {
@@ -649,9 +653,10 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {/* The review stays in the page once it was opened, so coming back to it, also from another directory, finds it as it was left. */}
+            {/* The review lies over the agents and stays in the page once it was opened, so coming back to it, also from another
+                directory, finds it as it was left. Each directory keeps its own. */}
             {reviewDirs.current.map((d) => (
-              <div key={d} class="review-keep" hidden={tab !== "Review" || d !== dir}>
+              <ReviewWindow key={d} open={tab === "Review" && d === dir} onClose={() => placeRef.current.tab === "Review" && placeRef.current.dir === d && go({ tab: under.current })}>
                 <Review
                   all={sessions}
                   sessions={inDir(d)}
@@ -661,9 +666,9 @@ function App() {
                   onPick={(at) => go({ review: at })}
                   onBack={(id) => show(id)}
                 />
-              </div>
+              </ReviewWindow>
             ))}
-            <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents" && tab !== "Queue"}>
+            <aside class="sidebar" data-scope="sidebar" hidden={beneath !== "Agents" && beneath !== "Queue"}>
               <Scope>
                 <div class="sidebar-head">
                   <Button label="New session" icon="plus" class="primary" onClick={() => setCreating(true)} />
@@ -672,7 +677,7 @@ function App() {
               </Scope>
               <div class="groups">
                 {list.length === 0 && <div class="empty">{empty}</div>}
-                {going.length > 0 && <Tiles list={going} all={sessions} open={tab === "Queue" ? queued.current.slice(0, 1) : open} onOpen={show} />}
+                {going.length > 0 && <Tiles list={going} all={sessions} open={beneath === "Queue" ? queued.current.slice(0, 1) : open} onOpen={show} />}
                 {gone.length > 0 && (
                   <Group all={sessions} name="Closed" list={gone} open={open} collapsed={!unfolded.includes(goneKey)} onCollapse={(on) => unfold(goneKey, !on)} onOpen={show} />
                 )}
@@ -680,7 +685,7 @@ function App() {
               <Glenz page={`${tab} ${dir} ${konduktor} ${sessions.length} ${open.filter((id) => details[id]).join()}`} />
               <Load />
             </aside>
-            <div class="panels" hidden={tab !== "Agents"}>
+            <div class="panels" hidden={beneath !== "Agents"}>
               {open.length === 0 && <main class="conversation placeholder">Pick a session on the left or start a new one.</main>}
               {panels.map(({ id, pinned }) =>
                 details[id] ? (
@@ -711,7 +716,7 @@ function App() {
                 ),
               )}
             </div>
-            {tab === "Queue" && (
+            {beneath === "Queue" && (
               <Queue
                 list={mine.filter((c) => !c.closed)}
                 dir={dir}
@@ -1220,9 +1225,8 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
       const rect = sel.getRangeAt(0).getBoundingClientRect();
       const box = feed.current.getBoundingClientRect();
       if (rect.bottom < box.top || rect.top > box.bottom) return setQuote(undefined);
-      const lines = text.split("\n").map((l) => `> ${l}`).join("\n");
-      const source = `(quoted from your message of ${when(e.time)}${e.id ? `, transcript id ${e.id}` : ""})`;
-      setQuote({ text: `${lines}\n${source}\n\n`, x: Math.max(4, Math.min(rect.right, window.innerWidth) - 290), y: Math.max(rect.top - 30, box.top) });
+      const quoted = `<kk:quote time="${escape(e.time)}"${e.id ? ` transcript="${escape(e.id)}"` : ""}>\n${escape(text)}\n</kk:quote>`;
+      setQuote({ text: `${quoted}\n\n`, x: Math.max(4, Math.min(rect.right, window.innerWidth) - 290), y: Math.max(rect.top - 30, box.top) });
     };
     const el = feed.current;
     document.addEventListener("selectionchange", onSelect);
@@ -2020,6 +2024,43 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
         </form>
       </Scope>
     </div>
+  );
+}
+
+// ReviewWindow opens the review over the whole page like an opened diagram, and keeps it in the page while closed.
+function ReviewWindow({ open, onClose, children }: { open: boolean; onClose: () => void; children: preact.ComponentChildren }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const d = dialog.current!;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={dialog}
+      class="overlay viewer review-window"
+      aria-label="Review"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClose={(e) => !e.currentTarget.open && onClose()}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => {
+        // Esc in a field leaves the field, as everywhere else, and the next one closes the review.
+        const at = e.target as HTMLElement;
+        if (e.key !== "Escape" || e.defaultPrevented || !at.closest("input, textarea, select, [contenteditable]")) return;
+        e.preventDefault();
+        at.blur();
+      }}
+    >
+      <Scope>
+        <div class="viewer-bar">
+          <Button label="Close" icon="close" autofocus onClick={onClose} />
+        </div>
+      </Scope>
+      {children}
+    </dialog>
   );
 }
 

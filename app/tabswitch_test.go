@@ -81,7 +81,7 @@ func TestTabSwitchesShowContentAtOnce(t *testing.T) {
 
 	p.view("Agents")
 	p.click(fmt.Sprintf(`document.querySelector("#panel-%s .conv-head button[aria-label='Review']")`, ids["alpha"]))
-	review := `document.querySelector(".review-tree .file.on")?.offsetParent && document.querySelector(".review-keep:not([hidden]) .review-file .view-line")`
+	review := `document.querySelector(".review-tree .file.on")?.offsetParent && document.querySelector(".review-window[open] .review-file .view-line")`
 	p.until(review)
 	p.dirTab("beta")
 	p.until(`document.querySelector(".review-pick")`)

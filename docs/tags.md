@@ -6,6 +6,7 @@ kk draws small XML tags with the prefix `kk:` in your messages as widgets in its
 
 - Ask the user a question or for a decision with a form: they answer with a click instead of typing.
 - Report in plain Markdown text. Draw diagrams in Mermaid code blocks, as before.
+- Point at a session, a pull request or a file with its tag.
 
 ## Forms
 
@@ -36,3 +37,10 @@ The user's answer comes to you as a message, one `kk:value` per value given, non
 ```
 
 The user can answer a form again later: the latest answer with that id counts. Text the user types instead comes as a normal message.
+
+## References
+
+- `<kk:session id="3fa2b1c0"/>` - a session, shown with its current title. Links to `session:<id>` still work.
+- `<kk:pr url="https://github.com/owner/repo/pull/12"/>` - a pull request, with its title and state when kk knows it.
+- `<kk:file path="app/server.go" line="120"/>` - a file, `line` optional.
+- `<kk:quote time="..." transcript="...">text</kk:quote>` - a quote of one of your earlier messages, which the user's reply carries.
