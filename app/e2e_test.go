@@ -1798,6 +1798,40 @@ func TestReviewTreeAndFiles(t *testing.T) {
 	}
 }
 
+// Changed lines with up to 5 unchanged lines between them are one change; 6 unchanged lines part two.
+func TestReviewChangesCloseTogetherAreOne(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	lines := func(changed ...int) string {
+		var out []string
+		for i := 1; i <= 20; i++ {
+			l := fmt.Sprint("line ", i)
+			if slices.Contains(changed, i) {
+				l += " changed"
+			}
+			out = append(out, l)
+		}
+		return strings.Join(out, "\n") + "\n"
+	}
+	git("init", "-q")
+	os.WriteFile(filepath.Join(dir, "f.txt"), []byte(lines()), 0o644)
+	git("add", ".")
+	git("commit", "-q", "-m", "first")
+	os.WriteFile(filepath.Join(dir, "f.txt"), []byte(lines(2, 8, 15)), 0o644)
+	var got []string
+	for _, ch := range reviewChanges(sides{root: dir, base: "HEAD"}, []string{"f.txt"}, map[string]string{"f.txt": "modified"}) {
+		got = append(got, fmt.Sprintf("-%d,%d +%d,%d added %d deleted %d %q", ch.OldLine, ch.OldCount, ch.NewLine, ch.NewCount, ch.Added, ch.Deleted, ch.Text))
+	}
+	if want := "-2,7 +2,7 added 2 deleted 2 \"line 2 changed\"\n-15,1 +15,1 added 1 deleted 1 \"line 15 changed\""; strings.Join(got, "\n") != want {
+		t.Fatalf("the changes:\n%s", strings.Join(got, "\n"))
+	}
+}
+
 func (e *env) threads(id string) []ReviewThread {
 	e.t.Helper()
 	_, body := e.request("GET", "/api/conversations/"+id+"/review/threads", nil)

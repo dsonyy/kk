@@ -1,0 +1,206 @@
+import type * as preact from "preact";
+import { createContext } from "preact";
+import { useContext, useEffect, useMemo, useState } from "preact/hooks";
+import { when, type Event, type PullRequest } from "./api";
+import { Button, Check, Field, Scope } from "./mnemonic";
+import { escape, parseTags, tagText, type Side, type Tag } from "./tags";
+
+// Chat is what the tags in a chat need from it: its messages, its pull requests, and a way to send a message to its
+// agent, which a chat that takes no input has not.
+export const Chat = createContext<{ events: Event[]; prs: PullRequest[]; send?: (text: string) => Promise<boolean> }>({ events: [], prs: [] });
+
+// What the views of the tags take from the chat around them: Markdown for text inside a tag, and the badge of a session.
+export type Ui = { Md: (p: { text: string; side: Side }) => preact.JSX.Element; SessionRef: (p: { id: string }) => preact.JSX.Element };
+
+type Values = Record<string, string[]>;
+
+const elements = (t: Tag) => t.children.filter((c): c is Tag => typeof c !== "string");
+const options = (field: Tag) =>
+  elements(field)
+    .filter((o) => o.name === "option")
+    .map((o) => {
+      const label = tagText(o).trim();
+      return { value: o.attrs.value ?? label, label: label || o.attrs.value || "" };
+    });
+const optional = (f: Tag) => f.attrs.optional === "true";
+const FIELDS = ["choice", "checkboxes", "dropdown", "text", "textarea", "number", "confirm"];
+
+function initial(form: Tag): Values {
+  const out: Values = {};
+  for (const f of elements(form)) {
+    const d = f.attrs.default;
+    if (!f.attrs.name || d === undefined) continue;
+    out[f.attrs.name] = f.name === "checkboxes" ? d.split(",").map((v) => v.trim()).filter(Boolean) : [d];
+  }
+  return out;
+}
+
+function valuesOf(answer: Tag): Values {
+  const out: Values = {};
+  for (const v of elements(answer)) if (v.name === "value" && v.attrs.name) (out[v.attrs.name] ??= []).push(tagText(v));
+  return out;
+}
+
+function answerText(id: string, form: Tag, values: Values) {
+  const lines = [`<kk:answer form="${escape(id)}">`];
+  for (const f of elements(form)) {
+    const name = f.attrs.name;
+    if (!name || !FIELDS.includes(f.name)) continue;
+    for (const v of values[name] ?? []) if (v.trim()) lines.push(`<kk:value name="${escape(name)}">${escape(v)}</kk:value>`);
+  }
+  lines.push("</kk:answer>");
+  return lines.join("\n");
+}
+
+// tagsOf reads the tags of one side out of the messages of a chat that hold any.
+function tagsOf(events: Event[], name: string, side: Side) {
+  const out: { tag: Tag; time: string }[] = [];
+  for (const e of events) {
+    if ((e.kind === "user") !== (side === "user") || !e.text?.includes(`<kk:${name}`)) continue;
+    for (const tag of parseTags(e.text, side).tags) if (tag.name === name) out.push({ tag, time: e.time });
+  }
+  return out;
+}
+
+function FormField({ f, values, set, disabled }: { f: Tag; values: Values; set: (name: string, v: string[]) => void; disabled: boolean }) {
+  const name = f.attrs.name ?? "";
+  const label = (f.attrs.label || name) + (optional(f) ? " (optional)" : "");
+  const now = values[name] ?? [];
+  const one = now[0] ?? "";
+  switch (f.name) {
+    case "choice":
+    case "checkboxes":
+    case "confirm": {
+      const opts = f.name === "confirm" ? [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }] : options(f);
+      const multi = f.name === "checkboxes";
+      return (
+        <fieldset class="field" disabled={disabled}>
+          <legend>{label}</legend>
+          <div class={f.name === "confirm" ? "kk-options row" : "kk-options"}>
+            {opts.map((o) => (
+              <Check
+                key={o.value}
+                type={multi ? "checkbox" : "radio"}
+                label={o.label}
+                checked={now.includes(o.value)}
+                disabled={disabled}
+                onChange={(e) => set(name, multi ? (e.currentTarget.checked ? [...now, o.value] : now.filter((v) => v !== o.value)) : [o.value])}
+              />
+            ))}
+          </div>
+        </fieldset>
+      );
+    }
+    case "dropdown":
+      return (
+        <Field label={label}>
+          <select value={one} disabled={disabled} onChange={(e) => set(name, [e.currentTarget.value])}>
+            {!options(f).some((o) => o.value === one) && <option value={one}>{one ? one : "Choose"}</option>}
+            {options(f).map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      );
+    case "text":
+    case "number":
+      return (
+        <Field label={label}>
+          {f.name === "number" ? (
+            <input type="number" value={one} disabled={disabled} onInput={(e) => set(name, [e.currentTarget.value])} />
+          ) : (
+            <input type="text" value={one} disabled={disabled} onInput={(e) => set(name, [e.currentTarget.value])} />
+          )}
+        </Field>
+      );
+    case "textarea":
+      return (
+        <Field label={label}>
+          <textarea rows={3} value={one} disabled={disabled} onInput={(e) => set(name, [e.currentTarget.value])} />
+        </Field>
+      );
+  }
+  return <p class="kk-raw">{f.source}</p>;
+}
+
+// Form draws a form an agent asks with. Its answer goes to the agent as a message; the form shows the latest answer,
+// and can be answered again. A form shown inside an answer only shows what was answered.
+function Form({ form, given, sent, readOnly }: { form: Tag; given?: Values; sent?: string; readOnly?: boolean }) {
+  const { send } = useContext(Chat);
+  const id = form.attrs.id ?? "";
+  const start = () => given ?? initial(form);
+  const [values, setValues] = useState<Values>(start);
+  const [busy, setBusy] = useState(false);
+  const key = JSON.stringify(given ?? null);
+  useEffect(() => setValues(start()), [key]);
+  const fields = elements(form);
+  const missing = fields.filter((f) => FIELDS.includes(f.name) && !optional(f) && !(values[f.attrs.name ?? ""] ?? []).some((v) => v.trim())).map((f) => f.attrs.label || f.attrs.name);
+  const off = readOnly || busy || !send;
+  const submit = async () => {
+    setBusy(true);
+    await send?.(answerText(id, form, values));
+    setBusy(false);
+  };
+  return (
+    <div class="kk-form" data-scope={`form-${id}`}>
+      <Scope>
+        {(form.attrs.title || readOnly) && <div class="kk-head">{readOnly ? `Your answer${form.attrs.title ? `: ${form.attrs.title}` : ""}` : form.attrs.title}</div>}
+        {fields.map((f, i) => (
+          <FormField key={i} f={f} values={values} disabled={off} set={(name, v) => setValues({ ...values, [name]: v })} />
+        ))}
+        {!readOnly && (
+          <div class="kk-actions">
+            {sent && <span class="muted">Answered {when(sent)}</span>}
+            <Button
+              label={sent ? "Answer again" : "Answer"}
+              icon="send"
+              class="small primary"
+              disabled={off || missing.length > 0 || !id}
+              title={!send ? "This chat takes no answers" : missing.length ? `Still to fill in: ${missing.join(", ")}` : "Send the answer to the agent"}
+              onClick={submit}
+            />
+          </div>
+        )}
+      </Scope>
+    </div>
+  );
+}
+
+function FormView({ tag }: { tag: Tag }) {
+  const { events } = useContext(Chat);
+  const id = tag.attrs.id;
+  const answers = useMemo(() => (id ? tagsOf(events, "answer", "user").filter((a) => a.tag.attrs.form === id) : []), [events, id]);
+  const last = answers[answers.length - 1];
+  return <Form form={tag} given={last && valuesOf(last.tag)} sent={last?.time} />;
+}
+
+// AnswerView shows the user's answer as the form it answers, filled in, or as a list when that form is not loaded.
+function AnswerView({ tag }: { tag: Tag }) {
+  const { events } = useContext(Chat);
+  const id = tag.attrs.form;
+  const forms = useMemo(() => tagsOf(events, "form", "agent").filter((f) => f.tag.attrs.id === id), [events, id]);
+  const values = valuesOf(tag);
+  const form = forms[forms.length - 1]?.tag;
+  if (form) return <Form form={form} given={values} readOnly />;
+  return (
+    <div class="kk-form">
+      <div class="kk-head">Your answer to {id}</div>
+      <dl>
+        {Object.entries(values).map(([k, v]) => [<dt key={`t${k}`}>{k}</dt>, <dd key={`d${k}`}>{v.join(", ")}</dd>])}
+      </dl>
+    </div>
+  );
+}
+
+// TagView draws one tag of a message.
+export function TagView({ tag, ui }: { tag: Tag; ui: Ui }) {
+  switch (tag.name) {
+    case "form":
+      return <FormView tag={tag} />;
+    case "answer":
+      return <AnswerView tag={tag} />;
+  }
+  return <span>{tag.source}</span>;
+}
