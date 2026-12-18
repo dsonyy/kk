@@ -83,7 +83,8 @@ export type Conversation = {
 };
 
 // A pull request of a session. State is open, draft, merged or closed, and empty until GitHub was asked.
-export type PullRequest = { url: string; repo: string; number: number; title: string; state: string; branch?: string; mention: boolean };
+// additions, deletions and files are the size of its change as GitHub counts it; files is 0 until GitHub was asked.
+export type PullRequest = { url: string; repo: string; number: number; title: string; state: string; branch?: string; additions: number; deletions: number; files: number; mention: boolean };
 
 // A subagent of a session. Its id is the session's id and the subagent's, joined by a colon; parent is the id of the
 // subagent that started it, empty when the session's agent did. Its usage is part of the session's.

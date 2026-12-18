@@ -364,6 +364,9 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .pr-row button:hover { border-color: var(--line-strong); position: relative; }
 .review-empty p { margin: 0 0 10px; }
 .pr .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr .size { flex: none; display: flex; gap: 6px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.pr .size .add { color: var(--diff-add-text); }
+.pr .size .del { color: var(--diff-del-text); }
 .pr .state { flex: none; display: flex; align-items: center; gap: 5px; color: var(--pr-draft); }
 .pr .state .dot { flex: none; width: 6px; height: 6px; background: currentColor; }
 .pr .state.open { color: var(--pr-open); }
