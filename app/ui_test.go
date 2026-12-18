@@ -3039,11 +3039,11 @@ func TestReviewLayout(t *testing.T) {
 	p.shot("review-layout-changed-only")
 
 	// The first comment starts the review agent, whose chat comes into the column with its message field.
-	comment := map[string]any{"path": "src/a.ts", "side": "new", "line": 3, "end": 3, "quote": "const line3 = 3 * 2;", "compare": "all", "text": "Why twice?"}
+	comment := map[string]any{"path": "src/a.ts", "side": "new", "line": 3, "end": 3, "quote": "const line3 = 3 * 2;", "compare": "all", "text": "Why double it?"}
 	if code, body := e.post("/api/conversations/"+id+"/review/threads", comment); code != 200 {
 		t.Fatalf("comment: %d %s", code, body)
 	}
 	p.until(`document.querySelector(".review-chat .conversation .feed") && document.querySelector(".review-chat .prompt textarea") && document.querySelector(".review-chat .conv-head h1")?.textContent === "Review agent"`)
-	p.until(`document.querySelector(".review-chat .feed").textContent.includes("Why twice?")`)
+	p.until(`document.querySelector(".review-chat .feed").textContent.includes("Why double it?")`)
 	p.shot("review-layout-agent")
 }
