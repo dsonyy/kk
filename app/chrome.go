@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -152,16 +155,7 @@ func (c *cdp) post(session, method string, params any) {
 	c.ws.Write(ctx, websocket.MessageText, data)
 }
 
-func chromePath() string {
-	for _, name := range []string{"google-chrome", "chromium", "chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"} {
-		if path, err := exec.LookPath(name); err == nil {
-			return path
-		}
-	}
-	return ""
-}
-
-// attachChrome connects to the Chrome that runs on the profile in dir, which wrote its DevTools port there.
+// attachChrome connects to the Chrome that runs on the user data in dir, which wrote its DevTools port there.
 func attachChrome(dir string) (*cdp, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort"))
 	if err != nil {
@@ -174,50 +168,75 @@ func attachChrome(dir string) (*cdp, error) {
 	return dialCDP("ws://127.0.0.1:" + port + path)
 }
 
-// chromeFlags are the flags kk starts Chrome with. Every tab is a window of its own, and Chrome stops drawing a window
-// it takes for covered by another, so that is switched off, with the slowing down of pages in the background.
-var chromeFlags = []string{"--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check",
-	"--disable-blink-features=AutomationControlled", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
-	"--disable-background-timer-throttling"}
-
-func chromeFlagsPath(dir string) string { return dir + ".yaml" }
-
-// staleChrome says whether the Chrome on the profile in dir was started with other flags than kk uses now.
-func staleChrome(dir string) bool {
-	var saved []string
-	data, _ := os.ReadFile(chromeFlagsPath(dir))
-	yaml.Unmarshal(data, &saved)
-	return !slices.Equal(saved, chromeFlags)
-}
-
-// launchChrome starts a headless Chrome on the profile in dir, in a session of its own so that it outlives kk: kk
-// restarts on every redeploy and connects to the same Chrome again.
-func launchChrome(dir string, width, height int) error {
-	path := chromePath()
-	if path == "" {
-		return errors.New("the browser needs Google Chrome or Chromium installed")
+// launchApp starts the kk app, whose Chromium is kk's browser, in the background and in a session of its own, so it
+// outlives kk. The app's install wrote how it is started.
+func launchApp(home string) error {
+	var app struct {
+		Command []string `yaml:"command"`
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+	data, err := os.ReadFile(filepath.Join(home, "desktop.yaml"))
+	if err == nil {
+		err = yaml.Unmarshal(data, &app)
 	}
-	os.Remove(filepath.Join(dir, "DevToolsActivePort"))
-	args := append(slices.Clone(chromeFlags), "--user-data-dir="+dir, fmt.Sprintf("--window-size=%d,%d", width, height))
-	cmd := exec.Command(path, append(args, strings.Fields(os.Getenv("KK_CHROME_FLAGS"))...)...)
+	if err != nil || len(app.Command) == 0 {
+		return errors.New("the browser needs the kk app, which just install installs")
+	}
+	cmd := exec.Command(app.Command[0], app.Command[1:]...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	go cmd.Wait()
-	data, _ := yaml.Marshal(chromeFlags)
-	return os.WriteFile(chromeFlagsPath(dir), data, 0o600)
+	return nil
 }
 
-// identity is how a page of kk's Chrome names itself to sites: as the same Chrome without "Headless", which some
-// sites refuse to sign in.
+// askApp asks the kk app for something about its tabs, over the app's socket in the kk home. The DevTools protocol
+// of an app cannot open a page, and only the app knows which page belongs to which tab.
+func askApp(ctx context.Context, home, method, path string, out any) error {
+	client := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(home, "app.sock"))
+	}}}
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, method, "http://app"+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("the kk app answered %s", resp.Status)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// retireChrome closes the headless Chrome that was kk's browser before the app was, if it still runs.
+func retireChrome(home string) {
+	dir := filepath.Join(home, "chrome")
+	c, err := attachChrome(dir)
+	if err != nil {
+		return
+	}
+	ctx, cancel := cdpContext()
+	defer cancel()
+	c.call(ctx, "", "Browser.close", nil, nil)
+	os.Remove(filepath.Join(dir, "DevToolsActivePort"))
+	log.Print("the browser of earlier versions closed")
+}
+
+// identity is how a page of kk's browser names itself to sites: as the Chrome it is, without the name of the app,
+// which some sites refuse to sign in.
 type identity struct {
 	UserAgent string         `json:"userAgent"`
 	Metadata  map[string]any `json:"userAgentMetadata"`
 }
+
+var appNames = regexp.MustCompile(`(?i) (Electron|kk)/\S+`)
 
 func chromeIdentity(ctx context.Context, c *cdp) (identity, error) {
 	var v struct {
@@ -240,7 +259,7 @@ func chromeIdentity(ctx context.Context, c *cdp) (identity, error) {
 	brands := func(v string) []map[string]string {
 		return []map[string]string{{"brand": "Google Chrome", "version": v}, {"brand": "Chromium", "version": v}, {"brand": "Not?A_Brand", "version": "99"}}
 	}
-	return identity{strings.ReplaceAll(v.UserAgent, "HeadlessChrome", "Chrome"), map[string]any{
+	return identity{appNames.ReplaceAllString(v.UserAgent, ""), map[string]any{
 		"brands": brands(major), "fullVersionList": brands(full), "platform": platform, "platformVersion": version, "architecture": arch, "model": "", "mobile": false,
 	}}, nil
 }

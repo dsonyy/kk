@@ -20,7 +20,7 @@ import { UserMessage, useRewind } from "./rewind";
 import { SettingsView } from "./settings";
 import { Button, Check, Field, Scope } from "./mnemonic";
 import { Terminal } from "./terminal";
-import { BrowserPage, BrowserPreview, BrowserView, CHOSEN_TAB, type BrowserTab } from "./browser";
+import { BrowserPage, BrowserPreview, BrowserView, type BrowserTab } from "./browser";
 import { Media, media } from "./media";
 import { Diagrams, loadDiagram, useDrawings } from "./diagrams";
 import { Logs, reportErrors } from "./logs";
@@ -471,11 +471,8 @@ function App() {
     document.querySelector(`.sidebar .tile[data-chain="${focus.id}"]`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [focus]);
   // A session opens in its own directory, unless the directory is given.
-  // Opens the Browser view on the tab of a session.
-  const openBrowser = (id: string) => {
-    localStorage.setItem(CHOSEN_TAB, id);
-    go({ tab: "Browser" });
-  };
+  // over is the session whose tab of the browser lies over the screen, which stays as it is underneath.
+  const [over, openBrowser] = useState<string>();
   const show = (id: string, to?: string) => {
     const cur = placeRef.current;
     const project = sessions.find((c) => c.id === id.split(":")[0])?.project;
@@ -576,6 +573,11 @@ function App() {
             </Scope>
           )}
           <div class="view-body">
+            {over && (
+              <div class="browser-over">
+                <BrowserPage key={over} id={over} onClose={() => openBrowser(undefined)} />
+              </div>
+            )}
             {tab === "Settings" && <SettingsView />}
             {tab === "Stats" && <Stats dir={dir} />}
             {tab === "Browser" && <BrowserView sessions={[...(dir ? inDir(dir) : sessions), ...(konduktors ?? [])]} rev={browserRev} />}
@@ -1111,7 +1113,7 @@ type ConversationViewProps = {
   onAcknowledge?: () => void;
   // The session has a tab in kk's browser.
   browsing?: boolean;
-  // Opens the Browser tab on this session's tab.
+  // Opens this session's tab of the browser over the screen.
   onBrowser?: () => void;
   // What the konduktor panel shows in place of the title.
   head?: preact.ComponentChildren;
@@ -1570,8 +1572,10 @@ function Composer({ c, exited, onResume, onSend, insert }: ComposerProps) {
           }
         }}
       />
-      <Button label="Attach" icon="file" title="Attach files, or paste or drop them" onClick={attachments.pick} />
-      <Button label="Send" icon="send" class="primary" disabled={attachments.uploading} onClick={send} />
+      <div class="composer-actions">
+        <Button label="Attach" icon="file" class="small" title="Attach files, or paste or drop them" onClick={attachments.pick} />
+        <Button label="Send" icon="send" class="small primary" disabled={attachments.uploading} onClick={send} />
+      </div>
     </div>
   );
 }
@@ -1725,8 +1729,10 @@ function KonduktorStart({ dir, name, head, onStarted }: { dir: string; name: str
               }
             }}
           />
-          <Button label="Attach" icon="file" title="Attach files, or paste or drop them" onClick={attachments.pick} />
-          <Button label="Send" icon="send" class="primary" disabled={busy || attachments.uploading} onClick={send} />
+          <div class="composer-actions">
+            <Button label="Attach" icon="file" class="small" title="Attach files, or paste or drop them" onClick={attachments.pick} />
+            <Button label="Send" icon="send" class="small primary" disabled={busy || attachments.uploading} onClick={send} />
+          </div>
         </div>
       </Scope>
     </div>
@@ -1892,9 +1898,9 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
             </span>
           </Field>
           <div class="row">
-            <Button label="Attach" icon="file" title="Attach files, or paste or drop them" onClick={attachments.pick} />
-            <Button label="Cancel" onClick={onClose} />
-            <Button label={resume ? (busy ? "Resuming" : "Resume") : busy ? "Starting" : "Start"} icon="play" class="primary" type="submit" disabled={blocked} />
+            <Button label="Attach" icon="file" class="small" title="Attach files, or paste or drop them" onClick={attachments.pick} />
+            <Button label="Cancel" class="small" onClick={onClose} />
+            <Button label={resume ? (busy ? "Resuming" : "Resume") : busy ? "Starting" : "Start"} icon="play" class="small primary" type="submit" disabled={blocked} />
           </div>
           <h1>Earlier sessions</h1>
           <input placeholder={`Filter ${past.length} earlier ${h?.label ?? harness} sessions`} value={filter} onInput={(e) => setFilter(e.currentTarget.value)} />
