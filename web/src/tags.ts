@@ -9,6 +9,10 @@ export type Side = "user" | "agent";
 export const TAGS: Record<string, { block: boolean; side?: Side }> = {
   form: { block: true, side: "agent" },
   answer: { block: true, side: "user" },
+  quote: { block: true },
+  session: { block: false },
+  pr: { block: false },
+  file: { block: false },
 };
 
 const ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
