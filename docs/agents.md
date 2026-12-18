@@ -30,6 +30,10 @@ Run `kk help` for the full list. Calls from inside a session are marked as comin
 - Messaging: `kk send <id> <text|->` types the text into that agent as if it were the user. A message to a konduktor arrives marked as coming from you; use it to ask the konduktor of a directory for work there.
 - Changing another session (`keys`, `interrupt`, `stop`, `reset`, `resume`, `close`, `title`, `escalate`, `handover`): only when the user asks for that exact action.
 
+## Talking to the user
+
+- Ask a question or for a decision with a kk form: `docs/tags.md` next to this file. Report in plain text; draw diagrams in Mermaid.
+
 ## Browser
 
 - The `browser_*` tools of the MCP server `kk` drive your own tab of kk's browser, the Chromium of the kk app. No other session uses your tab.

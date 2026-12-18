@@ -31,6 +31,9 @@ import { PullRequests, reviewed } from "./prs";
 import { Queue } from "./queue";
 import { Review } from "./review";
 import { deliver, type Alert } from "./notify";
+import { own, parseTags, type Side, type Tag as KkTag } from "./tags";
+import { Chat, TagView, type Ui } from "./tagviews";
+import { createPortal } from "preact/compat";
 import "./app.css";
 
 const COORDINATOR = "coordinator";
@@ -73,21 +76,27 @@ const columnWidths: Record<string, number> = JSON.parse(localStorage.getItem("kk
 const ticked: Record<string, boolean> = JSON.parse(localStorage.getItem("kk.ticked") || "{}");
 const taskBoxes = (box: HTMLElement) => [...box.querySelectorAll<HTMLInputElement>("li > input[type=checkbox]")];
 
-const mdCache = new Map<string, string>();
-function Markdown({ text, images = [], tasks }: { text: string; images?: Attachment[]; tasks?: string }) {
-  const key = images.length ? `${text}\0${images.map((i) => i.url).join("\0")}` : text;
-  let html = mdCache.get(key);
-  if (html === undefined) {
-    html = DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true, breaks: true }) as string);
+const mdCache = new Map<string, { html: string; tags: KkTag[] }>();
+// side says who typed the text: the user or kk into the agent, or the agent. The kk tags of the other side stay text.
+function Markdown({ text, images = [], tasks, side = "agent" }: { text: string; images?: Attachment[]; tasks?: string; side?: Side }) {
+  const key = `${side}\0${images.length ? `${text}\0${images.map((i) => i.url).join("\0")}` : text}`;
+  let parsed = mdCache.get(key);
+  if (parsed === undefined) {
+    const { text: md, tags } = parseTags(text, side);
+    let html = DOMPurify.sanitize(marked.parse(md, { async: false, gfm: true, breaks: true }) as string);
     if (images.length) {
       const box = document.createElement("template");
       box.innerHTML = html;
       showImages(box.content, images);
       html = box.innerHTML;
     }
-    mdCache.set(key, html);
+    parsed = { html, tags };
+    mdCache.set(key, parsed);
   }
+  const { html, tags } = parsed;
   const box = useRef<HTMLDivElement>(null);
+  const [slots, setSlots] = useState<HTMLElement[]>([]);
+  useLayoutEffect(() => setSlots(tags.length ? [...box.current!.querySelectorAll<HTMLElement>("[data-kk]")] : []), [html]);
   const { list, show } = useContext(Sessions);
   useLayoutEffect(() => {
     linkImages(box.current!);
@@ -107,15 +116,28 @@ function Markdown({ text, images = [], tasks }: { text: string; images?: Attachm
   }, [html, tasks]);
   const tick = (e: MouseEvent) => {
     const b = e.target as HTMLInputElement;
-    if (b.type !== "checkbox") return;
+    if (b.type !== "checkbox" || !b.matches("li > input")) return;
     e.stopPropagation();
     const key = `${tasks}/${taskBoxes(box.current!).indexOf(b)}`;
     if (b.checked === b.defaultChecked) delete ticked[key];
     else ticked[key] = b.checked;
     localStorage.setItem("kk.ticked", JSON.stringify(ticked));
   };
-  return <div ref={box} class="md" onClick={tick} dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <>
+      <div ref={box} class="md" onClick={tick} dangerouslySetInnerHTML={{ __html: html }} />
+      {slots.map((slot) => createPortal(<TagView tag={tags[Number(slot.dataset.kk)]} ui={ui} />, slot))}
+    </>
+  );
 }
+
+const ui: Ui = {
+  Md: ({ text, side }) => <Markdown text={text} side={side} />,
+  SessionRef: ({ id }) => {
+    const { list, show } = useContext(Sessions);
+    return <SessionRef id={id} list={list} show={show} />;
+  },
+};
 
 // The open panels in order. Pinned ones stay until hidden; the one marked with ~ is reused by the next session the user
 // opens, so at most one panel is unpinned.
@@ -983,11 +1005,17 @@ function Feed({ c, rewind, retry }: { c: Conversation; rewind?: Rewind; retry?: 
         </div>,
       );
     else if (e.kind === "note") out.push(<div class="note" key={i}>{e.text}</div>);
+    else if (e.kind === "user" && e.text && own(e.text))
+      out.push(
+        <div class={own(e.text) === "answer" ? "msg kk mine" : "msg kk"} key={i} title={when(e.time)} data-event={i}>
+          <Markdown text={e.text} side="user" />
+        </div>,
+      );
     else if (e.kind === "user")
       out.push(
         // Claude Code lists only real prompts in its rewind menu; those carry their transcript id.
         <UserMessage key={i} id={c.id} index={i} event={e} rewind={c.harness !== "claude" || e.id ? rewind : undefined}>
-          {e.text && <Markdown text={e.text} images={e.images} tasks={`${c.id}/${i}`} />}
+          {e.text && <Markdown text={e.text} images={e.images} tasks={`${c.id}/${i}`} side="user" />}
           <Attachments items={e.attachments ?? []} />
         </UserMessage>,
       );
@@ -1234,6 +1262,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
     <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`} style={width ? { flex: `0 0 ${width}px` } : undefined}>
       {onWidth && <ColumnResize onWidth={onWidth} />}
       <Scope>
+       <Chat.Provider value={{ events: c.events, prs: c.prs ?? [], send: sub ? undefined : (text) => send(text, []) }}>
         <header class="conv-head">
           {onPin && (
             <button
@@ -1380,14 +1409,14 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
             <Feed c={c} rewind={sub ? undefined : rewind} retry={c.status === "idle" && !sending.length && !sub ? () => send(RETRY, []) : undefined} />
             {c.queued.map((e, i) => (
               <div class="msg user queued" key={`q${i}`} title="The agent reads this message at its next step">
-                {e.text && <Markdown text={e.text} />}
+                {e.text && <Markdown text={e.text} side="user" />}
                 <Attachments items={e.attachments ?? []} />
                 <span class="queued-note">Queued</span>
               </div>
             ))}
             {sending.map((p, i) => (
-              <div class="msg user sending" key={`p${i}`}>
-                {p.text.trim() && <Markdown text={p.text} />}
+              <div class={own(p.text) === "answer" ? "msg kk mine sending" : "msg user sending"} key={`p${i}`}>
+                {p.text.trim() && <Markdown text={p.text} side="user" />}
                 <Attachments items={p.files} />
               </div>
             ))}
@@ -1445,6 +1474,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
         )}
         {(view === "chat" || view === "browser") && !sub && <Composer c={c} exited={exited || !!c.closed} onResume={resume} onSend={send} insert={composer} />}
         {scheduling && <ScheduleDialog c={c} onClose={() => setScheduling(false)} />}
+       </Chat.Provider>
       </Scope>
     </Tag>
   );
