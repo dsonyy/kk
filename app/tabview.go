@@ -7,24 +7,16 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/coder/websocket"
 )
 
-// viewer is one web client that watches a tab. It is woken when the tab has a new picture or a new state, and out
-// holds what only this viewer asked for.
+// viewer is one web client that watches a tab. It is woken when the tab has a new picture or a new state.
 type viewer struct {
 	wake chan struct{}
-	out  chan []byte
-	// need is how wide this viewer draws the page, in device pixels.
+	// need is how wide this viewer draws the picture of the page, in device pixels. One that shows the page itself,
+	// in the app, needs no picture.
 	need int
-	// A mouse reports moves and a wheel its turns faster than a page takes them, and a click must not wait behind them.
-	// So one of each is with the page at a time, and what comes meanwhile is merged into the next one.
-	flowMu           sync.Mutex
-	moving, wheeling bool
-	move, wheel      map[string]any
 }
 
 // viewState is what a viewer shows around the picture.
@@ -36,31 +28,19 @@ type viewState struct {
 	Dialog *tabDialog `json:"dialog"`
 }
 
-// viewInput is what a viewer sends: the user's mouse and keys for the page, or a command of the toolbar.
+// viewInput is what a viewer sends: a command of the toolbar. The mouse and the keys reach the page in the app.
 type viewInput struct {
-	T          string  `json:"t"`
-	Type       string  `json:"type"`
-	X          float64 `json:"x"`
-	Y          float64 `json:"y"`
-	Button     string  `json:"button"`
-	Buttons    int     `json:"buttons"`
-	ClickCount int     `json:"clickCount"`
-	DeltaX     float64 `json:"deltaX"`
-	DeltaY     float64 `json:"deltaY"`
-	Modifiers  int     `json:"modifiers"`
-	Key        string  `json:"key"`
-	Code       string  `json:"code"`
-	KeyCode    int     `json:"keyCode"`
-	Text       string  `json:"text"`
-	URL        string  `json:"url"`
-	Accept     bool    `json:"accept"`
-	Width      int     `json:"width"`
+	T      string `json:"t"`
+	Text   string `json:"text"`
+	URL    string `json:"url"`
+	Accept bool   `json:"accept"`
 }
 
-// handleTabView shows a tab to a web client: pictures as binary messages, the state as JSON, and the user's input back.
+// handleTabView shows a tab to a web client: the state as JSON, pictures as binary messages for a client that asks
+// for a width, and the commands of the toolbar back.
 func (s *Server) handleTabView(w http.ResponseWriter, r *http.Request) {
 	b := s.browser
-	tab, err := s.tabFor(r)
+	tab, err := s.tabFor(r, false)
 	if err != nil {
 		code := http.StatusInternalServerError
 		if ae, ok := err.(apiError); ok {
@@ -74,10 +54,10 @@ func (s *Server) handleTabView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.CloseNow()
-	v := &viewer{wake: make(chan struct{}, 1), out: make(chan []byte, 4)}
-	// A viewer that knows how wide it draws the page says so at once, and the picture starts at that width.
-	if width, err := strconv.Atoi(r.URL.Query().Get("width")); err == nil {
-		v.need = b.need(width)
+	v := &viewer{wake: make(chan struct{}, 1)}
+	// A step of 160 pixels lets viewers of about one size share a picture.
+	if width, err := strconv.Atoi(r.URL.Query().Get("width")); err == nil && width > 0 {
+		v.need = (min(width, 3840) + 159) / 160 * 160
 	}
 	v.wake <- struct{}{}
 	b.mu.Lock()
@@ -101,11 +81,6 @@ func (s *Server) handleTabView(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-ctx.Done():
 				return
-			case data := <-v.out:
-				if ws.Write(ctx, websocket.MessageText, data) != nil {
-					return
-				}
-				continue
 			case <-v.wake:
 			}
 			b.mu.Lock()
@@ -145,14 +120,14 @@ func (s *Server) handleTabView(w http.ResponseWriter, r *http.Request) {
 		if json.Unmarshal(data, &in) != nil {
 			continue
 		}
-		if err := b.input(ctx, tab, v, in); err != nil {
+		if err := b.input(ctx, tab, in); err != nil {
 			return
 		}
 	}
 }
 
 // input passes one message of a viewer to the page. Only a closed tab is an error.
-func (b *Browser) input(ctx context.Context, tab *Tab, v *viewer, in viewInput) error {
+func (b *Browser) input(ctx context.Context, tab *Tab, in viewInput) error {
 	c, session, err := b.top(tab)
 	if err != nil {
 		return err
@@ -160,43 +135,6 @@ func (b *Browser) input(ctx context.Context, tab *Tab, v *viewer, in viewInput) 
 	ctx, cancel := context.WithTimeout(ctx, cdpTimeout)
 	defer cancel()
 	switch in.T {
-	case "need":
-		need := b.need(in.Width)
-		b.mu.Lock()
-		changed := v.need != need
-		v.need = need
-		b.mu.Unlock()
-		if changed {
-			go b.cast(tab, false)
-		}
-	case "mouse":
-		event := map[string]any{"type": in.Type, "x": in.X, "y": in.Y, "button": in.Button, "buttons": in.Buttons,
-			"clickCount": in.ClickCount, "deltaX": in.DeltaX, "deltaY": in.DeltaY, "modifiers": in.Modifiers}
-		switch in.Type {
-		case "mouseMoved":
-			v.flow(c, session, &v.moving, &v.move, event, false)
-		case "mouseWheel":
-			v.flow(c, session, &v.wheeling, &v.wheel, event, true)
-		default:
-			// The press says where it is, so a move still waiting has nothing to add.
-			v.flowMu.Lock()
-			v.move = nil
-			v.flowMu.Unlock()
-			c.post(session, "Input.dispatchMouseEvent", event)
-		}
-	case "key":
-		c.post(session, "Input.dispatchKeyEvent", keyEvent(in.Type, in.Key, in.Code, in.KeyCode, in.Text, in.Modifiers))
-	case "text":
-		c.post(session, "Input.insertText", map[string]any{"text": in.Text})
-	case "copy":
-		var text string
-		if b.dialog(tab) == nil && evaluate(ctx, c, session, `getSelection().toString()`, &text) == nil && text != "" {
-			data, _ := json.Marshal(map[string]string{"copied": text})
-			select {
-			case v.out <- data:
-			default:
-			}
-		}
 	case "navigate":
 		c.call(ctx, session, "Page.navigate", map[string]any{"url": address(in.URL)}, nil)
 	case "back", "forward":
@@ -207,42 +145,6 @@ func (b *Browser) input(ctx context.Context, tab *Tab, v *viewer, in viewInput) 
 		b.answer(ctx, tab, c, session, in.Accept, in.Text)
 	}
 	return nil
-}
-
-// need rounds the width a viewer asks for. A step of 160 pixels keeps a resize of the panel from restarting the
-// picture all the time.
-func (b *Browser) need(width int) int {
-	page, _ := b.size()
-	return (min(max(width, 320), page*pageScale) + 159) / 160 * 160
-}
-
-// flow sends a mouse move or a wheel turn to the page, one at a time: while the page still has the last one, the next
-// waits, and a newer one replaces it, or adds its turn to it.
-func (v *viewer) flow(c *cdp, session string, busy *bool, waiting *map[string]any, event map[string]any, add bool) {
-	v.flowMu.Lock()
-	defer v.flowMu.Unlock()
-	if *busy {
-		if add && *waiting != nil {
-			event["deltaX"] = event["deltaX"].(float64) + (*waiting)["deltaX"].(float64)
-			event["deltaY"] = event["deltaY"].(float64) + (*waiting)["deltaY"].(float64)
-		}
-		*waiting = event
-		return
-	}
-	*busy = true
-	go func() {
-		for event != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			c.call(ctx, session, "Input.dispatchMouseEvent", event, nil)
-			cancel()
-			v.flowMu.Lock()
-			event, *waiting = *waiting, nil
-			if event == nil {
-				*busy = false
-			}
-			v.flowMu.Unlock()
-		}
-	}()
 }
 
 // address completes what a person types into an address bar.
@@ -286,8 +188,8 @@ const (
 	modShift
 )
 
-// editing maps the keys that, with Ctrl or Cmd, edit text. A headless Chrome has no menu that would turn the
-// shortcut into the command, so the command goes with the key.
+// editing maps the keys that, with Ctrl or Cmd, edit text. A key sent over the DevTools protocol passes no menu that
+// would turn the shortcut into the command, so the command goes with the key.
 var editing = map[string]string{"a": "selectAll", "c": "copy", "v": "paste", "x": "cut", "z": "undo", "y": "redo"}
 
 // keyEvent builds a key event of the DevTools protocol. A key with text types it; any other is a raw key.

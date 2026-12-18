@@ -21,15 +21,13 @@ func TestIconAndManifestNeedNoToken(t *testing.T) {
 	}
 }
 
-func TestDesktopShellsCompile(t *testing.T) {
-	if _, err := exec.LookPath("swiftc"); err == nil {
-		if out, err := exec.Command("swiftc", "-typecheck", "../desktop/kk.swift").CombinedOutput(); err != nil {
-			t.Errorf("desktop/kk.swift: %v\n%s", err, out)
-		}
+func TestDesktopAppParses(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("needs node")
 	}
-	if _, err := exec.LookPath("python3"); err == nil {
-		if out, err := exec.Command("python3", "-c", "import ast, sys; ast.parse(open(sys.argv[1]).read())", "../desktop/kk.py").CombinedOutput(); err != nil {
-			t.Errorf("desktop/kk.py: %v\n%s", err, out)
+	for _, file := range []string{"main.js", "preload.js"} {
+		if out, err := exec.Command("node", "--check", "../desktop/"+file).CombinedOutput(); err != nil {
+			t.Errorf("desktop/%s: %v\n%s", file, err, out)
 		}
 	}
 }
