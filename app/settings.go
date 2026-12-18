@@ -30,7 +30,7 @@ type Settings struct {
 	// ReviewHarness and ReviewModel are the program and the model of the agents that answer review comments.
 	ReviewHarness string `yaml:"review_harness" json:"review_harness"`
 	ReviewModel   string `yaml:"review_model" json:"review_model"`
-	// BrowserWidth and BrowserHeight are the size of a page in kk's browser, whatever the size of the panel that shows it.
+	// BrowserWidth and BrowserHeight are the size of a page in kk's browser while no panel shows it.
 	BrowserWidth  int `yaml:"browser_width" json:"browser_width"`
 	BrowserHeight int `yaml:"browser_height" json:"browser_height"`
 	// Notifications tells the user when a session waits for them or a konduktor wrote to them.
