@@ -119,7 +119,7 @@ export function BrowserPage({ id }: { id: string }) {
 
   useEffect(() => {
     const el = stage.current!;
-    const observer = new ResizeObserver(() => setBox({ width: el.clientWidth, height: el.clientHeight }));
+    const observer = new ResizeObserver(() => el.clientWidth && setBox({ width: el.clientWidth, height: el.clientHeight }));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);

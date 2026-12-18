@@ -49,8 +49,9 @@ type Draft = Picked & { path: string; change?: string };
 type Jump = { path: string; side: Side; line: number; thread?: Thread };
 
 // What a review looked like when the user left it, so coming back to the session finds it the same: the comparison, the
-// file, the folders opened by hand, the change they were on, and where they were in each file they read.
-type Kept = { compare: string; path: string; toggled: Record<string, boolean>; at: number; views: Map<string, unknown> };
+// file, the folders opened by hand, the change they were on, where they were in each file they read, and what it showed,
+// which is on screen at once while it is read again.
+type Kept = { compare: string; path: string; toggled: Record<string, boolean>; at: number; views: Map<string, unknown>; tree?: Tree; sides?: Sides; threads: Thread[]; approved: string[] };
 const kept = new Map<string, Kept>();
 
 // The answers the user has taken note of, by thread: how many messages it had then. An answer after that pulses.
@@ -149,21 +150,21 @@ type SessionReviewProps = { c: Conversation; visible: boolean; want: string; onC
 // want is the comparison the address asks for, such as one pull request. It wins over the one the review was left on.
 function SessionReview({ c, visible, want, onCompare, onBack, onOther }: SessionReviewProps) {
   const mem = useMemo(() => {
-    if (!kept.has(c.id)) kept.set(c.id, { compare: "all", path: "", toggled: {}, at: 0, views: new Map() });
+    if (!kept.has(c.id)) kept.set(c.id, { compare: "all", path: "", toggled: {}, at: 0, views: new Map(), threads: [], approved: [] });
     return kept.get(c.id)!;
   }, []);
   const [compare, setCompare] = useState(want || mem.compare);
-  const [tree, setTree] = useState<Tree>();
+  const [tree, setTree] = useState<Tree | undefined>(mem.tree?.compare === compare ? mem.tree : undefined);
   const [failed, setFailed] = useState("");
   const [path, setPath] = useState(mem.path);
   // The change the arrows are on, counted over every file.
   const [at, setAt] = useState(mem.at);
-  const [approved, setApproved] = useState<string[]>([]);
+  const [approved, setApproved] = useState(mem.approved);
   const [wrap, setWrap] = useState(() => localStorage.getItem("kk.review.wrap") === "on");
   const [inline, setInline] = useState(() => localStorage.getItem("kk.review.inline") === "on");
   const [blanks, setBlanks] = useState(() => localStorage.getItem("kk.review.blanks") === "on");
   const [, setNoted] = useState(0);
-  const [sides, setSides] = useState<Sides>();
+  const [sides, setSides] = useState(tree && mem.sides);
   const [fileFailed, setFileFailed] = useState("");
   const [refreshed, setRefreshed] = useState(0);
   const commented = useRef(new Set<string>());
@@ -171,8 +172,8 @@ function SessionReview({ c, visible, want, onCompare, onBack, onOther }: Session
   const treeOf = useRef("");
   // The folders the user opened or shut by hand; every other one is open when something below it changed.
   const [toggled, setToggled] = useState<Record<string, boolean>>(mem.toggled);
-  Object.assign(mem, { compare, path, toggled, at });
-  const [threads, setThreads] = useState<Thread[]>([]);
+  const [threads, setThreads] = useState(mem.threads);
+  Object.assign(mem, { compare, path, toggled, at, tree, sides, threads, approved });
   const [picked, setPicked] = useState<Picked>();
   const [draft, setDraft] = useState<Draft>();
   const [jump, setJump] = useState<Jump>();

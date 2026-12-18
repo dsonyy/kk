@@ -125,7 +125,7 @@ function Columns({ columns, series, format }: { columns: Column[]; series: Serie
   const plot = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(400);
   useEffect(() => {
-    const seen = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    const seen = new ResizeObserver(([e]) => e.contentRect.width && setWidth(e.contentRect.width));
     seen.observe(plot.current!);
     return () => seen.disconnect();
   }, []);
@@ -207,7 +207,7 @@ function Lines({ titles, labels, lines, format }: { titles: string[]; labels: st
   const plot = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(400);
   useEffect(() => {
-    const seen = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
+    const seen = new ResizeObserver(([e]) => e.contentRect.width && setWidth(e.contentRect.width));
     seen.observe(plot.current!);
     return () => seen.disconnect();
   }, []);
@@ -360,6 +360,9 @@ function Contributors({ repo, since }: { repo: Repo | null; since: string }) {
   );
 }
 
+// The last figures of each directory, shown at once when the view or the directory is opened again while new ones load.
+const repos = new Map<string, Repo>();
+
 export function Stats({ dir }: { dir: string }) {
   const [all, setRows] = useState<Row[] | null>(null);
   const [metric, setMetric] = useState<Metric>("cost");
@@ -370,7 +373,7 @@ export function Stats({ dir }: { dir: string }) {
   };
   const [repo, setRepo] = useState<Repo | null>(null);
   useEffect(() => {
-    setRepo(null);
+    setRepo(repos.get(dir) ?? null);
     if (!dir) return;
     let stop = false;
     let t = 0;
@@ -378,6 +381,7 @@ export function Stats({ dir }: { dir: string }) {
       api<Repo>("GET", `/api/contributors?dir=${encodeURIComponent(dir)}`).then(
         (r) => {
           if (stop) return;
+          repos.set(dir, r);
           setRepo(r);
           t = setTimeout(load, r.ready ? 30000 : 2000);
         },
