@@ -356,8 +356,9 @@ func (s *Server) withEvents(v *convView, c Conversation, r *http.Request) {
 		v.Events = append(v.Events, s.shown(c.ID, e))
 	}
 	for _, e := range t.Queue {
-		// A queue dies with the agent's process, and the transcript does not say so. Task notifications wait in it too.
-		if c.Status == statusWorking && e.Time.After(c.Launched) && !strings.HasPrefix(e.Text, "<") && e.Text != "" {
+		// A queue dies with the agent's process, and the transcript does not say so. Task notifications wait in it too;
+		// kk's own tags are messages.
+		if c.Status == statusWorking && e.Time.After(c.Launched) && (!strings.HasPrefix(e.Text, "<") || strings.HasPrefix(e.Text, "<kk:")) && e.Text != "" {
 			v.Queued = append(v.Queued, s.withAttachments(e))
 		}
 	}
