@@ -326,6 +326,10 @@ button .icon { flex: none; width: 12px; height: 12px; }
 .panels { flex: 1; min-width: 0; display: flex; overflow-x: auto; }
 .panels > .conversation { flex: 1 0 420px; border-right: 1px solid var(--line); }
 .panels > .conversation:last-child { border-right: 0; }
+.panels > .conversation:not(.placeholder) { position: relative; }
+.column-resize { position: absolute; top: 0; bottom: 0; right: -4px; width: 8px; cursor: col-resize; touch-action: none; z-index: 2; }
+.column-resize:hover, .column-resize.dragging { background: var(--line-strong); }
+.panels > .conversation:last-child > .column-resize { right: 0; }
 .conversation { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .conversation.placeholder { align-items: center; justify-content: center; color: var(--text-dim); }
 .conv-head { flex: none; display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 4px var(--gap); padding: 10px var(--gap); border-bottom: 1px solid var(--line); }

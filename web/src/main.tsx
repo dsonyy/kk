@@ -66,6 +66,8 @@ function SessionRef({ id, list, show }: { id: string; list: Conversation[]; show
 }
 
 // The user's own ticks of the task lists in messages, per session, message and checkbox, where they differ from the agent's.
+const columnWidths: Record<string, number> = JSON.parse(localStorage.getItem("kk.widths") || "{}");
+
 const ticked: Record<string, boolean> = JSON.parse(localStorage.getItem("kk.ticked") || "{}");
 const taskBoxes = (box: HTMLElement) => [...box.querySelectorAll<HTMLInputElement>("li > input[type=checkbox]")];
 
@@ -202,6 +204,7 @@ function App() {
   const unfold = (key: string, on: boolean) => setUnfolded(on ? [...unfolded, key] : unfolded.filter((k) => k !== key));
   const [details, setDetails] = useState<Record<string, Conversation>>({});
   const [creating, setCreating] = useState(false);
+  const [widths, setWidths] = useState(columnWidths);
   const reviewed = useRef(false);
   const loaded = useRef(new Set<string>());
   const onAlert = useRef((_: Alert) => {});
@@ -613,6 +616,12 @@ function App() {
                     onHide={() => hide(id)}
                     pinned={pinned}
                     onPin={(on) => pin(id, on)}
+                    width={widths[id]}
+                    onWidth={(w) => {
+                      columnWidths[id] = w;
+                      localStorage.setItem("kk.widths", JSON.stringify(columnWidths));
+                      setWidths({ ...columnWidths });
+                    }}
                   />
                 ) : (
                   <main key={id} id={`panel-${id}`} class="conversation placeholder">
@@ -1079,9 +1088,12 @@ type ConversationViewProps = {
   onBrowser?: () => void;
   // What the konduktor panel shows in place of the title.
   head?: preact.ComponentChildren;
+  // The column's width set by dragging its edge; without one it shares the row with the others.
+  width?: number;
+  onWidth?: (width: number) => void;
 };
 
-function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head, browsing, onBrowser }: ConversationViewProps) {
+function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head, browsing, onBrowser, width, onWidth }: ConversationViewProps) {
   const [chosen, setView] = useState<"chat" | "terminal" | "browser" | "media" | "diagrams">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
@@ -1206,7 +1218,8 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
   // The preview stands in for the tab while the panel shows something else.
   const preview = browsing && view !== "browser" && !c.closed && !sub;
   return (
-    <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`}>
+    <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`} style={width ? { flex: `0 0 ${width}px` } : undefined}>
+      {onWidth && <ColumnResize onWidth={onWidth} />}
       <Scope>
         <header class="conv-head">
           {onPin && (
@@ -1537,6 +1550,28 @@ function Composer({ c, exited, onResume, onSend, insert }: ComposerProps) {
       <Button label="Attach" icon="file" title="Attach files, or paste or drop them" onClick={attachments.pick} />
       <Button label="Send" icon="send" class="primary" disabled={attachments.uploading} onClick={send} />
     </div>
+  );
+}
+
+function ColumnResize({ onWidth }: { onWidth: (width: number) => void }) {
+  const [drag, setDrag] = useState<{ x: number; width: number }>();
+  const column = (e: PointerEvent) => (e.currentTarget as HTMLElement).parentElement!;
+  const widthAt = (e: PointerEvent) => Math.round(Math.max(320, drag!.width + e.clientX - drag!.x));
+  return (
+    <div
+      class={drag ? "column-resize dragging" : "column-resize"}
+      title="Drag to change the width of this column"
+      onPointerDown={(e) => {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        setDrag({ x: e.clientX, width: column(e).getBoundingClientRect().width });
+      }}
+      onPointerMove={(e) => drag && (column(e).style.flex = `0 0 ${widthAt(e)}px`)}
+      onPointerUp={(e) => {
+        if (!drag) return;
+        onWidth(widthAt(e));
+        setDrag(undefined);
+      }}
+    />
   );
 }
 
