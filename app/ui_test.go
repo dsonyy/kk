@@ -2333,8 +2333,15 @@ func TestReviewScreen(t *testing.T) {
 	// The address keeps the session, so a reload stays on its review.
 	p.call("Page.reload", nil)
 	p.until(`document.querySelector(".review-head h1")?.textContent === "Title: Export invoices as" && document.querySelector(".review-tree .file.on")`)
+	// The review lies over the chats, which stay as they were underneath; Esc closes it and they are back.
+	p.until(fmt.Sprintf(`document.querySelector(".review-window").open && document.querySelector("#panel-%s .feed").getClientRects().length > 0`, id))
+	p.press("Escape", 27, "")
+	p.until(fmt.Sprintf(`!document.querySelector(".review-window").open && document.querySelector("#panel-%s .feed").getClientRects().length > 0 && location.hash.startsWith("#agents/")`, id))
+	p.shot("review-closed")
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	p.until(`document.querySelector(".review-window").open && document.querySelector(".review-tree .file.on")`)
 	p.click(`document.querySelector(".review-head button[aria-label='Back to chat']")`)
-	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .feed") && document.querySelector(".review-keep").hidden`, id))
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .feed") && !document.querySelector(".review-window").open`, id))
 }
 
 func TestReviewCommentsInline(t *testing.T) {
@@ -2609,10 +2616,10 @@ func TestReviewChangesOneByOne(t *testing.T) {
 	scroll := `document.querySelector(".review-editor").getBoundingClientRect().top - document.querySelector(".review-thread").getBoundingClientRect().top`
 	p.until(scroll + ` < -100`)
 	p.eval(scroll, &top)
-	p.click(`[...document.querySelectorAll("nav.views button")].find((b) => b.textContent === "Agents")`)
-	p.until(`document.querySelector(".review-keep").hidden && document.querySelector(".sidebar .tile")`)
+	p.click(`document.querySelector(".review-window .viewer-bar button[aria-label='Close']")`)
+	p.until(`!document.querySelector(".review-window").open && document.querySelector(".sidebar .tile")`)
 	p.click(`[...document.querySelectorAll("nav.views button")].find((b) => b.textContent === "Review")`)
-	p.until(`!document.querySelector(".review-keep").hidden && ` + at + ` === "Change 2 of 3" && document.querySelector(".review-thread .said.review")`)
+	p.until(`document.querySelector(".review-window").open && ` + at + ` === "Change 2 of 3" && document.querySelector(".review-thread .said.review")`)
 	p.until(fmt.Sprintf(`Math.abs((%s) - (%v)) <= 2`, scroll, top))
 	// Another file and back keeps the place too.
 	p.click(`[...document.querySelectorAll(".review-tree .file")].find((li) => li.textContent.startsWith("b.ts"))`)
@@ -2997,7 +3004,7 @@ func TestReviewOfEachPullRequest(t *testing.T) {
 	}
 	p.eval(`document.activeElement?.blur()`, nil)
 	p.press(key, int(strings.ToUpper(key)[0]), key)
-	p.until(compare + ` === "pr:4" && !document.querySelector(".review-keep").hidden`)
+	p.until(compare + ` === "pr:4" && document.querySelector(".review-window").open`)
 	p.click(back)
 
 	// A session without a pull request keeps the one button, which opens everything it changed.
