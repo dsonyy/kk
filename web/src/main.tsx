@@ -1967,8 +1967,12 @@ function ReviewWindow({ open, onClose, children }: { open: boolean; onClose: () 
       ref={dialog}
       class="overlay viewer review-window"
       aria-label="Review"
-      onClose={onClose}
-      onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClose={(e) => !e.currentTarget.open && onClose()}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => {
         // Esc in a field leaves the field, as everywhere else, and the next one closes the review.
         const at = e.target as HTMLElement;
@@ -1979,7 +1983,7 @@ function ReviewWindow({ open, onClose, children }: { open: boolean; onClose: () 
     >
       <Scope>
         <div class="viewer-bar">
-          <Button label="Close" icon="close" autofocus onClick={() => dialog.current!.close()} />
+          <Button label="Close" icon="close" autofocus onClick={onClose} />
         </div>
       </Scope>
       {children}
