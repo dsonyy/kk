@@ -36,6 +36,13 @@ export function PullRequests({ c, onReview }: { c: Conversation; onReview?: (com
           <a class="pr" href={p.url} target="_blank" rel="noreferrer" title={tip(p)}>
             <span class="mono">#{p.number}</span>
             {p.title && <span class="name">{p.title}</span>}
+            {p.files > 0 && (
+              <span class="size" title={`${p.additions} ${p.additions === 1 ? "line" : "lines"} added and ${p.deletions} removed in ${p.files} ${p.files === 1 ? "file" : "files"}`}>
+                <span class="add">+{p.additions}</span>
+                <span class="del">−{p.deletions}</span>
+                <span>{p.files === 1 ? "1 file" : `${p.files} files`}</span>
+              </span>
+            )}
             {p.state && (
               <span class={`state ${p.state}`}>
                 <i class="dot" />

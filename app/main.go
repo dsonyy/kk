@@ -115,7 +115,7 @@ func serve() error {
 		store: store, bin: bin, token: token, settings: loadSettings(store.dir),
 		tails: map[string]*Tail{}, subagents: map[string]*Tail{}, metas: map[string]metaFile{}, peeks: map[string]*peek{}, subs: map[chan string]bool{},
 		controls: map[string]time.Time{}, raises: map[string]int{}, watches: map[string]*watch{}, alerted: map[string]alertState{}, claims: map[string]time.Time{}, notices: map[string]notice{}, handovers: map[string]string{}, roster: map[string][]string{},
-		reviews: newReviews(store.dir), reviewPending: map[string][]string{}, reviewSeen: map[string]snapshot{}, prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{}, prHeads: map[string]prHeadTry{},
+		reviews: newReviews(store.dir), reviewPending: map[string][]string{}, reviewSeen: map[string]snapshot{}, prWork: make(chan string, 4096), prAsked: map[string]time.Time{}, prLater: map[string]bool{}, prRefs: map[string]map[string]bool{}, prSeen: map[string]bool{}, prHeads: map[string]prHeadTry{}, reviewCache: map[string]reviewed{},
 	}
 	s.browser = &Browser{s: s, tabs: map[string]*Tab{}}
 	// A Chrome left by the kk before this one is found now, so its tabs and a spare page are there when first asked for.
