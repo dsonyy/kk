@@ -235,7 +235,11 @@ function App() {
   const [details, setDetails] = useState<Record<string, Conversation>>({});
   const [creating, setCreating] = useState(false);
   const [widths, setWidths] = useState(columnWidths);
-  const reviewed = useRef(false);
+  // The directories whose review was opened; each keeps its own in the page.
+  const reviewDirs = useRef<string[]>([]);
+  if (tab === "Review" && !reviewDirs.current.includes(dir)) reviewDirs.current.push(dir);
+  const opened = useRef<Partial<Record<Tab, boolean>>>({});
+  const reviews = useRef<Record<string, string>>({});
   const loaded = useRef(new Set<string>());
   const onAlert = useRef((_: Alert) => {});
   const onOpen = useRef((_: string) => {});
@@ -251,8 +255,9 @@ function App() {
     const cur = placeRef.current;
     const p = { ...cur, ...next };
     if (next.dir !== undefined && next.dir !== cur.dir && !next.panels) p.panels = storedPanels()[p.dir] ?? [];
-    // The session under review belongs to the directory it was opened in.
-    if (next.dir !== undefined && next.dir !== cur.dir && next.review === undefined) p.review = "";
+    // The session under review belongs to the directory it was opened in, and coming back to the directory brings it back.
+    if (next.dir !== undefined && next.dir !== cur.dir) reviews.current[cur.dir] = cur.review;
+    if (next.dir !== undefined && next.dir !== cur.dir && next.review === undefined) p.review = reviews.current[p.dir] ?? "";
     placeRef.current = p;
     setPlace(p);
     const stored = { ...storedPanels(), [p.dir]: p.panels };
@@ -301,10 +306,8 @@ function App() {
         await api("POST", `/api/conversations/${id}/seen`, {});
       }
     } catch (e) {
-      if (!isOpen(id)) {
-        if (!queued.current.includes(id) && id !== reviewer.current) setDetails(({ [id]: _, ...d }) => d);
-        return;
-      }
+      // A session out of sight keeps what it showed: the refresh is tried again when it is shown.
+      if (!isOpen(id)) return;
       // A failed load, such as during a server restart, leaves a pinned panel that has something to show.
       if (!(placeRef.current.panels.find((p) => p.id === id)?.pinned && loaded.current.has(id))) hide(id);
       flash((e as Error).message);
@@ -403,6 +406,11 @@ function App() {
   const tabDirs = [...new Set([...live, ...kept.filter((d) => projects.includes(d)), ...(dir ? [dir] : [])])]
     .filter((d) => d === dir || !hidden.includes(d))
     .sort((a, b) => byName(label(a), label(b)));
+  // The open sessions of the other directory tabs load in the background, so switching to one shows them at once.
+  useEffect(() => {
+    const stored = storedPanels();
+    for (const d of tabDirs) if (d !== dir) for (const p of stored[d] ?? []) if (!loaded.current.has(p.id)) loadDetail(p.id);
+  }, [tabDirs.join("\n")]);
   useEffect(() => {
     if (!konduktors || tabDirs.join("\n") === kept.join("\n")) return;
     localStorage.setItem("kk.tabs", JSON.stringify(tabDirs));
@@ -629,20 +637,38 @@ function App() {
               </div>
             )}
             {tab === "Settings" && <SettingsView />}
-            {tab === "Stats" && <Stats dir={dir} />}
-            {tab === "Browser" && <BrowserView sessions={[...(dir ? inDir(dir) : sessions), ...(konduktors ?? [])]} rev={browserRev} />}
+            {/* Stats and Browser stay in the page once opened too, so coming back shows them at once while they refresh. */}
+            {(opened.current.Stats ||= tab === "Stats") && (
+              <div class="view-keep" hidden={tab !== "Stats"}>
+                <Stats dir={dir} />
+              </div>
+            )}
+            {(opened.current.Browser ||= tab === "Browser") && (
+              <div class="view-keep" hidden={tab !== "Browser"}>
+                <BrowserView sessions={[...(dir ? inDir(dir) : sessions), ...(konduktors ?? [])]} rev={browserRev} />
+              </div>
+            )}
             {tab === "Logs" && <Logs />}
             {tab === "Tmux" && (
               <main class="tmux">
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {/* The review lies over the agents and stays in the page once it was opened, so coming back to it finds it as it was left. */}
-            {(reviewed.current ||= tab === "Review") && (
-              <ReviewWindow open={tab === "Review"} onClose={() => placeRef.current.tab === "Review" && go({ tab: under.current })}>
-                <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} chat={reviewChat} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
+            {/* The review lies over the agents and stays in the page once it was opened, so coming back to it, also from another
+                directory, finds it as it was left. Each directory keeps its own. */}
+            {reviewDirs.current.map((d) => (
+              <ReviewWindow key={d} open={tab === "Review" && d === dir} onClose={() => placeRef.current.tab === "Review" && placeRef.current.dir === d && go({ tab: under.current })}>
+                <Review
+                  all={sessions}
+                  sessions={inDir(d)}
+                  shown={tab === "Review" && d === dir}
+                  at={d === dir ? place.review : (reviews.current[d] ?? "")}
+                  chat={d === dir ? reviewChat : null}
+                  onPick={(at) => go({ review: at })}
+                  onBack={(id) => show(id)}
+                />
               </ReviewWindow>
-            )}
+            ))}
             <aside class="sidebar" data-scope="sidebar" hidden={beneath !== "Agents" && beneath !== "Queue"}>
               <Scope>
                 <div class="sidebar-head">
