@@ -29,14 +29,17 @@ export type Draft = { key: number; name: string; url?: string; path?: string };
 
 let drafts = 0;
 
-export function useAttachments() {
-  const [items, setItems] = useState<Draft[]>([]);
+export function useAttachments(kept?: Attachment[], uploaded?: (a: Attachment) => void) {
+  const [items, setItems] = useState<Draft[]>(() => (kept ?? []).map((a) => ({ ...a, key: ++drafts })));
   const add = (files: Iterable<File>) => {
     for (const file of files) {
       const key = ++drafts;
       setItems((list) => [...list, { key, name: file.name }]);
       upload(file).then(
-        (a) => setItems((list) => list.map((d) => (d.key === key ? { key, ...a } : d))),
+        (a) => {
+          setItems((list) => list.map((d) => (d.key === key ? { key, ...a } : d)));
+          uploaded?.(a);
+        },
         (e) => {
           setItems((list) => list.filter((d) => d.key !== key));
           flash(`${file.name}: ${(e as Error).message}`);
@@ -51,7 +54,8 @@ export function useAttachments() {
     input.onchange = () => add(input.files ?? []);
     input.click();
   };
-  return { items, setItems, add, pick, uploading: items.some((d) => !d.path) };
+  const put = (a: Attachment) => setItems((list) => [...list, { ...a, key: ++drafts }]);
+  return { items, setItems, add, put, pick, uploading: items.some((d) => !d.path) };
 }
 
 // The agent gets each attachment as a line with its path, after the text.
@@ -173,6 +177,7 @@ export function PromptInput({ value, onValue, skills, attachments, up, onEnter, 
       <Attachments items={attachments.items} onRemove={(i) => attachments.setItems(attachments.items.filter((_, at) => at !== i))} />
       <textarea
         {...rest}
+        data-draft
         ref={area}
         value={value}
         onPaste={(e) => {

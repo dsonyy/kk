@@ -1,8 +1,13 @@
+import { saving } from "./drafts";
+
 const app = !!(window as { webkit?: { messageHandlers?: { kk?: unknown } } }).webkit?.messageHandlers?.kk;
 const taken = "kk.fromBrowser";
 
+// A field whose draft the server keeps does not hold the page back once the draft is saved.
 export const idle = () =>
-  ![...document.querySelectorAll("textarea")].some((t) => t.value.trim()) && !document.activeElement?.matches("input, textarea, select, [contenteditable]");
+  ![...document.querySelectorAll<HTMLTextAreaElement>("textarea:not([data-draft])")].some((t) => t.value.trim()) &&
+  !saving() &&
+  !document.activeElement?.matches("input, textarea, select, [contenteditable]");
 
 function parse(text: string | null) {
   try {
