@@ -875,3 +875,19 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .review-editor .review-current-first { border-top: 1px solid var(--text-strong); }
 .review-editor .review-current-last { border-bottom: 1px solid var(--text-strong); }
 .review-changes li.on { outline: 1px solid var(--text-strong); outline-offset: -1px; }
+
+/* Queue: one waiting session at a time; the answered one leaves to the left and the next arrives from the right. */
+.queue { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.queue-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--gap); padding: 6px var(--gap); border-bottom: 1px solid var(--line); background: var(--surface); }
+.queue-stage { position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; }
+.queue-item { flex: 1; min-width: 0; display: flex; background: var(--bg); }
+.queue-item.arrive { animation: queue-arrive .25s ease-out; }
+.queue-item.leave { position: absolute; inset: 0; z-index: 1; animation: queue-leave .25s ease-in forwards; pointer-events: none; }
+@keyframes queue-arrive { from { transform: translateX(100%); } }
+@keyframes queue-leave { to { transform: translateX(-100%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .queue-item.arrive, .queue-item.leave { animation: none; } }
+.queue-idle { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 24px; width: min(640px, 100%); margin: 0 auto; padding: var(--gap); }
+.queue-idle h1 { margin: 0; font-size: 16px; color: var(--text-strong); }
+.queue-idle section { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.queue-idle p { margin: 0; }
+.queue-idle .composer { align-self: stretch; padding: 0; border: 0; background: none; }
