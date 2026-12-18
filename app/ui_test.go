@@ -1404,6 +1404,30 @@ func TestDraftsSurvive(t *testing.T) {
 	p.until(prompt + `?.value === "a new task"`)
 }
 
+// The prompt of the Queue tab, with nothing waiting, keeps its text across views and reloads.
+func TestQueuePromptSurvives(t *testing.T) {
+	e := newEnv(t)
+	p := e.openPage(1600, 900)
+	view := func(name string) {
+		t.Helper()
+		p.click(fmt.Sprintf(`[...document.querySelectorAll("nav.views .tab")].find((a) => a.textContent.trim() === %q)`, name))
+	}
+	box := `document.querySelector(".queue-idle textarea")`
+	view("Queue")
+	p.until(box)
+	p.eval(`(() => { const a = `+box+`; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(a, "next idea"); a.dispatchEvent(new Event("input", { bubbles: true })) })()`, nil)
+	view("Agents")
+	p.until(`!` + box)
+	view("Queue")
+	p.until(box + `?.value === "next idea"`)
+	time.Sleep(time.Second)
+	p.eval(`window.loaded = 1`, nil)
+	p.call("Page.reload", nil)
+	p.until(`window.loaded === undefined && document.querySelector("nav.views")`)
+	view("Queue")
+	p.until(box + `?.value === "next idea"`)
+}
+
 func TestStarredSessions(t *testing.T) {
 	e := newEnv(t)
 	long := "Investigate why the nightly pipeline fails on the main branch only and fix the flaky integration tests for good"
