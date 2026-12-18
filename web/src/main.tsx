@@ -16,7 +16,8 @@ import { CardTitle, Star } from "./card";
 import { arrange, ChainLinks, ChainRefs, type Chains } from "./chain";
 import { AgentsFold, AgentTile, agentState, useUnfolded } from "./subagents";
 import { byActivity, byName, bySidebar, Filters, matches, shortName, useFilter, acknowledge, blinks } from "./filter";
-import { Attachments, PromptInput, useAttachments, useSkills, withPaths } from "./prompt";
+import { keep, useDraft } from "./drafts";
+import { Attachments, PromptInput, useSkills, withPaths } from "./prompt";
 import { UserMessage, useRewind } from "./rewind";
 import { SettingsView } from "./settings";
 import { Button, Check, Field, Scope } from "./mnemonic";
@@ -181,7 +182,7 @@ localStorage.removeItem("kk.konduktorPin");
 // a page that still differs after that does not load again.
 let serverBuild = "";
 
-// Unsent text and a field being edited keep the old build until the text is sent or cleared and the field left.
+// Unsent text that is not kept as a draft and a field being edited keep the old build until the text is sent or cleared and the field left.
 function reloadIfStale() {
   const page = document.querySelector("meta[name=kk-build]")?.getAttribute("content");
   if (!page || !serverBuild || serverBuild === page || sessionStorage.getItem("kk.reloadedFor") === serverBuild) return;
@@ -1583,10 +1584,9 @@ type ComposerProps = {
 };
 
 function Composer({ c, exited, onResume, onSend, insert }: ComposerProps) {
-  const [text, setText] = useState("");
+  const { text, setText, attachments } = useDraft(`chat ${c.id}`);
   const area = useRef<HTMLTextAreaElement>(null);
   const skills = useSkills(c.harness, c.dir);
-  const attachments = useAttachments();
   insert.current = (quoted) => {
     setText((cur) => (cur.trim() ? cur.replace(/\n*$/, "\n\n") : "") + quoted);
     requestAnimationFrame(() => {
@@ -1775,10 +1775,9 @@ function KonduktorPick({ dirs, shown, of, label, tab, onPick }: PickProps) {
 
 // The panel of a directory whose konduktor has not started: the first message starts it.
 function KonduktorStart({ dir, name, head, onStarted }: { dir: string; name: string; head: preact.ComponentChildren; onStarted: (k: Conversation) => void }) {
-  const [text, setText] = useState("");
+  const { text, setText, attachments } = useDraft(`konduktor ${dir}`);
   const [busy, setBusy] = useState(false);
   const skills = useSkills("claude", dir);
-  const attachments = useAttachments();
   const send = () => {
     if (busy || attachments.uploading || (!text.trim() && !attachments.items.length)) return;
     setBusy(true);
@@ -1787,6 +1786,7 @@ function KonduktorStart({ dir, name, head, onStarted }: { dir: string; name: str
         const k = await api<Conversation>("POST", "/api/konduktors", { dir, prompt: withPaths(text, attachments.items as Attachment[]) });
         setText("");
         attachments.setItems([]);
+        keep(`konduktor ${dir}`, { text: "" });
         onStarted(k);
       } finally {
         setBusy(false);
@@ -1839,7 +1839,7 @@ function span(from: string, to: string): string {
 function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: () => void; onCreated: (c: Conversation) => void }) {
   const [harnesses, setHarnesses] = useState<Harness[]>([]);
   const [dirs, setDirs] = useState<string[]>([]);
-  const [prompt, setPrompt] = useState("");
+  const { text: prompt, setText: setPrompt, attachments } = useDraft("new");
   const [harness, setHarness] = useState(localStorage.getItem("kk.harness") || "claude");
   const [models, setModels] = useState<Record<string, string>>(() => JSON.parse(localStorage.getItem("kk.models") || "{}"));
   // The directory shown, or the one used last.
@@ -1900,7 +1900,6 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
 
   const h = harnesses.find((x) => x.name === harness);
   const skills = useSkills(harness, dir);
-  const attachments = useAttachments();
   const empty = !prompt.trim() && !attachments.items.length;
   const blocked = busy || attachments.uploading || (!resume && empty);
   const model = h && h.models.includes(models[harness] ?? "") ? models[harness] ?? "" : h?.models[0] ?? "";
@@ -1917,6 +1916,7 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
         localStorage.setItem("kk.dir", dir);
         localStorage.setItem("kk.worktree", worktree ? "1" : "");
         localStorage.setItem("kk.managed", managed ? "1" : "");
+        keep("new", { text: "" });
         onCreated(c);
       } finally {
         setBusy(false);

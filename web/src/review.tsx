@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { act, api, flash, when, type Conversation } from "./api";
 import { Button, Field, Scope } from "./mnemonic";
 import type { Diff, Picked, Side, Zone } from "./diff";
+import { draft as keptDraft, keep as keepDraft } from "./drafts";
 
 type Entry = { path: string; status?: "modified" | "added" | "deleted" };
 type Choice = { key: string; label: string };
@@ -45,7 +46,7 @@ function folders(files: Entry[]): Folder {
 
 type Message = { from: "user" | "review" | "session"; text: string; time: string };
 type Thread = { id: string; path: string; side: Side; line: number; end: number; quote: string; compare: string; change?: string; resolved: boolean; messages: Message[] };
-type Draft = Picked & { path: string; change?: string };
+type Draft = Picked & { path: string; compare: string; change?: string };
 // A place to bring into view: a line of one side of a file, or the lines a thread is about.
 type Jump = { path: string; side: Side; line: number; thread?: Thread };
 
@@ -151,8 +152,10 @@ type SessionReviewProps = { c: Conversation; visible: boolean; chat: preact.Comp
 
 // want is the comparison the address asks for, such as one pull request. It wins over the one the review was left on.
 function SessionReview({ c, visible, chat, want, onCompare, onBack, onOther }: SessionReviewProps) {
+  // A comment left unsent before the page was loaded is where the review opens.
+  const unsent = keptDraft(`comment ${c.id}`)?.place as Draft | undefined;
   const mem = useMemo(() => {
-    if (!kept.has(c.id)) kept.set(c.id, { compare: "all", path: "", toggled: {}, at: 0, views: new Map(), threads: [], approved: [] });
+    if (!kept.has(c.id)) kept.set(c.id, { compare: unsent?.compare ?? "all", path: unsent?.path ?? "", toggled: {}, at: 0, views: new Map(), threads: [], approved: [] });
     return kept.get(c.id)!;
   }, []);
   const [compare, setCompare] = useState(want || mem.compare);
@@ -179,8 +182,14 @@ function SessionReview({ c, visible, chat, want, onCompare, onBack, onOther }: S
   const [threads, setThreads] = useState(mem.threads);
   Object.assign(mem, { compare, path, toggled, at, tree, sides, threads, approved });
   const [picked, setPicked] = useState<Picked>();
-  const [draft, setDraft] = useState<Draft>();
-  const [jump, setJump] = useState<Jump>();
+  const [draft, setDraft] = useState<Draft | undefined>(unsent);
+  const [jump, setJump] = useState<Jump | undefined>(() => (unsent && unsent.path === mem.path ? { path: unsent.path, side: unsent.side, line: unsent.line } : undefined));
+  const drafting = draft && draft.path === path && draft.compare === compare ? draft : undefined;
+  // A new comment takes the place of one left unsent elsewhere.
+  const write = (d: Draft) => {
+    keepDraft(`comment ${c.id}`, { text: "" });
+    setDraft(d);
+  };
   // The elements the threads are drawn into, which the editor places under their lines.
   const hosts = useRef(new Map<string, HTMLElement>());
   const host = (key: string) => {
@@ -263,7 +272,7 @@ function SessionReview({ c, visible, chat, want, onCompare, onBack, onOther }: S
   const placed: Zone[] = text
     ? [
         ...here.map((t) => ({ key: t.id, side: t.side, line: lineOf(t, t.side === "old" ? file.old : file.new), el: host(t.id) })),
-        ...(draft && draft.path === path ? [{ key: "draft", side: draft.side, line: draft.end, el: host("draft") }] : []),
+        ...(drafting ? [{ key: "draft", side: drafting.side, line: drafting.end, el: host("draft") }] : []),
       ]
     : [];
   const changes = tree?.changes ?? [];
@@ -372,15 +381,12 @@ function SessionReview({ c, visible, chat, want, onCompare, onBack, onOther }: S
     keep();
     setCompare(want);
   }, [want]);
-  // A comment being written belongs to its file and comparison.
-  useEffect(() => {
-    setDraft((d) => (d && d.path === path ? d : undefined));
-    setPicked(undefined);
-  }, [path, compare]);
+  // A comment being written belongs to its file and comparison, and is there again on coming back to them.
+  useEffect(() => setPicked(undefined), [path, compare]);
 
   const comment = (text: string) =>
     act(async () => {
-      const { path: file, ...at } = draft!;
+      const { path: file, compare: _, ...at } = draft!;
       const made = await api<{ warning?: string }>("POST", `/api/conversations/${c.id}/review/threads`, { ...at, path: file, compare, text });
       setDraft(undefined);
       setPicked(undefined);
@@ -415,7 +421,7 @@ function SessionReview({ c, visible, chat, want, onCompare, onBack, onOther }: S
     const had = feedback.get(ch.id);
     goTo(changes.indexOf(ch));
     if (had) return open(had);
-    setDraft({ path: ch.path, side: sideOf(ch), line: lineOfChange(ch), end: endOfChange(ch), quote: ch.quote, change: ch.id });
+    write({ path: ch.path, compare, side: sideOf(ch), line: lineOfChange(ch), end: endOfChange(ch), quote: ch.quote, change: ch.id });
   };
   const pickFile = (p: string) => {
     keep();
@@ -606,9 +612,24 @@ function SessionReview({ c, visible, chat, want, onCompare, onBack, onOther }: S
             {fileFailed && <p class="review-empty">{fileFailed}</p>}
             {tree && !path && <p class="review-empty">Nothing changed. Choose a file on the left to read it.</p>}
             <div class="review-editor" ref={box} hidden={!text} />
-            {picked && !draft && createPortal(<Button label="Comment" class="small primary" onClick={() => setDraft({ ...picked, path })} />, pickHost)}
+            {picked && !drafting && createPortal(<Button label="Comment" class="small primary" onClick={() => write({ ...picked, path, compare })} />, pickHost)}
             {text && here.map((t) => createPortal(<ThreadView key={t.id} c={c} t={t} gone={lineOf(t, t.side === "old" ? file.old : file.new) === 0} onNote={took} />, host(t.id)))}
-            {draft && draft.path === path && createPortal(<Compose label={draft.change ? "Send feedback" : "Comment"} hint={draft.change ? "What is wrong with this change?" : undefined} onSend={comment} onCancel={() => setDraft(undefined)} />, host("draft"))}
+            {drafting &&
+              createPortal(
+                <Compose
+                  key={`${drafting.side} ${drafting.line} ${drafting.end}`}
+                  name={`comment ${c.id}`}
+                  place={drafting}
+                  label={drafting.change ? "Send feedback" : "Comment"}
+                  hint={drafting.change ? "What is wrong with this change?" : undefined}
+                  onSend={comment}
+                  onCancel={() => {
+                    keepDraft(`comment ${c.id}`, { text: "" });
+                    setDraft(undefined);
+                  }}
+                />,
+                host("draft"),
+              )}
           </section>
           <div class="review-chat">{chat}</div>
         </div>
@@ -617,10 +638,11 @@ function SessionReview({ c, visible, chat, want, onCompare, onBack, onOther }: S
   );
 }
 
-type ComposeProps = { label: string; hint?: string; onSend: (text: string) => void; onCancel?: () => void; onResolve?: () => void; onType?: () => void };
+type ComposeProps = { name: string; place?: Draft; label: string; hint?: string; onSend: (text: string) => void; onCancel?: () => void; onResolve?: () => void; onType?: () => void };
 
-function Compose({ label, hint, onSend, onCancel, onResolve, onType }: ComposeProps) {
-  const [text, setText] = useState("");
+function Compose({ name, place, label, hint, onSend, onCancel, onResolve, onType }: ComposeProps) {
+  const [text, setText] = useState(() => keptDraft(name)?.text ?? "");
+  useLayoutEffect(() => keepDraft(name, { text, place }), [text]);
   const input = useRef<HTMLTextAreaElement>(null);
   // The editor puts the box into the page after it is drawn, so the focus waits for that.
   useEffect(() => {
@@ -636,6 +658,7 @@ function Compose({ label, hint, onSend, onCancel, onResolve, onType }: ComposePr
       <div class="review-compose">
         <textarea
           ref={input}
+          data-draft
           rows={2}
           value={text}
           placeholder={hint ?? (onCancel ? "Ask or comment on these lines" : "Reply")}
@@ -687,6 +710,7 @@ function ThreadView({ c, t, gone, onNote }: { c: Conversation; t: Thread; gone: 
       ))}
       {waiting && <p class="note">The review agent is answering…</p>}
       <Compose
+        name={`reply ${c.id} ${t.id}`}
         label="Reply"
         onType={() => onNote(t)}
         onSend={(text) =>

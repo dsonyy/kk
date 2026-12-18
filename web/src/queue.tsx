@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useState } from "preact/hooks";
 import { act, api, type Attachment, type Conversation } from "./api";
 import { lastActive } from "./filter";
 import { Button, Scope } from "./mnemonic";
-import { PromptInput, useAttachments, useSkills, withPaths } from "./prompt";
+import { keep, useDraft } from "./drafts";
+import { PromptInput, useSkills, withPaths } from "./prompt";
 
 const REVIEW = "Look over this project and its priorities, and propose what to do next.";
 
@@ -83,12 +84,11 @@ export function Queue({ list, dir, konduktor, onCurrent, chat, onStarted }: Prop
 }
 
 function Idle({ dir, konduktor, onStarted }: { dir: string; konduktor?: Conversation; onStarted: () => void }) {
-  const [text, setText] = useState("");
+  const { text, setText, attachments } = useDraft(`queue ${dir}`);
   const [busy, setBusy] = useState(false);
   const [asked, setAsked] = useState(false);
   const harness = localStorage.getItem("kk.harness") || "claude";
   const skills = useSkills(harness, dir);
-  const attachments = useAttachments();
   const run = (work: () => Promise<void>) => {
     setBusy(true);
     act(async () => {
@@ -113,6 +113,7 @@ function Idle({ dir, konduktor, onStarted }: { dir: string; konduktor?: Conversa
       await api("POST", "/api/conversations", { harness, model, dir, prompt: withPaths(text, attachments.items as Attachment[]), worktree: localStorage.getItem("kk.worktree") === "1", conductor: localStorage.getItem("kk.managed") === "1" });
       setText("");
       attachments.setItems([]);
+      keep(`queue ${dir}`, { text: "" });
     });
   };
   return (
