@@ -247,15 +247,16 @@ func (b *Browser) tool(ctx context.Context, tab *Tab, name string, raw json.RawM
 		var shot struct {
 			Data string `json:"data"`
 		}
-		// The page draws at pageScale; the agent gets one pixel per CSS pixel, which is what its x and y count in.
-		width, height := b.size()
-		size := []float64{float64(width), float64(height)}
+		// A dense screen draws several pixels per CSS pixel; the agent gets one, which is what its x and y count in.
+		measure := `[innerWidth, innerHeight, devicePixelRatio]`
 		if a.Full {
-			if err := evaluate(ctx, c, session, `[document.documentElement.scrollWidth, document.documentElement.scrollHeight]`, &size); err != nil || len(size) != 2 {
-				return nil, errors.New("could not measure the page")
-			}
+			measure = `[document.documentElement.scrollWidth, document.documentElement.scrollHeight, devicePixelRatio]`
 		}
-		clip := map[string]any{"x": 0, "y": 0, "width": size[0], "height": min(size[1], 12000), "scale": 1.0 / pageScale}
+		var size []float64
+		if err := evaluate(ctx, c, session, measure, &size); err != nil || len(size) != 3 {
+			return nil, errors.New("could not measure the page")
+		}
+		clip := map[string]any{"x": 0, "y": 0, "width": size[0], "height": min(size[1], 12000), "scale": 1 / size[2]}
 		if !a.Full {
 			var at []float64
 			if evaluate(ctx, c, session, `[scrollX, scrollY]`, &at) == nil && len(at) == 2 {

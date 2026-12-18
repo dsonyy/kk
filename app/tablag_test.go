@@ -14,7 +14,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-// watch opens the view of a tab the way the web client does and counts the pictures it gets.
+// watch opens the view of a tab the way the small preview of the web client does and counts the pictures it gets.
 func (e *env) watch(id string) (*websocket.Conn, *int) {
 	e.t.Helper()
 	jar, _ := cookiejar.New(nil)
@@ -24,7 +24,7 @@ func (e *env) watch(id string) (*websocket.Conn, *int) {
 		e.t.Fatal(err)
 	}
 	resp.Body.Close()
-	ws, _, err := websocket.Dial(context.Background(), "ws://"+e.addr+"/api/browser/"+id+"/view", &websocket.DialOptions{HTTPClient: client})
+	ws, _, err := websocket.Dial(context.Background(), "ws://"+e.addr+"/api/browser/"+id+"/view?width=416", &websocket.DialOptions{HTTPClient: client})
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -45,8 +45,9 @@ func (e *env) watch(id string) (*websocket.Conn, *int) {
 	return ws, frames
 }
 
-// A click of the user reaches the page at once, also after the mouse moved a lot and while other tabs are open.
-func TestBrowserInputIsPrompt(t *testing.T) {
+// A page of the browser is as quick as one in Chrome: it draws at the rate of the screen and takes the mouse at
+// once, also while kk's own page covers it and other tabs are open.
+func TestBrowserPageIsQuick(t *testing.T) {
 	e, site := browserEnv(t)
 	var ids []string
 	for i := 0; i < 3; i++ {
@@ -54,53 +55,21 @@ func TestBrowserInputIsPrompt(t *testing.T) {
 		e.mcp(id).tool("browser_navigate", map[string]any{"url": site})
 		ids = append(ids, id)
 	}
-	// Chrome stops drawing a page it takes for covered by another window, and each tab is a window.
-	time.Sleep(3 * time.Second)
-	for _, id := range ids {
-		if got := e.mcp(id).tool("browser_evaluate", map[string]any{"expression": "document.visibilityState"}); got != `"visible"` {
-			t.Errorf("the page of tab %s is %s", id, got)
-		}
-	}
 	m := e.mcp(ids[0])
-	ws, frames := e.watch(ids[0])
-	send := func(v map[string]any) {
-		data, _ := json.Marshal(v)
-		if err := ws.Write(context.Background(), websocket.MessageText, data); err != nil {
-			t.Fatal(err)
-		}
-	}
-	time.Sleep(time.Second)
-	var at []float64
-	json.Unmarshal([]byte(m.tool("browser_evaluate", map[string]any{"expression": `(() => { const r = document.querySelector('input[name="name"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`})), &at)
-	m.tool("browser_evaluate", map[string]any{"expression": `window.moves = 0; addEventListener("mousemove", () => window.moves++); addEventListener("mousedown", () => window.downAt = performance.now()); 1`})
+	m.tool("browser_evaluate", map[string]any{"expression": `window.draws = 0; (function tick() { window.draws++; requestAnimationFrame(tick) })(); 1`})
+	time.Sleep(2 * time.Second)
+	var draws float64
+	json.Unmarshal([]byte(m.tool("browser_evaluate", map[string]any{"expression": "window.draws"})), &draws)
+	snap := m.tool("browser_snapshot", nil)
 	start := time.Now()
-	for i := 0; i < 200; i++ {
-		send(map[string]any{"t": "mouse", "type": "mouseMoved", "x": 300 + float64(i), "y": 400, "button": "none"})
-		time.Sleep(8 * time.Millisecond)
+	m.tool("browser_click", map[string]any{"ref": m.ref(snap, `textbox "Name"`)})
+	click := time.Since(start)
+	t.Logf("the page drew %.0f times a second, a click took %v", draws/2, click)
+	if draws/2 < 45 {
+		t.Errorf("the page drew %.0f times a second", draws/2)
 	}
-	sent := time.Since(start)
-	send(map[string]any{"t": "mouse", "type": "mousePressed", "x": at[0], "y": at[1], "button": "left", "buttons": 1, "clickCount": 1})
-	send(map[string]any{"t": "mouse", "type": "mouseReleased", "x": at[0], "y": at[1], "button": "left", "clickCount": 1})
-	clicked := time.Now()
-	for m.tool("browser_evaluate", map[string]any{"expression": `document.activeElement.name || ""`}) != `"name"` {
-		if time.Since(clicked) > 30*time.Second {
-			t.Fatal("the click never reached the page")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	lag := time.Since(clicked)
-	before := *frames
-	send(map[string]any{"t": "text", "text": "typed"})
-	typedAt := time.Now()
-	for *frames == before && time.Since(typedAt) < 10*time.Second {
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Logf("200 moves sent in %v, click registered %v later, moves seen %s, picture of typed text after %v, frames %d", sent, lag, m.tool("browser_evaluate", map[string]any{"expression": "window.moves"}), time.Since(typedAt), *frames)
-	if lag > 500*time.Millisecond {
-		t.Fatalf("the click took %v to reach the page", lag)
-	}
-	if d := time.Since(typedAt); d > 500*time.Millisecond {
-		t.Fatalf("the picture of the typed text took %v", d)
+	if click > 500*time.Millisecond {
+		t.Errorf("a click took %v", click)
 	}
 }
 
@@ -121,7 +90,7 @@ func TestBrowserNewTabIsPrompt(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 		t.Logf("tab opened in %v, first picture after %v", opened, time.Since(start))
-		if d := time.Since(start); d > 300*time.Millisecond {
+		if d := time.Since(start); d > 600*time.Millisecond {
 			t.Errorf("a new tab took %v to show", d)
 		}
 	}

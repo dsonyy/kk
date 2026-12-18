@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,9 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+	"go.yaml.in/yaml/v3"
 )
 
 const shopPage = `<!doctype html><title>Shop</title>
@@ -30,21 +35,32 @@ const shopPage = `<!doctype html><title>Shop</title>
 <div style="cursor:pointer" onclick="console.log('asked'); document.querySelector('#out').textContent = confirm('Sure?') ? 'yes' : 'no'">Ask me</div>
 <a href="/popup" target="_blank">Open a window</a>`
 
-// browserEnv is a kk whose browser is a Chrome of the test's own, closed when the test ends.
+// browserEnv is a kk whose browser is a kk app of the test's own, without a window on the screen and closed when the
+// test ends.
 func browserEnv(t *testing.T) (*env, string) {
-	if chromePath() == "" {
-		t.Skip("needs Chrome")
+	desktop, _ := filepath.Abs("../desktop")
+	electron := filepath.Join(desktop, "node_modules/electron/dist/electron")
+	if runtime.GOOS == "darwin" {
+		electron = filepath.Join(desktop, "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron")
 	}
-	e := newEnv(t, "KK_CHROME_FLAGS=--use-mock-keychain --password-store=basic "+os.Getenv("KK_TEST_CHROME_FLAGS"))
+	if _, err := os.Stat(electron); err != nil {
+		t.Skip("needs the app's Electron: npm install in desktop")
+	}
+	e := newEnv(t)
+	command, _ := yaml.Marshal(map[string][]string{"command": {"env", "KK_APP_HIDDEN=1", "KK_BIN=" + kkBin, electron, desktop}})
+	if err := os.WriteFile(filepath.Join(e.home, "desktop.yaml"), command, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		if c, err := attachChrome(filepath.Join(e.home, "chrome")); err == nil {
-			ctx, cancel := cdpContext()
-			c.call(ctx, "", "Browser.close", nil, nil)
-			cancel()
-			<-c.gone
-			// Chrome's helpers write into the profile for a moment after it.
-			for end := time.Now().Add(10 * time.Second); os.RemoveAll(filepath.Join(e.home, "chrome")) != nil && time.Now().Before(end); {
-				time.Sleep(100 * time.Millisecond)
+		ctx, cancel := cdpContext()
+		defer cancel()
+		if askApp(ctx, e.home, "POST", "/quit", nil) != nil {
+			return
+		}
+		// The app's helpers write into its user data for a moment after it.
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(e.home, "app.sock")); err != nil && os.RemoveAll(filepath.Join(e.home, "app")) == nil {
+				break
 			}
 		}
 	})
@@ -60,6 +76,62 @@ func browserEnv(t *testing.T) (*env, string) {
 	}))
 	t.Cleanup(site.Close)
 	return e, site.URL
+}
+
+// appPage is kk's own page in the window of the test's kk app, which runs once the browser was used.
+func (e *env) appPage() *page {
+	t := e.t
+	t.Helper()
+	var socket string
+	for end := time.Now().Add(20 * time.Second); socket == ""; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the app does not show kk")
+		}
+		data, _ := os.ReadFile(filepath.Join(e.home, "app", "DevToolsActivePort"))
+		port, _, found := strings.Cut(string(data), "\n")
+		if !found {
+			continue
+		}
+		resp, err := http.Get("http://127.0.0.1:" + port + "/json/list")
+		if err != nil {
+			continue
+		}
+		var targets []struct {
+			URL    string `json:"url"`
+			Socket string `json:"webSocketDebuggerUrl"`
+		}
+		json.NewDecoder(resp.Body).Decode(&targets)
+		resp.Body.Close()
+		for _, target := range targets {
+			if strings.HasPrefix(target.URL, "http://"+e.addr) {
+				socket = target.Socket
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	ws, _, err := websocket.Dial(ctx, socket, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws.SetReadLimit(-1)
+	p := &page{t: t, ctx: ctx, ws: ws}
+	p.until(`document.querySelector("nav.tabs")`)
+	return p
+}
+
+// placed is where the app shows the page of a tab over kk's page, or nil while it does not.
+func (e *env) placed(id string) *struct{ X, Y, Width, Height float64 } {
+	e.t.Helper()
+	var tabs map[string]struct {
+		Shown *struct{ X, Y, Width, Height float64 }
+	}
+	ctx, cancel := cdpContext()
+	defer cancel()
+	if err := askApp(ctx, e.home, "GET", "/tabs", &tabs); err != nil {
+		e.t.Fatal(err)
+	}
+	return tabs[id].Shown
 }
 
 // mcpClient talks to `kk mcp` the way an agent does.
@@ -206,7 +278,7 @@ func TestBrowserTools(t *testing.T) {
 	wants(t, m.tool("browser_snapshot", nil), "Hello Ada in l")
 	m.tool("browser_type", map[string]any{"ref": m.ref(snap, `textbox "Name"`), "text": "Bob", "submit": true})
 	m.tool("browser_wait", map[string]any{"text": "Hello Bob"})
-	wants(t, m.tool("browser_evaluate", map[string]any{"expression": "[innerWidth, innerHeight, navigator.webdriver, /Headless/.test(navigator.userAgent)]"}), "[1440,900,false,false]")
+	wants(t, m.tool("browser_evaluate", map[string]any{"expression": "[innerWidth, innerHeight, navigator.webdriver, /Headless|Electron/.test(navigator.userAgent), document.visibilityState, document.hasFocus()]"}), `[1440,900,false,false,"visible",true]`)
 
 	wants(t, m.tool("browser_click", map[string]any{"ref": m.ref(snap, "Ask me")}), "confirm dialog", "Sure?")
 	if text, failed := m.try("browser_snapshot", nil); !failed || !strings.Contains(text, "browser_dialog") {
@@ -280,30 +352,10 @@ func TestBrowserToolsReachAgents(t *testing.T) {
 	}
 }
 
-// canvasBox is where the picture of the page lies in kk's window.
-type canvasBox struct{ X, Y, Width, Height, StageX, StageY, StageWidth, StageHeight float64 }
-
-func (p *page) canvas() (box canvasBox) {
-	p.t.Helper()
-	p.eval(`(() => { const c = document.querySelector(".browser-stage canvas").getBoundingClientRect(), s = document.querySelector(".browser-stage"), r = s.getBoundingClientRect(); return { x: c.x, y: c.y, width: c.width, height: c.height, stageX: r.x + s.clientLeft, stageY: r.y + s.clientTop, stageWidth: s.clientWidth, stageHeight: s.clientHeight } })()`, &box)
-	return box
-}
-
-// mouse presses and releases the left button at a point of the remote page, through its picture in kk.
-func (p *page) clickRemote(x, y float64) {
-	p.t.Helper()
-	box := p.canvas()
-	at := map[string]any{"x": box.X + x*box.Width/1440, "y": box.Y + y*box.Height/900, "button": "left", "clickCount": 1}
-	for _, kind := range []string{"mousePressed", "mouseReleased"} {
-		at["type"] = kind
-		p.call("Input.dispatchMouseEvent", at)
-	}
-}
-
 func close2(a, b float64) bool { return a-b < 1.5 && b-a < 1.5 }
 
-// The Browser view of a chat shows the session's tab at the page's own size, scaled into the panel, and the user's
-// mouse and keys reach the page.
+// The Browser view of a chat in the app shows the session's tab itself: the page lies over the stage, as large as the
+// stage, and goes away while something covers the stage or the view is left.
 func TestBrowserInChat(t *testing.T) {
 	e, site := browserEnv(t)
 	id := e.mustKK("new", "claude", "-C", e.work, "hello")
@@ -313,12 +365,6 @@ func TestBrowserInChat(t *testing.T) {
 	remote := func(expression string) string {
 		t.Helper()
 		return m.tool("browser_evaluate", map[string]any{"expression": expression})
-	}
-	center := func(selector string) (x, y float64) {
-		t.Helper()
-		var at []float64
-		json.Unmarshal([]byte(remote(fmt.Sprintf(`(() => { const r = document.querySelector(%q).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`, selector))), &at)
-		return at[0], at[1]
 	}
 	until := func(expression, want string) {
 		t.Helper()
@@ -332,80 +378,63 @@ func TestBrowserInChat(t *testing.T) {
 			}
 		}
 	}
+	until(`[innerWidth, innerHeight].join()`, `"1440,900"`)
 
-	p := e.openPage(1100, 900, `localStorage.setItem("kk.conductor", "hidden")`)
+	p := e.appPage()
+	p.eval(`localStorage.setItem("kk.conductor", "hidden"); location.reload()`, nil)
+	time.Sleep(500 * time.Millisecond)
+	p.until(`document.querySelector("nav.tabs")`)
 	p.openSession(id)
-	p.click(`[...document.querySelectorAll(".panels button")].find((b) => b.textContent.trim() === "Browser")`)
-	p.until(`document.querySelector(".browser-stage canvas")?.width > 300 && document.querySelector(".browser-stage canvas").style.width === "1440px" && document.querySelector(".browser-bar input").value.startsWith("http://127.0.0.1")`)
-	p.until(`document.querySelector(".conversation .prompt textarea")`)
-	p.until(`document.querySelector(".browser-stage canvas").getBoundingClientRect().width < 1000`)
-	fit := p.canvas()
-	if fit.Width > fit.StageWidth+0.5 || fit.Height > fit.StageHeight+0.5 || !close2(fit.Width/fit.Height*900, 1440) || !close2(fit.Width, fit.StageWidth) {
-		t.Fatalf("the fitted page: %+v", fit)
+	if at := e.placed(id); at != nil {
+		t.Fatalf("the page is shown before its view: %+v", at)
 	}
+	p.click(`[...document.querySelectorAll(".panels button")].find((b) => b.textContent.trim() === "Browser")`)
+	p.until(`document.querySelector(".browser-bar input")?.value.startsWith("http://127.0.0.1")`)
+	p.until(`document.querySelector(".conversation .prompt textarea")`)
+	// overStage waits until the page lies exactly over the stage, and returns the stage.
+	overStage := func() (stage struct{ X, Y, Width, Height float64 }) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			p.eval(`(() => { const r = document.querySelector(".browser-stage").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })()`, &stage)
+			at := e.placed(id)
+			if at != nil && close2(at.X, stage.X) && close2(at.Y, stage.Y) && close2(at.Width, stage.Width) && close2(at.Height, stage.Height) {
+				return stage
+			}
+			if time.Now().After(end) {
+				t.Fatalf("the page lies at %+v, the stage at %+v", at, stage)
+			}
+		}
+	}
+	gone := func(why string) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); e.placed(id) != nil; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("the page is still shown %s", why)
+			}
+		}
+	}
+	stage := overStage()
+	if stage.Width < 300 || stage.Height < 300 {
+		t.Fatalf("the stage: %+v", stage)
+	}
+	// The page is as large as the stage, so one pixel of it is one pixel of the screen.
+	until(`[innerWidth, innerHeight].join()`, fmt.Sprintf(`"%.0f,%.0f"`, stage.Width, stage.Height))
 	p.shot("browser-chat")
 
-	x, y := center(`input[name="name"]`)
-	p.clickRemote(x, y)
-	until(`document.activeElement.name`, `"name"`)
-	p.press("Z", 90, "Z")
-	p.press(" ", 32, " ")
-	p.press("q", 81, "q")
-	until(`document.querySelector('input[name="name"]').value`, `"oldZ q"`)
-	// A letter typed into the page is not one of kk's keyboard shortcuts.
-	var on string
-	p.eval(`[...document.querySelectorAll(".panels .modes button.on")].map((b) => b.textContent.trim()).join()`, &on)
-	if on != "Browser" {
-		t.Fatalf("after typing, the panel shows %q", on)
-	}
-	x, y = center("form button")
-	p.clickRemote(x, y)
-	until(`document.querySelector("#out").textContent`, `"Hello oldZ q in s"`)
+	// A dialog of kk covers the stage, and the page would lie over it.
+	p.click(`[...document.querySelectorAll(".sidebar button")].find((b) => b.textContent.trim() === "New session")`)
+	p.until(`document.querySelector(".overlay")`)
+	gone("under a dialog of kk")
+	p.eval(`document.querySelector(".overlay form").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`, nil)
+	p.until(`!document.querySelector(".overlay")`)
+	overStage()
 
-	// The page keeps its size when the panel gets small; its picture shrinks with the panel.
-	p.resize(700, 700)
-	p.until(`document.querySelector(".browser-stage canvas").getBoundingClientRect().width < 500`)
-	small := p.canvas()
-	if !close2(small.Width, small.StageWidth) || !close2(small.Width/small.Height*900, 1440) {
-		t.Fatalf("the page in a small panel: %+v", small)
-	}
-	until(`[innerWidth, innerHeight].join()`, `"1440,900"`)
-	p.shot("browser-chat-small")
-
-	p.click(`[...document.querySelectorAll(".browser-zoom button")].find((b) => b.title === "Show the page at its real size")`)
-	p.until(`Math.round(document.querySelector(".browser-stage canvas").getBoundingClientRect().width) === 1440`)
-	full := p.canvas()
-	if !close2(full.Height, 900) || full.X+full.Width < small.X+small.StageWidth-1 {
-		t.Fatalf("the page at its real size: %+v", full)
-	}
-	// Space with a drag moves the page inside the panel and types no space into it.
-	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": " ", "code": "Space", "windowsVirtualKeyCode": 32})
-	midX, midY := small.StageX+small.StageWidth/2, small.StageY+small.StageHeight/2
-	drag := map[string]any{"x": midX, "y": midY, "button": "left", "buttons": 1, "clickCount": 1, "type": "mousePressed"}
-	p.call("Input.dispatchMouseEvent", drag)
-	drag["type"], drag["x"] = "mouseMoved", midX-120
-	p.call("Input.dispatchMouseEvent", drag)
-	drag["type"] = "mouseReleased"
-	p.call("Input.dispatchMouseEvent", drag)
-	p.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": " ", "code": "Space", "windowsVirtualKeyCode": 32})
-	p.until(fmt.Sprintf(`Math.abs(document.querySelector(".browser-stage canvas").getBoundingClientRect().x - %f) < 1.5`, full.X-120))
-	p.shot("browser-chat-zoomed")
-	// The wheel with Ctrl zooms around the pointer; without it, it scrolls the page.
-	p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": midX, "y": midY, "deltaX": 0, "deltaY": 60, "modifiers": 2})
-	p.until(`document.querySelector(".browser-stage canvas").getBoundingClientRect().width < 1000`)
-	if zoomed := p.canvas(); !close2(zoomed.Width/zoomed.Height*900, 1440) {
-		t.Fatalf("the zoomed page: %+v", zoomed)
-	}
-	p.click(`[...document.querySelectorAll(".browser-zoom button")].find((b) => b.textContent.trim() === "Fit")`)
-	p.until(fmt.Sprintf(`Math.abs(document.querySelector(".browser-stage canvas").getBoundingClientRect().width - %f) < 1.5`, small.Width))
-	until(`document.querySelector('input[name="name"]').value`, `"oldZ q"`)
-
-	// A dialog of the page is answered from kk.
-	p.resize(1100, 900)
-	x, y = center(`div[onclick]`)
-	p.until(`document.querySelector(".browser-stage canvas").getBoundingClientRect().width > 500`)
-	p.clickRemote(x, y)
+	// A dialog of the page is answered from kk, above the page.
+	remote(`setTimeout(() => document.querySelector("div[onclick]").click(), 0); 1`)
 	p.until(`document.querySelector(".browser-dialog")?.textContent.includes("Sure?")`)
+	if below := overStage(); below.Y <= stage.Y {
+		t.Fatalf("the stage under the dialog: %+v, before %+v", below, stage)
+	}
 	p.shot("browser-dialog")
 	p.click(`[...document.querySelectorAll(".browser-dialog button")].find((b) => b.textContent.trim() === "Cancel")`)
 	p.until(`!document.querySelector(".browser-dialog")`)
@@ -415,6 +444,11 @@ func TestBrowserInChat(t *testing.T) {
 	p.eval(`(() => { const i = document.querySelector(".browser-bar input"); i.focus(); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(i, `+fmt.Sprintf("%q", site+"/second")+`); i.dispatchEvent(new Event("input", { bubbles: true })); i.form.requestSubmit() })()`, nil)
 	until(`document.title`, `"Second"`)
 	p.until(`document.querySelector(".browser-bar input").value.endsWith("/second")`)
+
+	// Back in the chat nobody looks at the page, which takes the size of the settings again.
+	p.click(`[...document.querySelectorAll(".panels button")].find((b) => b.textContent.trim() === "Chat")`)
+	gone("after its view was left")
+	until(`[innerWidth, innerHeight].join()`, `"1440,900"`)
 }
 
 // The Browser tab lists the tabs of kk's browser: those of the sessions and the user's own.
@@ -431,7 +465,7 @@ func TestBrowserTab(t *testing.T) {
 	e.mcp(id).tool("browser_navigate", map[string]any{"url": site})
 	tiles := `[...document.querySelectorAll(".browser-tabs .tile")].map((t) => t.innerText.replace(/\s+/g, " ").trim()).join("|")`
 	p.until(tiles + ` === "Shopping session Shop"`)
-	p.until(`document.querySelector(".browser-stage canvas")?.width > 300 && document.querySelector(".browser-stage canvas").style.width === "1440px"`)
+	p.until(`document.querySelector(".browser-view .browser-bar input")?.value.startsWith("http://127.0.0.1")`)
 	p.click(`[...document.querySelectorAll(".browser-view .sidebar button")].find((b) => b.textContent.trim() === "New tab")`)
 	p.until(tiles + `.startsWith("Shopping session Shop|Your tab")`)
 	p.until(`document.querySelector(".browser-tabs .tile.on")?.innerText.includes("Your tab")`)
