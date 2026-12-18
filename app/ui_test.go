@@ -2968,3 +2968,82 @@ func TestReviewOfEachPullRequest(t *testing.T) {
 	p.click(general)
 	p.until(compare + ` === "all" && location.hash.endsWith("/` + plain + `") && document.querySelector(".review-head h1").textContent.includes("No pull request")`)
 }
+
+// The review stands in four columns: the changes, the file tree, the file and the chat of the review agent.
+func TestReviewLayout(t *testing.T) {
+	e := newEnv(t)
+	git := func(dir string, args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=kk", "-c", "user.email=kk@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(dir, name, text string) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines := func(changed ...int) string {
+		var out []string
+		for i := 1; i <= 40; i++ {
+			l := fmt.Sprintf("const line%d = %d;", i, i)
+			if slices.Contains(changed, i) {
+				l = fmt.Sprintf("const line%d = %d * 2;", i, i)
+			}
+			out = append(out, l)
+		}
+		return strings.Join(out, "\n") + "\n"
+	}
+	git(e.work, "init", "-q", "-b", "trunk")
+	write(e.work, "src/a.ts", lines())
+	write(e.work, "docs/readme.md", "# Readme\n")
+	git(e.work, "add", ".")
+	git(e.work, "commit", "-q", "-m", "first")
+	id := e.mustKK("new", "claude", "-w", "-C", e.work, "Export invoices as CSV")
+	c := e.waitFor("answer", id, turnEnded)
+	write(c.Dir, "src/a.ts", lines(3, 9, 20))
+
+	p := e.openPage(1700, 900)
+	p.openSession(id)
+	p.click(`document.querySelector(".conv-head button[aria-label='Review']")`)
+	p.until(`document.querySelector(".review-nav .at")?.textContent === "Change 1 of 2" && document.querySelector(".review-editor .view-line")`)
+	var columns []string
+	p.eval(`[...document.querySelector(".review-body").children].map((el) => el.className)`, &columns)
+	if !slices.Equal(columns, []string{"review-side", "review-side review-files", "review-file", "review-chat"}) {
+		t.Fatalf("the columns: %q", columns)
+	}
+	var chat string
+	p.eval(`document.querySelector(".review-chat").textContent`, &chat)
+	if chat != "No review agent yet. It starts with the first comment." {
+		t.Fatalf("the chat before a comment: %q", chat)
+	}
+	// Lines 3 and 9 have 5 unchanged lines between them and are one change; line 20 is another.
+	var list []string
+	p.eval(`[...document.querySelectorAll(".review-changes li .where")].map((li) => li.textContent)`, &list)
+	if !slices.Equal(list, []string{"a.ts:3", "a.ts:20"}) {
+		t.Fatalf("the changes: %q", list)
+	}
+	p.shot("review-layout")
+
+	tree := `[...document.querySelectorAll(".review-tree li")].map((li) => li.textContent).join(",")`
+	var all, changed string
+	p.eval(tree, &all)
+	p.click(`document.querySelector(".review-files button[aria-label='Changed only']")`)
+	p.until(`document.querySelector(".review-files button[aria-label='Changed only']").classList.contains("on")`)
+	p.eval(tree, &changed)
+	if all != "docs,src,a.tsM" || changed != "src,a.tsM" {
+		t.Fatalf("the tree with every file: %q, with the changed ones: %q", all, changed)
+	}
+	p.shot("review-layout-changed-only")
+
+	// The first comment starts the review agent, whose chat comes into the column with its message field.
+	comment := map[string]any{"path": "src/a.ts", "side": "new", "line": 3, "end": 3, "quote": "const line3 = 3 * 2;", "compare": "all", "text": "Why twice?"}
+	if code, body := e.post("/api/conversations/"+id+"/review/threads", comment); code != 200 {
+		t.Fatalf("comment: %d %s", code, body)
+	}
+	p.until(`document.querySelector(".review-chat .conversation .feed") && document.querySelector(".review-chat .prompt textarea") && document.querySelector(".review-chat .conv-head h1")?.textContent === "Review agent"`)
+	p.until(`document.querySelector(".review-chat .feed").textContent.includes("Why twice?")`)
+	p.shot("review-layout-agent")
+}
