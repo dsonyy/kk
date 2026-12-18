@@ -28,6 +28,10 @@ type PullRequest struct {
 	// which its changes are found once its branch is gone.
 	HeadOid string `yaml:"head_oid,omitempty" json:"-"`
 	BaseOid string `yaml:"base_oid,omitempty" json:"-"`
+	// Additions, Deletions and Files are the size of its change as GitHub counts it. Files is 0 until GitHub was asked.
+	Additions int `yaml:"additions,omitempty" json:"additions"`
+	Deletions int `yaml:"deletions,omitempty" json:"deletions"`
+	Files     int `yaml:"files,omitempty" json:"files"`
 	// Mention marks a pull request the agent named or looked at without changing it.
 	Mention bool `yaml:"mention,omitempty" json:"mention"`
 	// Reported marks a pull request the agent told kk about with kk pr. What kk reads elsewhere leaves it as the agent said.
@@ -139,6 +143,7 @@ func (c *Conversation) addPR(p PullRequest) bool {
 	}
 	if p.State == "" {
 		p.Title, p.State, p.Branch, p.Base, p.HeadOid, p.BaseOid = old.Title, old.State, old.Branch, old.Base, old.HeadOid, old.BaseOid
+		p.Additions, p.Deletions, p.Files = old.Additions, old.Deletions, old.Files
 	}
 	if p == old {
 		return false
@@ -149,7 +154,7 @@ func (c *Conversation) addPR(p PullRequest) bool {
 	return true
 }
 
-const ghFields = "number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,baseRefOid"
+const ghFields = "number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,baseRefOid,additions,deletions,changedFiles"
 
 type ghPull struct {
 	Number  int    `json:"number"`
@@ -161,6 +166,9 @@ type ghPull struct {
 	Base    string `json:"baseRefName"`
 	HeadOid string `json:"headRefOid"`
 	BaseOid string `json:"baseRefOid"`
+	Add     int    `json:"additions"`
+	Del     int    `json:"deletions"`
+	Files   int    `json:"changedFiles"`
 }
 
 func (g ghPull) pr(mention bool) (PullRequest, bool) {
@@ -169,7 +177,7 @@ func (g ghPull) pr(mention bool) (PullRequest, bool) {
 		return p, false
 	}
 	p.Title, p.State, p.Branch, p.Base, p.Mention = g.Title, strings.ToLower(g.State), g.Head, g.Base, mention
-	p.HeadOid, p.BaseOid = g.HeadOid, g.BaseOid
+	p.HeadOid, p.BaseOid, p.Additions, p.Deletions, p.Files = g.HeadOid, g.BaseOid, g.Add, g.Del, g.Files
 	if g.IsDraft && p.State == "open" {
 		p.State = "draft"
 	}
@@ -242,6 +250,7 @@ func (s *Server) prLoop() {
 	for id := range s.prWork {
 		if c, ok := s.store.get(id); ok && c.Role == "" {
 			s.refreshPRs(c)
+			s.warmReviews(id)
 		}
 	}
 }
@@ -292,7 +301,8 @@ func (s *Server) refreshPRs(c Conversation) {
 		}
 	}
 	for _, p := range c.PRs {
-		if asked[p.URL] || p.State == "merged" || p.State == "closed" {
+		// One that is done no longer changes, once GitHub gave its size.
+		if asked[p.URL] || (p.State == "merged" || p.State == "closed") && p.Files > 0 {
 			continue
 		}
 		if calls++; calls > prCalls {

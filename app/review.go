@@ -189,28 +189,97 @@ func (s *Server) reviewSides(r *http.Request) (Conversation, sides, string, erro
 		if i < 0 {
 			return c, sd, key, fail(400, "This session has no pull request %s.", strings.TrimPrefix(key, "pr:"))
 		}
-		p := c.PRs[i]
-		if sd.head, err = s.prHead(root, p); err != nil {
+		if sd, err = s.prSides(root, c.PRs[i]); err != nil {
 			return c, sd, key, err
-		}
-		// The commit GitHub names as the base tells where the pull request started, also after it was merged.
-		if has(root, p.BaseOid) {
-			sd.base, _ = git(root, "merge-base", p.BaseOid, sd.head)
-		}
-		if sd.base == "" && p.Base != "" {
-			sd.base = newestBase(root, sd.head, []string{p.Base})
-		}
-		if sd.base == "" {
-			sd.base = forkPoint(root, sd.head, nil)
-		}
-		if sd.base == "" {
-			return c, sd, key, fail(409, "The changes of pull request #%d cannot be shown here: the branch it goes into, %s, is not in this repository.", p.Number, p.Base)
 		}
 	}
 	if _, err := git(root, "rev-parse", "--verify", "-q", sd.base+"^{commit}"); err != nil {
 		return c, sd, key, fail(409, "%s has no commit yet", root)
 	}
 	return c, sd, key, nil
+}
+
+// prSides are the two commits of a pull request: its last one, and where it started.
+func (s *Server) prSides(root string, p PullRequest) (sides, error) {
+	sd := sides{root: root}
+	var err error
+	if sd.head, err = s.prHead(root, p); err != nil {
+		return sd, err
+	}
+	// A branch moves: the review is of the commit it is on now.
+	if sd.head, err = git(root, "rev-parse", "--verify", "-q", sd.head+"^{commit}"); err != nil {
+		return sd, fail(409, "The changes of pull request #%d cannot be shown here: its last commit is not in this repository.", p.Number)
+	}
+	// The commit GitHub names as the base tells where the pull request started, also after it was merged.
+	if has(root, p.BaseOid) {
+		sd.base, _ = git(root, "merge-base", p.BaseOid, sd.head)
+	}
+	if sd.base == "" && p.Base != "" {
+		sd.base = newestBase(root, sd.head, []string{p.Base})
+	}
+	if sd.base == "" {
+		sd.base = forkPoint(root, sd.head, nil)
+	}
+	if sd.base == "" {
+		return sd, fail(409, "The changes of pull request #%d cannot be shown here: the branch it goes into, %s, is not in this repository.", p.Number, p.Base)
+	}
+	return sd, nil
+}
+
+// reviewed is what a comparison of two commits changed, kept so that opening it again asks git nothing.
+type reviewed struct {
+	sides
+	paths   []string
+	status  map[string]string
+	changes []reviewChange
+}
+
+// reviewOf lists the files of a comparison and what changed in them. One of two commits is kept per conversation and
+// comparison until either commit moves; the files on disk are read each time.
+func (s *Server) reviewOf(id, key string, sd sides, changes bool) ([]string, map[string]string, []reviewChange, error) {
+	if sd.head != "" {
+		s.mu.Lock()
+		got, ok := s.reviewCache[id+" "+key]
+		s.mu.Unlock()
+		if ok && got.sides == sd {
+			return got.paths, got.status, got.changes, nil
+		}
+	}
+	paths, status, err := reviewPaths(sd)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var list []reviewChange
+	if changes || sd.head != "" {
+		list = reviewChanges(sd, paths, status)
+	}
+	if sd.head != "" {
+		s.mu.Lock()
+		s.reviewCache[id+" "+key] = reviewed{sd, paths, status, list}
+		s.mu.Unlock()
+	}
+	return paths, status, list, nil
+}
+
+// warmReviews reads ahead the review of each pull request a conversation works on, so that opening it from its row
+// waits for nothing: the last commit is fetched from GitHub when the repository lacks it, and git compares the two.
+func (s *Server) warmReviews(id string) {
+	c, ok := s.store.get(id)
+	if !ok {
+		return
+	}
+	root, err := repoRoot(c)
+	if err != nil {
+		return
+	}
+	for _, p := range c.PRs {
+		if p.Mention {
+			continue
+		}
+		if sd, err := s.prSides(root, p); err == nil {
+			s.reviewOf(id, "pr:"+strconv.Itoa(p.Number), sd, true)
+		}
+	}
 }
 
 func cmpOr(a, b string) string {
@@ -291,27 +360,26 @@ func (s *Server) handleReview(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths, status, err := reviewPaths(sd)
+	paths, status, changes, err := s.reviewOf(c.ID, key, sd, true)
 	if err != nil {
 		return nil, err
 	}
-	v := reviewView{Root: sd.root, Compare: key, Compares: compares(sd.root, c), Files: make([]reviewEntry, 0, len(paths))}
+	v := reviewView{Root: sd.root, Compare: key, Compares: compares(sd.root, c), Files: make([]reviewEntry, 0, len(paths)), Changes: changes}
 	for _, p := range paths {
 		v.Files = append(v.Files, reviewEntry{p, status[p]})
 	}
-	v.Changes = reviewChanges(sd, paths, status)
 	return v, nil
 }
 
 // handleReviewFile returns both sides of one file of a review.
 func (s *Server) handleReviewFile(r *http.Request) (any, error) {
-	_, sd, _, err := s.reviewSides(r)
+	c, sd, key, err := s.reviewSides(r)
 	if err != nil {
 		return nil, err
 	}
 	// Only a file the tree lists is served: nothing git ignores, nothing of .git and nothing outside the project.
 	path := r.URL.Query().Get("path")
-	paths, status, err := reviewPaths(sd)
+	paths, status, _, err := s.reviewOf(c.ID, key, sd, false)
 	if err != nil {
 		return nil, err
 	}
