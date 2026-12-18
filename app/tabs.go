@@ -6,21 +6,18 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	"go.yaml.in/yaml/v3"
 )
 
-// Browser is kk's own Chrome, headless and on one profile in the kk home, so every tab shares the user's sign-ins.
+// Browser is kk's own browser: the Chromium of the kk app, on one profile in the kk home, so every tab shares the
+// user's sign-ins. The app holds the pages and shows them; kk drives them over the DevTools protocol.
 // Each conversation has one tab, named by its id; the tabs the user opens are named tab-<random>.
 type Browser struct {
 	s *Server
@@ -30,14 +27,7 @@ type Browser struct {
 	conn     *cdp
 	identity identity
 	tabs     map[string]*Tab
-	// spares are empty pages made ahead of time. Chrome takes seconds to open a window, so a new tab takes one of
-	// these and another is made behind it. warming says that they are being made.
-	spares  []*tabPage
-	warming bool
 }
-
-// sparePages is how many tabs can be opened in a row without waiting for Chrome.
-const sparePages = 2
 
 // Tab is one tab of the browser. Its pages are a stack: the tab's own page and on top the windows that page opened,
 // such as a sign-in popup. The top one is what the agent drives and the user sees.
@@ -69,10 +59,6 @@ type tabDialog struct {
 
 const ownTab = "tab-"
 
-// pageScale is how many device pixels a page draws per CSS pixel, so that its picture stays sharp on a dense screen
-// and when the user zooms in.
-const pageScale = 2
-
 func (b *Browser) size() (int, int) {
 	cfg := b.s.cfg()
 	return cfg.BrowserWidth, cfg.BrowserHeight
@@ -84,8 +70,8 @@ func cdpContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), cdpTimeout)
 }
 
-// connect returns the connection to the Chrome on kk's profile. When none runs, launch starts one; without it there
-// is no connection and no error.
+// connect returns the connection to the browser of the kk app. When the app does not run, launch starts it; without
+// it there is no connection and no error.
 func (b *Browser) connect(launch bool) (*cdp, error) {
 	b.mu.Lock()
 	c := b.conn
@@ -93,35 +79,40 @@ func (b *Browser) connect(launch bool) (*cdp, error) {
 	if c != nil && c.alive() {
 		return c, nil
 	}
-	dir := filepath.Join(b.s.store.dir, "chrome")
+	home := b.s.store.dir
+	dir := filepath.Join(home, "app")
+	width, height := b.size()
+	// The app says which of its pages belong to which tab; a restarted kk finds them all again.
+	var open map[string]struct {
+		Targets []string `json:"targets"`
+	}
+	ask := func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return askApp(ctx, home, "GET", fmt.Sprintf("/tabs?width=%d&height=%d", width, height), &open)
+	}
 	c, err := attachChrome(dir)
-	// A Chrome started by an older kk with other flags is replaced, at the cost of its open tabs.
-	if err == nil && staleChrome(dir) {
-		ctx, cancel := cdpContext()
-		c.call(ctx, "", "Browser.close", nil, nil)
-		cancel()
-		select {
-		case <-c.gone:
-		case <-time.After(10 * time.Second):
+	if err == nil {
+		if err = ask(); err != nil {
+			c.ws.CloseNow()
 		}
-		log.Print("browser restarted for new flags")
-		err, launch = errors.New("restarting"), true
-		time.Sleep(time.Second)
 	}
 	if err != nil {
 		if !launch {
 			return nil, nil
 		}
-		width, height := b.size()
-		if err := launchChrome(dir, width, height); err != nil {
+		if err := launchApp(home); err != nil {
 			return nil, err
 		}
-		for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 			if c, err = attachChrome(dir); err == nil {
-				break
+				if err = ask(); err == nil {
+					break
+				}
+				c.ws.CloseNow()
 			}
 			if time.Now().After(end) {
-				return nil, fail(500, "Chrome did not start: %v", err)
+				return nil, fail(500, "the kk app did not start: %v", err)
 			}
 		}
 		log.Print("browser started")
@@ -134,29 +125,14 @@ func (b *Browser) connect(launch bool) (*cdp, error) {
 	if err != nil {
 		return nil, err
 	}
-	var open struct {
-		TargetInfos []targetInfo `json:"targetInfos"`
-	}
-	if err := c.call(ctx, "", "Target.getTargets", nil, &open); err != nil {
-		return nil, err
-	}
 	b.mu.Lock()
-	b.conn, b.identity, b.tabs, b.spares, b.warming = c, id, map[string]*Tab{}, nil, false
+	b.conn, b.identity, b.tabs = c, id, map[string]*Tab{}
 	b.mu.Unlock()
-	saved := map[string][]string{}
-	if data, err := os.ReadFile(b.path()); err == nil {
-		yaml.Unmarshal(data, &saved)
-	}
-	kept := map[string]bool{}
-	for id, targets := range saved {
+	for id, pages := range open {
 		tab := &Tab{ID: id, viewers: map[*viewer]bool{}}
-		for _, target := range targets {
-			if !slices.ContainsFunc(open.TargetInfos, func(t targetInfo) bool { return t.TargetID == target }) {
-				continue
-			}
+		for _, target := range pages.Targets {
 			if p, err := b.attach(ctx, c, target); err == nil {
 				tab.pages = append(tab.pages, p)
-				kept[target] = true
 			}
 		}
 		if len(tab.pages) > 0 {
@@ -165,87 +141,15 @@ func (b *Browser) connect(launch bool) (*cdp, error) {
 			b.mu.Unlock()
 		}
 	}
-	// A page no tab knows, such as the one Chrome opens at start, would stay open unseen.
-	for _, t := range open.TargetInfos {
-		if t.Type == "page" && !kept[t.TargetID] {
-			c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.TargetID}, nil)
-		}
-	}
 	if err := c.call(ctx, "", "Target.setDiscoverTargets", map[string]any{"discover": true}, nil); err != nil {
 		return nil, err
 	}
-	b.mu.Lock()
-	b.save()
-	b.mu.Unlock()
 	go b.listen(c)
-	go b.warm(c)
 	return c, nil
 }
 
-// blank opens an empty page in a window of its own, which keeps the page visible to itself: the tabs of one window
-// are hidden behind the front one.
-func (b *Browser) blank(c *cdp) (*tabPage, error) {
-	ctx, cancel := cdpContext()
-	defer cancel()
-	var t struct {
-		TargetID string `json:"targetId"`
-	}
-	if err := c.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank", "newWindow": true}, &t); err != nil {
-		return nil, err
-	}
-	return b.attach(ctx, c, t.TargetID)
-}
-
-// warm makes spare pages until there are enough.
-func (b *Browser) warm(c *cdp) {
-	b.mu.Lock()
-	busy := b.conn != c || b.warming
-	b.warming = b.warming || !busy
-	b.mu.Unlock()
-	if busy {
-		return
-	}
-	for {
-		b.mu.Lock()
-		enough := b.conn != c || len(b.spares) >= sparePages
-		if enough {
-			b.warming = false
-		}
-		b.mu.Unlock()
-		if enough {
-			return
-		}
-		p, err := b.blank(c)
-		b.mu.Lock()
-		if err != nil {
-			b.warming = false
-		} else if b.conn == c {
-			b.spares = append(b.spares, p)
-		}
-		b.mu.Unlock()
-		if err != nil {
-			return
-		}
-	}
-}
-
-func (b *Browser) path() string { return filepath.Join(b.s.store.dir, "tabs.yaml") }
-
-// save writes which Chrome pages belong to which tab, so a restarted kk finds them again. The caller holds mu.
-func (b *Browser) save() {
-	out := map[string][]string{}
-	for id, tab := range b.tabs {
-		for _, p := range tab.pages {
-			out[id] = append(out[id], p.Target)
-		}
-	}
-	data, _ := yaml.Marshal(out)
-	if err := os.WriteFile(b.path(), data, 0o600); err != nil {
-		log.Printf("browser: %v", err)
-	}
-}
-
-// attach takes control of a page and gives it the size and the identity of every page of kk's browser.
+// attach takes control of a page and gives it the identity of every page of kk's browser. The page takes itself for
+// focused, as in a browser the user looks at, also while the app shows another one.
 func (b *Browser) attach(ctx context.Context, c *cdp, target string) (*tabPage, error) {
 	var a struct {
 		SessionID string `json:"sessionId"`
@@ -256,13 +160,12 @@ func (b *Browser) attach(ctx context.Context, c *cdp, target string) (*tabPage, 
 	b.mu.Lock()
 	id := b.identity
 	b.mu.Unlock()
-	width, height := b.size()
 	for _, step := range []struct {
 		method string
 		params any
 	}{
 		{"Page.enable", nil}, {"Runtime.enable", nil}, {"Emulation.setUserAgentOverride", id},
-		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": pageScale, "mobile": false}},
+		{"Emulation.setFocusEmulationEnabled", map[string]any{"enabled": true}},
 	} {
 		if err := c.call(ctx, a.SessionID, step.method, step.params, nil); err != nil {
 			return nil, err
@@ -281,8 +184,9 @@ func (b *Browser) attach(ctx context.Context, c *cdp, target string) (*tabPage, 
 	return p, nil
 }
 
-// open returns the tab with this id. With create, a missing one is opened on an empty page.
-func (b *Browser) open(id string, create bool) (*Tab, error) {
+// open returns the tab with this id. With create, a missing one is opened on an empty page. With launch, an app that
+// does not run is started for it: an agent needs its browser whenever it works, a view only shows what is there.
+func (b *Browser) open(id string, create, launch bool) (*Tab, error) {
 	b.mu.Lock()
 	c, tab := b.conn, b.tabs[id]
 	b.mu.Unlock()
@@ -291,16 +195,15 @@ func (b *Browser) open(id string, create bool) (*Tab, error) {
 	}
 	b.starting.Lock()
 	defer b.starting.Unlock()
-	c, err := b.connect(true)
+	c, err := b.connect(launch)
 	if err != nil {
 		return nil, err
 	}
+	if c == nil {
+		return nil, fail(503, "the kk app does not run")
+	}
 	b.mu.Lock()
 	tab = b.tabs[id]
-	var p *tabPage
-	if tab == nil && create && len(b.spares) > 0 {
-		p, b.spares = b.spares[0], b.spares[1:]
-	}
 	b.mu.Unlock()
 	if tab != nil {
 		return tab, nil
@@ -308,17 +211,28 @@ func (b *Browser) open(id string, create bool) (*Tab, error) {
 	if !create {
 		return nil, fail(404, "no browser tab %s", id)
 	}
-	// The next spare waits a moment: Chrome is slow while it opens a window, and this tab is about to be looked at.
-	time.AfterFunc(time.Second, func() { b.warm(c) })
-	if p == nil {
-		if p, err = b.blank(c); err != nil {
+	ctx, cancel := cdpContext()
+	defer cancel()
+	var made struct {
+		Targets []string `json:"targets"`
+	}
+	width, height := b.size()
+	if err := askApp(ctx, b.s.store.dir, "POST", fmt.Sprintf("/tabs/%s?width=%d&height=%d", id, width, height), &made); err != nil {
+		return nil, err
+	}
+	tab = &Tab{ID: id, viewers: map[*viewer]bool{}}
+	for _, target := range made.Targets {
+		p, err := b.attach(ctx, c, target)
+		if err != nil {
 			return nil, err
 		}
+		tab.pages = append(tab.pages, p)
 	}
-	tab = &Tab{ID: id, pages: []*tabPage{p}, viewers: map[*viewer]bool{}}
+	if len(tab.pages) == 0 {
+		return nil, fail(500, "the kk app opened no page")
+	}
 	b.mu.Lock()
 	b.tabs[id] = tab
-	b.save()
 	b.mu.Unlock()
 	log.Printf("browser tab %s opened", id)
 	b.changed()
@@ -328,7 +242,7 @@ func (b *Browser) open(id string, create bool) (*Tab, error) {
 // close closes a tab and every window its page opened.
 func (b *Browser) close(id string) {
 	b.mu.Lock()
-	tab, c := b.tabs[id], b.conn
+	tab := b.tabs[id]
 	if tab == nil {
 		b.mu.Unlock()
 		return
@@ -336,19 +250,15 @@ func (b *Browser) close(id string) {
 	delete(b.tabs, id)
 	tab.gone = true
 	tab.wake()
-	pages := tab.pages
-	b.save()
 	b.mu.Unlock()
 	ctx, cancel := cdpContext()
 	defer cancel()
-	for _, p := range pages {
-		c.call(ctx, "", "Target.closeTarget", map[string]any{"targetId": p.Target}, nil)
-	}
+	askApp(ctx, b.s.store.dir, "DELETE", "/tabs/"+id, nil)
 	log.Printf("browser tab %s closed", id)
 	b.changed()
 }
 
-// forget closes the tab of a closed conversation, without starting Chrome for it.
+// forget closes the tab of a closed conversation, without starting the app for it.
 func (b *Browser) forget(id string) {
 	b.mu.Lock()
 	connected := b.conn != nil
@@ -467,7 +377,6 @@ func (b *Browser) handle(c *cdp, e cdpEvent) {
 			kept := err == nil && !tab.gone
 			if kept {
 				tab.pages = append(tab.pages, p)
-				b.save()
 				tab.wake()
 			}
 			b.mu.Unlock()
@@ -484,7 +393,6 @@ func (b *Browser) handle(c *cdp, e cdpEvent) {
 		}
 		json.Unmarshal(e.Params, &t)
 		b.mu.Lock()
-		b.spares = slices.DeleteFunc(b.spares, func(p *tabPage) bool { return p.Target == t.TargetID })
 		tab, i := b.find(func(p *tabPage) bool { return p.Target == t.TargetID })
 		if tab != nil {
 			tab.pages = slices.Delete(tab.pages, i, i+1)
@@ -492,7 +400,6 @@ func (b *Browser) handle(c *cdp, e cdpEvent) {
 				tab.gone = true
 				delete(b.tabs, tab.ID)
 			}
-			b.save()
 			tab.wake()
 		}
 		b.mu.Unlock()
@@ -611,13 +518,12 @@ func (b *Browser) note(match func(p *tabPage) bool, line string) {
 	}
 }
 
-// cast makes Chrome send the picture of a tab's top page while someone watches the tab, and nothing otherwise. The
-// picture is as wide as the widest viewer shows it, in device pixels, so a small panel costs a small picture. With
-// again, a picture that is being sent is started anew.
+// cast makes Chrome send the picture of a tab's top page while someone watches the tab's picture, and nothing
+// otherwise. The picture is as wide as the widest viewer shows it, in device pixels. With again, a picture that is
+// being sent is started anew.
 func (b *Browser) cast(tab *Tab, again bool) {
 	tab.castMu.Lock()
 	defer tab.castMu.Unlock()
-	width, height := b.size()
 	b.mu.Lock()
 	c, session, need := b.conn, "", 0
 	if !tab.gone && len(tab.viewers) > 0 && len(tab.pages) > 0 {
@@ -625,12 +531,9 @@ func (b *Browser) cast(tab *Tab, again bool) {
 		for v := range tab.viewers {
 			need = max(need, v.need)
 		}
-		if need == 0 {
-			need = width
-		}
 	}
 	want := ""
-	if session != "" {
+	if need > 0 {
 		want = fmt.Sprintf("%s %d", session, need)
 	}
 	old := tab.casting
@@ -651,7 +554,7 @@ func (b *Browser) cast(tab *Tab, again bool) {
 	b.mu.Lock()
 	frames := tab.frames
 	b.mu.Unlock()
-	c.call(ctx, session, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 80, "maxWidth": need, "maxHeight": need * height / width}, nil)
+	c.call(ctx, session, "Page.startScreencast", map[string]any{"format": "jpeg", "quality": 80, "maxWidth": need, "maxHeight": need}, nil)
 	// Chrome sends a picture when the page changes, and not always one at the start. A page that stands still would
 	// show nothing, so its picture is taken once.
 	time.Sleep(100 * time.Millisecond)
@@ -664,8 +567,7 @@ func (b *Browser) cast(tab *Tab, again bool) {
 	var shot struct {
 		Data string `json:"data"`
 	}
-	clip := map[string]any{"x": 0, "y": 0, "width": width, "height": height, "scale": float64(need) / float64(width) / pageScale}
-	if c.call(ctx, session, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80, "clip": clip}, &shot) != nil {
+	if c.call(ctx, session, "Page.captureScreenshot", map[string]any{"format": "jpeg", "quality": 80}, &shot) != nil {
 		return
 	}
 	if data, err := base64.StdEncoding.DecodeString(shot.Data); err == nil {
@@ -679,27 +581,21 @@ func (b *Browser) cast(tab *Tab, again bool) {
 	}
 }
 
-// resize gives every open page the size from the settings.
+// resize tells the app the size from the settings, which a page has while nobody looks at it.
 func (b *Browser) resize() {
 	b.mu.Lock()
-	c := b.conn
-	sessions := []string{}
+	connected := b.conn != nil
 	for _, tab := range b.tabs {
-		for _, p := range tab.pages {
-			sessions = append(sessions, p.Session)
-		}
 		tab.wake()
 	}
 	b.mu.Unlock()
-	if c == nil {
+	if !connected {
 		return
 	}
 	width, height := b.size()
 	ctx, cancel := cdpContext()
 	defer cancel()
-	for _, session := range sessions {
-		c.call(ctx, session, "Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": pageScale, "mobile": false}, nil)
-	}
+	askApp(ctx, b.s.store.dir, "POST", fmt.Sprintf("/size?width=%d&height=%d", width, height), nil)
 }
 
 type tabView struct {
@@ -708,7 +604,7 @@ type tabView struct {
 	Title string `json:"title"`
 }
 
-// handleTabs lists the open tabs. It does not start Chrome: a browser nobody used has none.
+// handleTabs lists the open tabs. It does not start the app: a browser nobody used has none.
 func (s *Server) handleTabs(*http.Request) (any, error) {
 	b := s.browser
 	b.mu.Lock()
@@ -736,7 +632,7 @@ func (s *Server) handleTabs(*http.Request) (any, error) {
 func (s *Server) handleNewTab(*http.Request) (any, error) {
 	raw := make([]byte, 4)
 	rand.Read(raw)
-	tab, err := s.browser.open(ownTab+hex.EncodeToString(raw), true)
+	tab, err := s.browser.open(ownTab+hex.EncodeToString(raw), true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -749,8 +645,8 @@ func (s *Server) handleCloseTab(r *http.Request) (any, error) {
 }
 
 // tabFor returns the tab of a request: an open one, or a new one for a conversation that has none yet.
-func (s *Server) tabFor(r *http.Request) (*Tab, error) {
+func (s *Server) tabFor(r *http.Request, launch bool) (*Tab, error) {
 	id := r.PathValue("id")
 	c, ok := s.store.get(id)
-	return s.browser.open(id, ok && !c.Closed)
+	return s.browser.open(id, ok && !c.Closed, launch)
 }

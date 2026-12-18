@@ -32,7 +32,7 @@ Run `kk help` for the full list. Calls from inside a session are marked as comin
 
 ## Browser
 
-- The `browser_*` tools of the MCP server `kk` drive your own tab of kk's browser, a headless Chrome. No other session uses your tab.
+- The `browser_*` tools of the MCP server `kk` drive your own tab of kk's browser, the Chromium of the kk app. No other session uses your tab.
 - The browser has one profile for everyone, with the user's sign-ins. Use them for the task and nothing else.
 - The user sees your tab in the Browser view of your chat and can click and type in it, for example to sign in. Ask for that instead of asking for a password.
 - Read a page with `browser_snapshot`; it gives the refs the other tools take. Take a screenshot only to judge how a page looks.
