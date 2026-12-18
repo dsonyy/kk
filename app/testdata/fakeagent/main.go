@@ -611,7 +611,7 @@ func handle(prompt string) {
 	}
 	hook("UserPromptSubmit", map[string]any{"prompt": prompt})
 	// A kk notification quotes other agents, whose words must not trigger the behaviours below.
-	if strings.HasPrefix(prompt, "[kk notification") {
+	if strings.HasPrefix(prompt, "<kk:notification>") {
 		userLine(prompt)
 		answer("noted", 1000)
 		hook("Stop", nil)

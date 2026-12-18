@@ -139,7 +139,7 @@ func TestKonduktorMessages(t *testing.T) {
 	k := e.startKonduktor(filepath.Join(e.work, "alpha"), "hello alpha")
 	e.mustAs(k, "send", coordinatorID, "I merge into trunk")
 	c := e.waitFor("peer message", coordinatorID, func(c convView) bool {
-		return hasEvent(c, kindUser, "[from konduktor \"alpha\" ("+k+") via kk send - not from the user]\nI merge into trunk") && c.Status == statusIdle
+		return hasEvent(c, kindUser, "<kk:message from=\"konduktor\" name=\"alpha\" id=\""+k+"\">\n[from konduktor \"alpha\" ("+k+") via kk send - not from the user]\nI merge into trunk\n</kk:message>") && c.Status == statusIdle
 	})
 	if !c.Unread {
 		t.Fatal("a message from another konduktor marked the main one read")

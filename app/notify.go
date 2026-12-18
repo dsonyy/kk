@@ -215,7 +215,7 @@ func (s *Server) flushNotices(now time.Time) {
 		if len(lines) == 1 {
 			continue
 		}
-		text := strings.Join(lines, "\n")
+		text := kkTag("notification", notifyMarker+"\n"+neutral(strings.Join(lines[1:], "\n")))
 		if len(lines) > len(told)+1 {
 			told = append(told, "konduktors")
 		}

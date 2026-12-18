@@ -1889,7 +1889,7 @@ func TestReviewComments(t *testing.T) {
 	}
 	agent := e.waitFor("the review agent's turn end", agents[0].ID, func(c convView) bool { return c.Status == statusIdle })
 	got := slices.ContainsFunc(agent.Events, func(ev Event) bool {
-		return ev.Kind == kindUser && strings.HasPrefix(ev.Text, "[review comment "+first.ID+"] src/export.ts, lines 4-6 of the new version") && strings.Contains(ev.Text, "> return csv(db.all());")
+		return ev.Kind == kindUser && strings.HasPrefix(ev.Text, "<kk:message from=\"review-comment\" id=\""+first.ID+"\">\n[review comment "+first.ID+"] src/export.ts, lines 4-6 of the new version") && strings.Contains(ev.Text, "> return csv(db.all());")
 	})
 	if agent.WaitingFor != "" || !got {
 		t.Fatalf("the review agent waits for %q, events %+v", agent.WaitingFor, agent.Events)
@@ -2065,7 +2065,7 @@ func TestReviewAgentAndSessionTalk(t *testing.T) {
 	e.waitFor("the review agent's first turn", agent, func(c convView) bool { return c.Status == statusIdle && len(e.threads(id)[0].Messages) == 2 })
 	said := func(c convView, prefix string) string {
 		for _, ev := range c.Events {
-			if ev.Kind == kindUser && strings.HasPrefix(ev.Text, prefix) {
+			if ev.Kind == kindUser && strings.Contains(ev.Text, prefix) {
 				return ev.Text
 			}
 		}
@@ -2075,7 +2075,7 @@ func TestReviewAgentAndSessionTalk(t *testing.T) {
 	// The review agent passes a request on to the session, which stays the user's and learns how to answer.
 	e.mustAs(agent, "send", id, "Review comment x on a.txt, line 1: use two.")
 	c := e.waitFor("the request", id, func(c convView) bool { return said(c, "[from your review agent ("+agent+") via kk send - not from the user.") != "" && turnEnded(c) })
-	if got := said(c, "[from your review agent"); !strings.Contains(got, "review reply <comment>") || !strings.HasSuffix(got, "\nReview comment x on a.txt, line 1: use two.") {
+	if got := said(c, "[from your review agent"); !strings.Contains(got, "review reply <comment>") || !strings.HasPrefix(got, "<kk:message from=\"review-agent\" id=\""+agent+"\">\n[from your review agent") || !strings.HasSuffix(got, "\nReview comment x on a.txt, line 1: use two.\n</kk:message>") {
 		t.Fatalf("the request as the session got it: %q", got)
 	}
 	if data, _ := os.ReadFile(filepath.Join(e.home, "conversations", id+".yaml")); strings.Contains(string(data), "by_agent") || strings.Contains(string(data), "owner:") {
@@ -2126,7 +2126,7 @@ func TestReviewAgentAndSessionTalk(t *testing.T) {
 	e.waitFor("the session's exit", id, func(c convView) bool { return c.Status == statusExited })
 	e.mustAs(agent, "send", id, "Review comment y: one more thing.")
 	e.waitFor("the session to come back with the request", id, func(c convView) bool {
-		return c.Status == statusIdle && strings.HasSuffix(said(c, "[from your review agent"), "one more thing.") || strings.Count(fmt.Sprint(c.Events), "one more thing.") > 0 && c.Status == statusIdle
+		return c.Status == statusIdle && strings.HasSuffix(said(c, "[from your review agent"), "one more thing.\n</kk:message>") || strings.Count(fmt.Sprint(c.Events), "one more thing.") > 0 && c.Status == statusIdle
 	})
 
 	// Closing the session closes its review agent.

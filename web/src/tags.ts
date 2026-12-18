@@ -3,12 +3,14 @@
 
 export type Tag = { name: string; attrs: Record<string, string>; children: (Tag | string)[]; inner: string; source: string };
 
-// Where a tag counts: in what the user types into an agent, in what the agent writes, or in both. An agent cannot write
-// an answer.
+// Where a tag counts: in what the user and kk type into an agent, in what the agent writes, or in both. Trust comes from
+// the channel: an agent cannot write an answer or a message of kk's, and kk neutralises tags in text it passes on.
 export type Side = "user" | "agent";
 export const TAGS: Record<string, { block: boolean; side?: Side }> = {
   form: { block: true, side: "agent" },
   answer: { block: true, side: "user" },
+  notification: { block: true, side: "user" },
+  message: { block: true, side: "user" },
   quote: { block: true },
   session: { block: false },
   pr: { block: false },
@@ -129,7 +131,8 @@ export function parseTags(text: string, side: Side): { text: string; tags: Tag[]
   return { text: out, tags };
 }
 
-// own tells whether a message is drawn by kk instead of as the user's bubble: the user's answer to a form.
-export const own = (text: string) => /^\s*<kk:(answer)[\s>]/.exec(text)?.[1];
+// own tells whether a message is drawn by kk instead of as the user's bubble: a notification or a message kk typed into
+// the agent, or the user's answer to a form. It names which.
+export const own = (text: string) => /^\s*<kk:(notification|message|answer)[\s>]/.exec(text)?.[1];
 
 export const tagText = (t: Tag | string): string => (typeof t === "string" ? t : t.children.map(tagText).join(""));

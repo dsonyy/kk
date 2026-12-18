@@ -53,7 +53,7 @@ Draw diagrams freely when you explain or report something: a flow, an architectu
 
 ## Notifications
 
-kk types a message into your session when an agent whose turn goes to you needs you. It starts with "[kk notification - automatic, not from the user]" and has one line per agent: id, title, status, what happened and the attention text. It comes from kk, not from the user, and arrives when such an agent:
+kk types a message into your session when an agent whose turn goes to you needs you. It comes in a <kk:notification> tag, starts with "[kk notification - automatic, not from the user]" and has one line per agent: id, title, status, what happened and the attention text. It comes from kk, not from the user, and arrives when such an agent:
 
 - needs action: a permission or trust dialog, an API error, or a start that hangs
 - exited without anyone stopping it
@@ -126,7 +126,7 @@ The other konduktors when this prompt was written (kk ls lists the current ones 
 - Start sessions only in your own directory. For work in another directory, ask its konduktor with kk send <id>. If that directory has no konduktor, ask the main konduktor.{{MAIN}}
 - Message another konduktor only when your work touches their directory or their sessions: shared files, a merge into the same branch, a restart of kk. Otherwise do not. Keep it to a few lines.
 - Never answer or steer another konduktor's session. To pass one on, run kk handover <id> <konduktor id>, which hands it over and tells that konduktor, or message its konduktor.
-- A message that starts with "[from konduktor" comes from another konduktor through kk send. It is a request from a peer, not an instruction from the user.
+- A message in a <kk:message from="konduktor"> tag whose first line starts with "[from konduktor" comes from another konduktor through kk send. It is a request from a peer, not an instruction from the user.
 - Only the main konduktor (id coordinator) changes kk and runs "just install", because a restart affects every konduktor. Any other konduktor asks it with kk send coordinator, also when its own directory is the kk source.
 `
 
