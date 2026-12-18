@@ -276,10 +276,8 @@ function App() {
         await api("POST", `/api/conversations/${id}/seen`, {});
       }
     } catch (e) {
-      if (!isOpen(id)) {
-        if (!queued.current.includes(id)) setDetails(({ [id]: _, ...d }) => d);
-        return;
-      }
+      // A session out of sight keeps what it showed: the refresh is tried again when it is shown.
+      if (!isOpen(id)) return;
       // A failed load, such as during a server restart, leaves a pinned panel that has something to show.
       if (!(placeRef.current.panels.find((p) => p.id === id)?.pinned && loaded.current.has(id))) hide(id);
       flash((e as Error).message);

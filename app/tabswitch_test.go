@@ -8,17 +8,10 @@ import (
 	"testing"
 )
 
-// firstFrame clicks an element and tells whether the check holds in the first frame drawn after the click. The network
-// answers only after two seconds meanwhile, so what the check finds was not waited for.
+// firstFrame clicks an element and tells whether the check holds in the first frame drawn after the click.
 func (p *page) firstFrame(element, check string) bool {
 	p.t.Helper()
 	p.until(element)
-	p.call("Network.enable", nil)
-	slow := func(latency int) {
-		p.call("Network.emulateNetworkConditions", map[string]any{"offline": false, "latency": latency, "downloadThroughput": -1, "uploadThroughput": -1})
-	}
-	slow(2000)
-	defer slow(0)
 	p.eval(`window.firstFrame = undefined; `+element+`.click(); requestAnimationFrame(() => (window.firstFrame = !!(`+check+`)))`, nil)
 	p.until(`window.firstFrame !== undefined`)
 	var ok bool
@@ -58,13 +51,19 @@ func TestTabSwitchesShowContentAtOnce(t *testing.T) {
 	p.dirTab("beta")
 	p.click(fmt.Sprintf(`document.querySelector(".tile[data-chain='%s']")`, ids["beta"]))
 	p.until(panel("beta"))
+	p.click(fmt.Sprintf(`document.querySelector("#panel-%s button[aria-label='Pin']")`, ids["beta"]))
 	p.dirTab("alpha")
 	p.click(fmt.Sprintf(`document.querySelector(".tile[data-chain='%s']")`, ids["alpha"]))
 	p.until(panel("alpha"))
+	p.click(fmt.Sprintf(`document.querySelector("#panel-%s button[aria-label='Pin']")`, ids["alpha"]))
+	// The panels are pinned: an unpinned one closes when a load of it fails, as when the reload cuts it off.
 	// A reload forgets every loaded session: beta's open session is read again in the background.
 	p.call("Page.reload", map[string]any{})
 	p.until(panel("alpha"))
 	p.until(fmt.Sprintf(`performance.getEntriesByType("resource").some((r) => r.name.includes("/api/conversations/%s?"))`, ids["beta"]))
+	// From here on the server answers after a second, so what a first frame shows was not waited for.
+	p.call("Network.enable", nil)
+	p.call("Network.emulateNetworkConditions", map[string]any{"offline": false, "latency": 1000, "downloadThroughput": -1, "uploadThroughput": -1})
 	if !p.firstFrame(tab("beta"), panel("beta")) {
 		t.Error("beta's open session was not on screen in the first frame")
 	}
