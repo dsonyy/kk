@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -158,9 +159,27 @@ func (b *browser) open(url string, width, height int, reducedMotion bool) {
 // glenzProbe counts the frames the canvas draws, the animation frames the page asks for and the page maps it builds, one
 // text range each. For each frame it keeps the solid's outline as drawn, uncut by the canvas: its left, right, top and bottom,
 // and the time it was drawn in seconds.
+//
+// The animation frames come from a clock of the test's own, at 60 a second, which moves only when the test advances it: a
+// headless Chrome on a busy machine gives far fewer frames and at uneven times, so its own clock would decide the outcome.
 const glenzProbe = `window.draws = 0;
 window.frames = 0;
 window.maps = 0;
+window.tick = 0;
+let waiting = [];
+let ids = 0;
+window.requestAnimationFrame = (f) => (window.frames++, waiting.push([++ids, f]), ids);
+window.cancelAnimationFrame = (id) => (waiting = waiting.filter(([i]) => i !== id));
+const clock = () => (window.tick * 1000) / 60;
+window.advance = (ms) => {
+  for (const end = window.tick + Math.round((ms * 60) / 1000); window.tick < end; ) {
+    window.tick++;
+    const due = waiting;
+    waiting = [];
+    for (const [, f] of due) f(clock());
+  }
+  return true;
+};
 const count = (proto, name, counter, mine) => {
   const f = proto[name];
   proto[name] = function (...args) {
@@ -172,9 +191,8 @@ const glenz = (ctx) => ctx.canvas.classList.contains("glenz");
 count(CanvasRenderingContext2D.prototype, "clearRect", "draws", glenz);
 count(WebGL2RenderingContext.prototype, "drawArrays", "draws", glenz);
 count(Document.prototype, "createRange", "maps", () => true);
-count(window, "requestAnimationFrame", "frames", () => true);
 window.spans = [];
-const span = () => (window.spans.push({ l: Infinity, r: -Infinity, top: Infinity, b: -Infinity, t: performance.now() / 1000 }), window.spans.at(-1));
+const span = () => (window.spans.push({ l: Infinity, r: -Infinity, top: Infinity, b: -Infinity, t: clock() / 1000 }), window.spans.at(-1));
 const point = (s, x, y) => Object.assign(s, { l: Math.min(s.l, x), r: Math.max(s.r, x), top: Math.min(s.top, y), b: Math.max(s.b, y) });
 const watch = (proto, name, f) => {
   const g = proto[name];
@@ -197,10 +215,27 @@ func (b *browser) counter(name string) int {
 	return n
 }
 
+// advance moves the page's animation clock on by d.
+func (b *browser) advance(d time.Duration) {
+	b.t.Helper()
+	b.eval(fmt.Sprintf("advance(%d)", d.Milliseconds()), new(bool))
+}
+
+// firstFrame advances the animation clock until a page just opened has drawn its first frame.
+func (b *browser) firstFrame() {
+	b.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); b.counter("draws") == 0; b.advance(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			b.t.Fatal("timed out waiting for the first frame")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 func (b *browser) countIn(name string, d time.Duration) int {
 	b.t.Helper()
 	before := b.counter(name)
-	time.Sleep(d)
+	b.advance(d)
 	return b.counter(name) - before
 }
 
@@ -211,7 +246,8 @@ func (b *browser) checkBounces(width, height, floor float64, d time.Duration) (h
 	b.t.Helper()
 	b.eval(`window.spans = [], true`, new(bool))
 	high, low = height, 0
-	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
+	for at := time.Duration(0); at < d; at += 250 * time.Millisecond {
+		b.advance(250 * time.Millisecond)
 		img, _ := b.glenzShot()
 		_, top, _, bottom := litBox(img, height)
 		high, low = math.Min(high, top), math.Max(low, bottom)
@@ -335,7 +371,7 @@ func checkGlenz(t *testing.T, flags ...string) bool {
 	b.call("Page.enable", nil)
 	b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": glenzProbe})
 	b.open(e.url, 1400, 900, false)
-	b.waitFor("the first frame", "window.draws > 0")
+	b.firstFrame()
 	var webgl bool
 	b.eval(`!!document.querySelector("canvas.glenz").getContext("webgl2")`, &webgl)
 
@@ -355,7 +391,7 @@ func checkGlenz(t *testing.T, flags ...string) bool {
 
 	first, lit := b.glenzShot()
 	maps := b.counter("maps")
-	if n := b.countIn("draws", 2*time.Second); n < 30 || n > 64 {
+	if n := b.countIn("draws", 2*time.Second); n < 58 || n > 61 {
 		t.Fatalf("%d frames in 2 s, want about 30 a second and never more", n)
 	}
 	if now, _ := b.glenzShot(); lit < 500 || same(first, now) {
@@ -395,6 +431,7 @@ func checkGlenz(t *testing.T, flags ...string) bool {
 	b.checkBounces(size.Width, size.Height, size.Floor, 20*time.Second)
 
 	b.open(e.url, 1400, 600, false)
+	b.firstFrame()
 	if n := b.countIn("draws", time.Second); n == 0 {
 		t.Fatal("the animation does not draw on a short window")
 	}
@@ -434,6 +471,7 @@ func checkGlenz(t *testing.T, flags ...string) bool {
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": tile.X, "y": tile.Y, "button": "left", "clickCount": 1})
 	}
 	b.waitFor("the session to open from a click through the overlay", `!!document.querySelector(".tile.on[data-chain='`+id+`']")`)
+	b.firstFrame()
 	b.checkDrag()
 	return webgl
 }
@@ -465,16 +503,16 @@ func (b *browser) checkDrag() {
 	to := box.Left + box.Width/2
 	for i := 1; i <= 10; i++ {
 		mouse("mouseMoved", x+(to-x)*float64(i)/10, y-float64(i)*100, 1)
-		time.Sleep(20 * time.Millisecond)
+		b.advance(20 * time.Millisecond)
 	}
-	time.Sleep(200 * time.Millisecond)
+	b.advance(200 * time.Millisecond)
 	held := b.outline()
 	mouse("mouseReleased", to, y-1000, 0)
 	if math.Abs(held.Top-box.Groups) > 2 || math.Abs((held.L+held.R)/2-box.Width/2) > 2 {
 		b.t.Fatalf("the held solid reaches from %.0f px down, centred at %.0f px, want at the top of the session list at %.0f and centred at %.0f",
 			held.Top, (held.L+held.R)/2, box.Groups, box.Width/2)
 	}
-	time.Sleep(3 * time.Second)
+	b.advance(3 * time.Second)
 	if n := b.counter("clicks"); n != 0 {
 		b.t.Fatalf("%d clicks reached the page from dragging the solid", n)
 	}

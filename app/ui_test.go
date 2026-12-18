@@ -11,10 +11,12 @@ import (
 	"image/png"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -375,14 +377,15 @@ func TestNewSessionWindowKeepsItsSize(t *testing.T) {
 	p := e.openPage(1600, 1100)
 	p.click(`document.querySelector(".sidebar-head > button")`)
 	type window struct {
-		Width, Height, Content, Visible, Inner float64
-		Overflow                               string
+		Width, Height, Content, Visible, Inner, Room float64
+		Overflow                                     string
 	}
 	read := func(state string) (got window) {
 		t.Helper()
 		p.eval(`(() => {
-			const w = document.querySelector(".new-session"), box = w.getBoundingClientRect()
-			return { width: box.width, height: box.height, content: w.scrollHeight, visible: w.clientHeight, inner: w.clientWidth, overflow: getComputedStyle(w).overflowY }
+			const w = document.querySelector(".new-session"), box = w.getBoundingClientRect(), around = getComputedStyle(w.parentElement)
+			const room = w.parentElement.clientHeight - parseFloat(around.paddingTop) - parseFloat(around.paddingBottom)
+			return { width: box.width, height: box.height, content: w.scrollHeight, visible: w.clientHeight, inner: w.clientWidth, room, overflow: getComputedStyle(w).overflowY }
 		})()`, &got)
 		if got.Overflow != "scroll" || got.Content <= got.Visible {
 			t.Errorf("%s: the window does not scroll: %+v", state, got)
@@ -401,8 +404,9 @@ func TestNewSessionWindowKeepsItsSize(t *testing.T) {
 	}
 	p.until(`document.querySelectorAll(".past .tile").length === 12`)
 	full := read("with earlier sessions")
-	if full.Height != 720 {
-		t.Errorf("height: %+v", full)
+	// The window is 1080 px tall, or as tall as the visible area when that is less.
+	if full.Height != min(1080, full.Room) {
+		t.Errorf("height: %+v, want %v", full, min(1080, full.Room))
 	}
 	p.until(`[...document.querySelector(".new-session select").options].some((o) => o.value === "codex")`)
 	program("codex")
@@ -536,11 +540,20 @@ func TestWorktreeIcon(t *testing.T) {
 		// Start is how far below the top of the title its text begins, past the mark of an unread card.
 		Width, Height, Lines, Start float64
 	}
-	for _, view := range []struct{ tab, cards string }{{"Agents", ".sidebar .tile"}} {
-		p.click(fmt.Sprintf(`[...document.querySelectorAll(".views button")].find((b) => b.textContent === %q)`, view.tab))
-		p.until(fmt.Sprintf(`document.querySelectorAll(%q).length === %d`, view.cards, len(ids)))
-		var cards []card
-		p.eval(fmt.Sprintf(`[...document.querySelectorAll(%q)].map((tile) => {
+	// The sidebar shows the sessions of one directory: each directory's tab shows its own cards.
+	titles := map[string][]string{}
+	for title, id := range ids {
+		dir := e.conv(id).Project
+		titles[dir] = append(titles[dir], title)
+	}
+	var cards []card
+	for dir, names := range titles {
+		slices.Sort(names)
+		shown, _ := json.Marshal(names)
+		p.eval(fmt.Sprintf(`location.hash = "agents/%s/"`, url.PathEscape(dir)), nil)
+		p.until(fmt.Sprintf(`JSON.stringify([...document.querySelectorAll(".sidebar .tile .title")].map((t) => t.textContent).sort()) === %q`, shown))
+		var in []card
+		p.eval(`[...document.querySelectorAll(".sidebar .tile")].map((tile) => {
 			const title = tile.querySelector(".title"), icon = tile.querySelector(".icon-worktree")
 			const out = { title: title.textContent, icon: !!icon }
 			const line = parseFloat(getComputedStyle(title).lineHeight), t = title.getBoundingClientRect()
@@ -554,31 +567,35 @@ func TestWorktreeIcon(t *testing.T) {
 			return { ...out, label: icon.getAttribute("aria-label"), tooltip: icon.title, width: i.width, height: i.height,
 				gap: i.left - t.right, star: tile.querySelector(".star .icon").getBoundingClientRect().left - i.right,
 				middle: i.top + i.height / 2 - (t.top + line / 2) }
-		})`, view.cards), &cards)
-		long := 0
-		for _, c := range cards {
-			if c.Icon != want[c.Title] {
-				t.Errorf("%s: icon on %q: %v, want %v", view.tab, c.Title, c.Icon, want[c.Title])
-			}
-			if c.Lines > 2.05 || c.Start > 10 {
-				t.Errorf("%s: %q takes %.1f lines, starting %.0f px down", view.tab, c.Title, c.Lines, c.Start)
-			}
-			if !c.Icon {
-				continue
-			}
-			if c.Lines > 1.5 {
-				long++
-			}
-			if dir := e.conv(ids[c.Title]).Dir; c.Label != "Git worktree" || c.Tooltip != "Works in a git worktree: "+dir {
-				t.Errorf("%s: tooltip of %q: %q %q", view.tab, c.Title, c.Label, c.Tooltip)
-			}
-			if c.Width != 12 || c.Height != 12 || c.Gap < 6 || math.Abs(c.Star-c.Gap) > 0.5 || math.Abs(c.Middle) > 1 {
-				t.Errorf("%s: icon of %q is out of place: %+v", view.tab, c.Title, c)
-			}
+		})`, &in)
+		cards = append(cards, in...)
+	}
+	if len(cards) != len(ids) {
+		t.Fatalf("%d cards, want %d", len(cards), len(ids))
+	}
+	long := 0
+	for _, c := range cards {
+		if c.Icon != want[c.Title] {
+			t.Errorf("icon on %q: %v, want %v", c.Title, c.Icon, want[c.Title])
 		}
-		if long == 0 {
-			t.Errorf("%s: no title long enough to wrap next to the icon", view.tab)
+		if c.Lines > 2.05 || c.Start > 10 {
+			t.Errorf("%q takes %.1f lines, starting %.0f px down", c.Title, c.Lines, c.Start)
 		}
+		if !c.Icon {
+			continue
+		}
+		if c.Lines > 1.5 {
+			long++
+		}
+		if dir := e.conv(ids[c.Title]).Dir; c.Label != "Git worktree" || c.Tooltip != "Works in a git worktree: "+dir {
+			t.Errorf("tooltip of %q: %q %q", c.Title, c.Label, c.Tooltip)
+		}
+		if c.Width != 12 || c.Height != 12 || c.Gap < 6 || math.Abs(c.Star-c.Gap) > 0.5 || math.Abs(c.Middle) > 1 {
+			t.Errorf("icon of %q is out of place: %+v", c.Title, c)
+		}
+	}
+	if long == 0 {
+		t.Errorf("no title long enough to wrap next to the icon")
 	}
 }
 
@@ -1138,15 +1155,20 @@ func TestSendingKeepsTheScrollPosition(t *testing.T) {
 				p.press("Enter", 13, "\r")
 			}},
 		}
+		// The feed follows new messages by what its last scroll event saw, so each scroll waits for its event.
+		scroll := func(top string) {
+			t.Helper()
+			p.eval(fmt.Sprintf(`(() => { const f = %s; window.scrolled = false; f.addEventListener("scroll", () => (window.scrolled = true), { once: true }); f.scrollTop = %s })()`, feed, top), nil)
+			p.until(`window.scrolled`)
+		}
 		answered := func(echo string) {
 			t.Helper()
 			p.until(fmt.Sprintf(`[...%s.querySelectorAll(".msg.assistant")].some((m) => m.textContent.includes(%q)) && !%s.querySelector(".busy, .msg.sending")`, feed, echo, feed))
 		}
 		for i, s := range sends {
 			at := 200 + 100*i
-			p.eval(fmt.Sprintf(`%s.scrollTop = %d`, feed, at), nil)
+			scroll(fmt.Sprint(at))
 			p.until(fmt.Sprintf(`%s.scrollTop === %d`, feed, at))
-			time.Sleep(100 * time.Millisecond)
 			p.eval(fmt.Sprintf(`(() => {
 				const f = %s, seen = window.seen = [f.scrollTop]
 				const tick = () => { seen.push(f.scrollTop); window.frame = requestAnimationFrame(tick) }
@@ -1164,8 +1186,7 @@ func TestSendingKeepsTheScrollPosition(t *testing.T) {
 				}
 			}
 		}
-		p.eval(fmt.Sprintf(`%s.scrollTop = %s.scrollHeight`, feed, feed), nil)
-		time.Sleep(100 * time.Millisecond)
+		scroll(feed + ".scrollHeight")
 		typeText("at the bottom")
 		p.press("Enter", 13, "\r")
 		answered("echo: at the bottom")
@@ -1687,8 +1708,16 @@ func TestRenameInHeader(t *testing.T) {
 	}
 	p.shot("title-renamed")
 
+	// The session changes while its title is being typed, which draws the header again: the field keeps what was typed.
 	edit()
 	typeText("Tasky refactor, part two")
+	e.request("PUT", "/api/conversations/"+id+"/star", nil)
+	p.until(fmt.Sprintf(`document.querySelector(".sidebar .tile[data-chain='%s'] .star.on")`, id))
+	var typed string
+	p.eval(input+`.value`, &typed)
+	if typed != "Tasky refactor, part two" {
+		t.Errorf("the field holds %q after the session changed", typed)
+	}
 	p.tap(fmt.Sprintf(`document.querySelector("#panel-%s .feed")`, id))
 	e.waitFor("title saved on blur", id, func(c convView) bool { return c.Title == "Tasky refactor, part two" })
 	p.call("Page.reload", nil)
@@ -2264,7 +2293,7 @@ func TestPageKeysMoveBetweenReplyBoxes(t *testing.T) {
 	e.waitFor("second answer", b, turnEnded)
 	p := e.openPage(1600, 900)
 	p.until(fmt.Sprintf(`document.querySelector(".tile[data-chain='%s']")`, b))
-	p.eval(fmt.Sprintf(`location.hash = "agents//%s,~%s"`, a, b), nil)
+	p.eval(fmt.Sprintf(`location.hash = "agents/%s/%s,~%s"`, url.PathEscape(e.work), a, b), nil)
 	box := func(id string) string {
 		return fmt.Sprintf(`document.querySelector("#panel-%s .composer textarea")`, id)
 	}
@@ -2894,14 +2923,32 @@ func TestReviewFrameLiesOnTheChangedLines(t *testing.T) {
 		At       string
 		Old, New side
 	}
-	// The frame is right when it starts where a colored run of its side starts, there is a frame at all, and it has
-	// moved on from the change before.
+	// The frame is right when there is a frame at all, it has moved on from the change before, and on each side no colored
+	// run reaches into it from above and it starts and ends on the colored runs in it. Changes up to 5 lines apart are one
+	// change, which starts and ends where git's diff does: that may be the line next to a colored run, as the editor
+	// colors the lines by its own diff, which also takes in the empty last line of a file.
 	fits := func(frame string, runs []string) bool {
 		if frame == "" {
 			return true
 		}
-		first := strings.Split(frame, ",")[0]
-		return slices.ContainsFunc(runs, func(run string) bool { return strings.Split(run, ",")[0] == first })
+		span := func(lines string) (first, last int) {
+			n := strings.Split(lines, ",")
+			first, _ = strconv.Atoi(n[0])
+			last, _ = strconv.Atoi(n[len(n)-1])
+			return first, last
+		}
+		first, last := span(frame)
+		top, bottom := last+1, first-1
+		for _, run := range runs {
+			a, b := span(run)
+			if a < first && b >= first {
+				return false
+			}
+			if a >= first && a <= last {
+				top, bottom = min(top, a), max(bottom, min(b, last))
+			}
+		}
+		return top <= bottom && top-first <= 1 && last-bottom <= 1
 	}
 	last := ""
 	walk := func(what string) {
