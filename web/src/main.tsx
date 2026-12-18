@@ -66,11 +66,13 @@ function SessionRef({ id, list, show }: { id: string; list: Conversation[]; show
 }
 
 // The user's own ticks of the task lists in messages, per session, message and checkbox, where they differ from the agent's.
+const columnWidths: Record<string, number> = JSON.parse(localStorage.getItem("kk.widths") || "{}");
+
 const ticked: Record<string, boolean> = JSON.parse(localStorage.getItem("kk.ticked") || "{}");
 const taskBoxes = (box: HTMLElement) => [...box.querySelectorAll<HTMLInputElement>("li > input[type=checkbox]")];
 
 const mdCache = new Map<string, string>();
-function Markdown({ text, images = [], partial, tasks }: { text: string; images?: Attachment[]; partial?: boolean; tasks?: string }) {
+function Markdown({ text, images = [], tasks }: { text: string; images?: Attachment[]; tasks?: string }) {
   const key = images.length ? `${text}\0${images.map((i) => i.url).join("\0")}` : text;
   let html = mdCache.get(key);
   if (html === undefined) {
@@ -81,14 +83,14 @@ function Markdown({ text, images = [], partial, tasks }: { text: string; images?
       showImages(box.content, images);
       html = box.innerHTML;
     }
-    if (!partial) mdCache.set(key, html);
+    mdCache.set(key, html);
   }
   const box = useRef<HTMLDivElement>(null);
   const { list, show } = useContext(Sessions);
   useLayoutEffect(() => {
     linkImages(box.current!);
     fitTables(box.current!, key);
-    if (!partial && box.current!.querySelector("code.language-mermaid")) loadDiagram().then((m) => m.mount(box.current!));
+    if (box.current!.querySelector("code.language-mermaid")) loadDiagram().then((m) => m.mount(box.current!));
   }, [html]);
   useLayoutEffect(() => {
     for (const slot of box.current!.querySelectorAll<HTMLElement>("[data-session]")) render(<SessionRef id={slot.dataset.session!} list={list} show={show} />, slot);
@@ -202,6 +204,7 @@ function App() {
   const unfold = (key: string, on: boolean) => setUnfolded(on ? [...unfolded, key] : unfolded.filter((k) => k !== key));
   const [details, setDetails] = useState<Record<string, Conversation>>({});
   const [creating, setCreating] = useState(false);
+  const [widths, setWidths] = useState(columnWidths);
   const reviewed = useRef(false);
   const loaded = useRef(new Set<string>());
   const onAlert = useRef((_: Alert) => {});
@@ -615,6 +618,12 @@ function App() {
                     onHide={() => hide(id)}
                     pinned={pinned}
                     onPin={(on) => pin(id, on)}
+                    width={widths[id]}
+                    onWidth={(w) => {
+                      columnWidths[id] = w;
+                      localStorage.setItem("kk.widths", JSON.stringify(columnWidths));
+                      setWidths({ ...columnWidths });
+                    }}
                   />
                 ) : (
                   <main key={id} id={`panel-${id}`} class="conversation placeholder">
@@ -896,20 +905,7 @@ function toolIcon(tool = "") {
   return TOOL_ICONS.find(([re]) => re.test(tool))?.[1] ?? "tool";
 }
 
-// Agents write whole messages to their transcripts, so a message that arrives while the page is open is revealed
-// progressively instead of appearing at once.
-function Reveal({ text, images, tasks }: { text: string; images?: Attachment[]; tasks: string }) {
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const [shown, setShown] = useState(still ? text.length : 0);
-  useEffect(() => {
-    if (shown >= text.length) return;
-    const t = setTimeout(() => setShown((n) => n + Math.max(6, Math.ceil(text.length / 60))), 16);
-    return () => clearTimeout(t);
-  }, [shown, text]);
-  return shown >= text.length ? <Markdown text={text} images={images} tasks={tasks} /> : <Markdown text={text.slice(0, shown)} images={images} partial tasks={tasks} />;
-}
-
-function Feed({ c, live, rewind, retry }: { c: Conversation; live: number; rewind?: Rewind; retry?: () => void }) {
+function Feed({ c, rewind, retry }: { c: Conversation; rewind?: Rewind; retry?: () => void }) {
   const events = c.events;
   const total = c.from + events.length;
   const running = c.status === "working";
@@ -960,7 +956,7 @@ function Feed({ c, live, rewind, retry }: { c: Conversation; live: number; rewin
     else
       out.push(
         <div class={`msg ${e.kind}`} key={i} title={when(e.time)} data-event={i}>
-          {e.kind === "assistant" && i >= live ? <Reveal text={e.text ?? ""} images={e.images} tasks={`${c.id}/${i}`} /> : e.text && <Markdown text={e.text} images={e.images} tasks={`${c.id}/${i}`} />}
+          {e.text && <Markdown text={e.text} images={e.images} tasks={`${c.id}/${i}`} />}
           <Attachments items={e.attachments ?? []} />
         </div>,
       );
@@ -1081,9 +1077,12 @@ type ConversationViewProps = {
   onBrowser?: () => void;
   // What the konduktor panel shows in place of the title.
   head?: preact.ComponentChildren;
+  // The column's width set by dragging its edge; without one it shares the row with the others.
+  width?: number;
+  onWidth?: (width: number) => void;
 };
 
-function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head, browsing, onBrowser }: ConversationViewProps) {
+function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, onReview, onAcknowledge, head, browsing, onBrowser, width, onWidth }: ConversationViewProps) {
   const [chosen, setView] = useState<"chat" | "terminal" | "browser" | "media" | "diagrams">("chat");
   // A subagent is read only: it has no window of its own and takes no input; its session does.
   const sub = c.subagent;
@@ -1097,10 +1096,6 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
   const feed = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const total = c.from + c.events.length;
-  const live = useRef(total);
-  const synced = useRef(false);
-  live.current = synced.current && !document.hidden ? Math.min(live.current, total) : total;
   const rewind = useRewind(c);
   const composer = useRef<((text: string) => void) | undefined>(undefined);
   const [quote, setQuote] = useState<{ text: string; x: number; y: number }>();
@@ -1150,21 +1145,11 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
     if (view === "media" && c.from) reload(0);
   }, [view, c.from]);
 
-  const settle = () => {
-    for (const a of inner.current!.getAnimations({ subtree: true })) if ((a as CSSAnimation).animationName === "enter") a.finish();
-  };
-  useLayoutEffect(() => {
-    if (!synced.current || document.hidden) settle();
-  });
   useLayoutEffect(() => {
     let shown = false;
     const observer = new ResizeObserver(([entry]) => {
       const visible = entry.contentRect.height > 0;
-      if (visible && !shown) {
-        settle();
-        reload().then(() => (synced.current = shown));
-      }
-      if (!visible) synced.current = false;
+      if (visible && !shown) reload();
       shown = visible;
       if (stick.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight;
     });
@@ -1208,7 +1193,8 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
   // The preview stands in for the tab while the panel shows something else.
   const preview = browsing && view !== "browser" && !c.closed && !sub;
   return (
-    <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`}>
+    <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`} style={width ? { flex: `0 0 ${width}px` } : undefined}>
+      {onWidth && <ColumnResize onWidth={onWidth} />}
       <Scope>
         <header class="conv-head">
           {onPin && (
@@ -1353,7 +1339,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
         >
           <div class="feed-inner" ref={inner}>
             {c.events.length === 0 && !c.attention && !busy && <div class="empty">No messages yet.</div>}
-            <Feed c={c} live={live.current} rewind={sub ? undefined : rewind} retry={c.status === "idle" && !sending.length && !sub ? () => send(RETRY, []) : undefined} />
+            <Feed c={c} rewind={sub ? undefined : rewind} retry={c.status === "idle" && !sending.length && !sub ? () => send(RETRY, []) : undefined} />
             {c.queued.map((e, i) => (
               <div class="msg user queued" key={`q${i}`} title="The agent reads this message at its next step">
                 {e.text && <Markdown text={e.text} />}
@@ -1541,6 +1527,28 @@ function Composer({ c, exited, onResume, onSend, insert }: ComposerProps) {
         <Button label="Send" icon="send" class="small primary" disabled={attachments.uploading} onClick={send} />
       </div>
     </div>
+  );
+}
+
+function ColumnResize({ onWidth }: { onWidth: (width: number) => void }) {
+  const [drag, setDrag] = useState<{ x: number; width: number }>();
+  const column = (e: PointerEvent) => (e.currentTarget as HTMLElement).parentElement!;
+  const widthAt = (e: PointerEvent) => Math.round(Math.max(320, drag!.width + e.clientX - drag!.x));
+  return (
+    <div
+      class={drag ? "column-resize dragging" : "column-resize"}
+      title="Drag to change the width of this column"
+      onPointerDown={(e) => {
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        setDrag({ x: e.clientX, width: column(e).getBoundingClientRect().width });
+      }}
+      onPointerMove={(e) => drag && (column(e).style.flex = `0 0 ${widthAt(e)}px`)}
+      onPointerUp={(e) => {
+        if (!drag) return;
+        onWidth(widthAt(e));
+        setDrag(undefined);
+      }}
+    />
   );
 }
 

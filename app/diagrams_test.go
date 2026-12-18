@@ -186,19 +186,17 @@ func TestDiagrams(t *testing.T) {
 		t.Fatal("a diagram is wider than its message at 700px")
 	}
 
-	// A message that arrives while the page is open shows its diagrams as code while it is revealed, never an error.
+	// A message that arrives while the page is open draws its diagrams, never an error.
 	p.resize(1400, 900)
-	p.eval(`window.seen = { code: false, error: false }; new MutationObserver(() => {
-		const last = [...`+panel+`.querySelectorAll(".msg.assistant")].at(-1);
-		if (last?.textContent.includes("second") && last.querySelector("pre > code.language-mermaid") && !last.querySelector(".diagram")) seen.code = true;
+	p.eval(`window.seen = { error: false }; new MutationObserver(() => {
 		if (document.body.textContent.includes("Syntax error")) seen.error = true;
 	}).observe(document.body, { subtree: true, childList: true, characterData: true }), true`, nil)
 	e.mustKK("send", id, "second "+diagramMessage)
 	p.until(fmt.Sprintf(`[...%s.querySelectorAll(".msg.assistant")].at(-1).textContent.includes("second") && [...%s.querySelectorAll(".msg.assistant")].at(-1).querySelectorAll(".diagram svg").length === 2`, panel, panel))
-	var seen struct{ Code, Error bool }
+	var seen struct{ Error bool }
 	p.eval(`window.seen`, &seen)
-	if !seen.Code || seen.Error {
-		t.Fatalf("while the answer was revealed: %+v, want code and no error", seen)
+	if seen.Error {
+		t.Fatal("a live answer showed a diagram syntax error")
 	}
 
 	// The answers of Codex and Cursor CLI draw the same way.
