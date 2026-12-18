@@ -1536,8 +1536,10 @@ function Composer({ c, exited, onResume, onSend, insert }: ComposerProps) {
           }
         }}
       />
-      <Button label="Attach" icon="file" title="Attach files, or paste or drop them" onClick={attachments.pick} />
-      <Button label="Send" icon="send" class="primary" disabled={attachments.uploading} onClick={send} />
+      <div class="composer-actions">
+        <Button label="Attach" icon="file" class="small" title="Attach files, or paste or drop them" onClick={attachments.pick} />
+        <Button label="Send" icon="send" class="small primary" disabled={attachments.uploading} onClick={send} />
+      </div>
     </div>
   );
 }
@@ -1691,8 +1693,10 @@ function KonduktorStart({ dir, name, head, onStarted }: { dir: string; name: str
               }
             }}
           />
-          <Button label="Attach" icon="file" title="Attach files, or paste or drop them" onClick={attachments.pick} />
-          <Button label="Send" icon="send" class="primary" disabled={busy || attachments.uploading} onClick={send} />
+          <div class="composer-actions">
+            <Button label="Attach" icon="file" class="small" title="Attach files, or paste or drop them" onClick={attachments.pick} />
+            <Button label="Send" icon="send" class="small primary" disabled={busy || attachments.uploading} onClick={send} />
+          </div>
         </div>
       </Scope>
     </div>
@@ -1858,9 +1862,9 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
             </span>
           </Field>
           <div class="row">
-            <Button label="Attach" icon="file" title="Attach files, or paste or drop them" onClick={attachments.pick} />
-            <Button label="Cancel" onClick={onClose} />
-            <Button label={resume ? (busy ? "Resuming" : "Resume") : busy ? "Starting" : "Start"} icon="play" class="primary" type="submit" disabled={blocked} />
+            <Button label="Attach" icon="file" class="small" title="Attach files, or paste or drop them" onClick={attachments.pick} />
+            <Button label="Cancel" class="small" onClick={onClose} />
+            <Button label={resume ? (busy ? "Resuming" : "Resume") : busy ? "Starting" : "Start"} icon="play" class="small primary" type="submit" disabled={blocked} />
           </div>
           <h1>Earlier sessions</h1>
           <input placeholder={`Filter ${past.length} earlier ${h?.label ?? harness} sessions`} value={filter} onInput={(e) => setFilter(e.currentTarget.value)} />

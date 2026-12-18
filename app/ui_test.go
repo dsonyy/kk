@@ -1949,6 +1949,34 @@ func TestMnemonicWithOptionWhileTyping(t *testing.T) {
 	e.waitFor("the message sent with Option", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: from option") })
 }
 
+// Attach and Send are small and sit in a row under the reply box, which takes the whole width.
+func TestComposerButtonsUnderField(t *testing.T) {
+	e := newEnv(t)
+	id := e.mustKK("new", "claude", "-C", e.work, "hello")
+	e.waitFor("idle", id, turnEnded)
+	p := e.openPage(1600, 900)
+	p.openSession(id)
+	p.until(`document.querySelector("main .composer-actions")`)
+	var g struct{ Field, Box, Attach, Send map[string]float64 }
+	p.eval(`(() => { const r = (s) => { const b = document.querySelector("main .composer " + s).getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, height: b.height } };
+		return { field: r("textarea"), box: r(".prompt"), attach: r("button[aria-label=Attach]"), send: r("button[aria-label=Send]") } })()`, &g)
+	if g.Attach["top"] < g.Field["bottom"] || g.Send["top"] < g.Field["bottom"] || g.Attach["top"] != g.Send["top"] {
+		t.Errorf("Attach and Send are not in one row under the field: %v", g)
+	}
+	if g.Field["right"] != g.Box["right"] || g.Send["right"] != g.Field["right"] {
+		t.Errorf("the field does not take the whole width: %v", g)
+	}
+	if g.Send["height"] >= 30 {
+		t.Errorf("Send is %vpx high, not small", g.Send["height"])
+	}
+	area := `document.querySelector("main .composer textarea")`
+	p.eval(fmt.Sprintf(`(() => { const a = %s; a.value = "under"; a.dispatchEvent(new Event("input", { bubbles: true })) })()`, area), nil)
+	p.tap(`document.querySelector("main .composer button[aria-label=Send]")`)
+	p.until(area + `.value === "" && [...document.querySelectorAll(".msg.user")].some((m) => m.textContent.includes("under"))`)
+	e.waitFor("the message sent", id, func(c convView) bool { return hasEvent(c, kindAssistant, "echo: under") })
+	p.shot("composer-buttons-under-field")
+}
+
 // Esc leaves the reply box, so a digit pressed next opens its tab.
 func TestEscLeavesInputForDigits(t *testing.T) {
 	e := newEnv(t)
