@@ -1141,8 +1141,6 @@ func TestSendingKeepsTheScrollPosition(t *testing.T) {
 		answered := func(echo string) {
 			t.Helper()
 			p.until(fmt.Sprintf(`[...%s.querySelectorAll(".msg.assistant")].some((m) => m.textContent.includes(%q)) && !%s.querySelector(".busy, .msg.sending")`, feed, echo, feed))
-			// The answer is revealed word by word after it arrives.
-			time.Sleep(1500 * time.Millisecond)
 		}
 		for i, s := range sends {
 			at := 200 + 100*i
@@ -1171,11 +1169,7 @@ func TestSendingKeepsTheScrollPosition(t *testing.T) {
 		typeText("at the bottom")
 		p.press("Enter", 13, "\r")
 		answered("echo: at the bottom")
-		var gap float64
-		p.eval(fmt.Sprintf(`(() => { const f = %s; return f.scrollHeight - f.scrollTop - f.clientHeight })()`, feed), &gap)
-		if gap > 1 {
-			t.Errorf("%s: sent from the bottom, the feed stopped %v px above the answer", panel.name, gap)
-		}
+		p.until(fmt.Sprintf(`(() => { const f = %s; return f.scrollHeight - f.scrollTop - f.clientHeight <= 1 })()`, feed))
 	}
 }
 
@@ -1706,8 +1700,8 @@ func TestTaskListCheckboxes(t *testing.T) {
 	p.shot("tasks-reloaded")
 }
 
-// watchFeeds counts, in every frame the page paints, the answers whose text grew and the messages that play the enter
-// animation, under the phase named by window.phase. A reload starts the phase "load".
+// watchFeeds counts, in every frame the page paints, the answers whose text grew and the messages that play an
+// animation that ends, under the phase named by window.phase. A reload starts the phase "load".
 func (p *page) watchFeeds() {
 	p.t.Helper()
 	p.call("Page.enable", nil)
@@ -1721,7 +1715,7 @@ func (p *page) watchFeeds() {
 					if (sizes.get(m) < m.textContent.length) seen.typed++;
 					sizes.set(m, m.textContent.length);
 				}
-				seen.entering += feed.getAnimations({ subtree: true }).filter((a) => a.animationName === "enter" && a.playState === "running" && a.effect.target.parentElement === feed).length;
+				seen.entering += feed.getAnimations({ subtree: true }).filter((a) => a.effect.getTiming().iterations !== Infinity && a.playState === "running" && a.effect.target.parentElement === feed).length;
 			}
 			tick();
 		}));
@@ -1743,7 +1737,7 @@ func (p *page) phase(name string) (seen feedPhase) {
 func (p *page) shownAtOnce(name string) {
 	p.t.Helper()
 	if seen := p.phase(name); seen.Typed > 0 || seen.Entering > 0 {
-		p.t.Errorf("%s: answers grew in %d frames and messages played the enter animation in %d", name, seen.Typed, seen.Entering)
+		p.t.Errorf("%s: answers grew in %d frames and messages played an animation in %d", name, seen.Typed, seen.Entering)
 	}
 }
 
@@ -1794,9 +1788,7 @@ func TestShownMessagesAppearAtOnce(t *testing.T) {
 	p.eval(`phase = "live"`, nil)
 	sendAndWait("fifth")
 	p.until(fmt.Sprintf(`%s?.[4]?.textContent.trim() === %q`, answers, "echo: fifth "+longAnswer))
-	if seen := p.phase("live"); seen.Typed == 0 || seen.Entering == 0 {
-		t.Errorf("a live answer grew in %d frames and played the enter animation in %d, want both", seen.Typed, seen.Entering)
-	}
+	p.shownAtOnce("live")
 }
 
 func TestKonduktorPanelShowsMessagesAtOnce(t *testing.T) {
