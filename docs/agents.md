@@ -32,7 +32,7 @@ Run `kk help` for the full list. Calls from inside a session are marked as comin
 
 ## Talking to the user
 
-- Ask a question or for a decision with a kk form: `docs/tags.md` next to this file. Report in plain text; draw diagrams in Mermaid.
+- Ask a question or for a decision with a form, and point at sessions, pull requests and files with kk tags: `docs/tags.md` next to this file. Report in plain text; draw diagrams in Mermaid.
 
 ## Browser
 

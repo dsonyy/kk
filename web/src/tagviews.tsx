@@ -194,6 +194,48 @@ function AnswerView({ tag }: { tag: Tag }) {
   );
 }
 
+function PrRef({ tag }: { tag: Tag }) {
+  const { prs } = useContext(Chat);
+  const url = tag.attrs.url ?? "";
+  const number = /\/pull\/(\d+)/.exec(url)?.[1];
+  if (!/^https:\/\//.test(url) || !number) return <span>{tag.source}</span>;
+  const p = prs.find((x) => x.url === url);
+  return (
+    <a class="pr kk-pr" href={url} target="_blank" rel="noreferrer" title={p ? [`${p.repo}#${p.number}`, p.title, p.state].filter(Boolean).join(" · ") : url}>
+      <span class="mono">#{number}</span>
+      {p?.title && <span class="name">{p.title}</span>}
+      {p?.state && (
+        <span class={`state ${p.state}`}>
+          <i class="dot" />
+          {p.state}
+        </span>
+      )}
+    </a>
+  );
+}
+
+function FileRef({ tag }: { tag: Tag }) {
+  const { path, line } = tag.attrs;
+  if (!path) return <span>{tag.source}</span>;
+  const at = line ? `${path}:${line}` : path;
+  return (
+    <span class="kk-file mono" title={at}>
+      <i class="icon icon-file" />
+      {at}
+    </span>
+  );
+}
+
+function Quote({ tag }: { tag: Tag }) {
+  const time = tag.attrs.time;
+  return (
+    <blockquote class="kk-quote">
+      <div class="kk-head">{time ? `Quoted from the message of ${when(time)}` : "Quoted"}</div>
+      <div class="kk-quote-text">{tagText(tag).trim()}</div>
+    </blockquote>
+  );
+}
+
 // TagView draws one tag of a message.
 export function TagView({ tag, ui }: { tag: Tag; ui: Ui }) {
   switch (tag.name) {
@@ -201,6 +243,14 @@ export function TagView({ tag, ui }: { tag: Tag; ui: Ui }) {
       return <FormView tag={tag} />;
     case "answer":
       return <AnswerView tag={tag} />;
+    case "session":
+      return tag.attrs.id ? <ui.SessionRef id={tag.attrs.id} /> : <span>{tag.source}</span>;
+    case "pr":
+      return <PrRef tag={tag} />;
+    case "file":
+      return <FileRef tag={tag} />;
+    case "quote":
+      return <Quote tag={tag} />;
   }
   return <span>{tag.source}</span>;
 }
