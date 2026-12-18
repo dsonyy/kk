@@ -40,7 +40,7 @@ type viewInput struct {
 // for a width, and the commands of the toolbar back.
 func (s *Server) handleTabView(w http.ResponseWriter, r *http.Request) {
 	b := s.browser
-	tab, err := s.tabFor(r)
+	tab, err := s.tabFor(r, false)
 	if err != nil {
 		code := http.StatusInternalServerError
 		if ae, ok := err.(apiError); ok {

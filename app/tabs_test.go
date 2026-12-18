@@ -12,7 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,8 +38,8 @@ const shopPage = `<!doctype html><title>Shop</title>
 <a href="/popup" target="_blank">Open a window</a>`
 
 // browserEnv is a kk whose browser is a kk app of the test's own, without a window on the screen and closed when the
-// test ends.
-func browserEnv(t *testing.T) (*env, string) {
+// test ends. A test that measures time runs alone.
+func browserEnv(t *testing.T, alone ...bool) (*env, string) {
 	desktop, _ := filepath.Abs("../desktop")
 	electron := filepath.Join(desktop, "node_modules/electron/dist/electron")
 	if runtime.GOOS == "darwin" {
@@ -46,22 +48,39 @@ func browserEnv(t *testing.T) (*env, string) {
 	if _, err := os.Stat(electron); err != nil {
 		t.Skip("needs the app's Electron: npm install in desktop")
 	}
-	e := newEnv(t)
+	start := newEnv
+	if len(alone) > 0 {
+		start = newSerialEnv
+	}
+	e := start(t)
 	command, _ := yaml.Marshal(map[string][]string{"command": {"env", "KK_APP_HIDDEN=1", "KK_BIN=" + kkBin, electron, desktop}})
 	if err := os.WriteFile(filepath.Join(e.home, "desktop.yaml"), command, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := cdpContext()
-		defer cancel()
-		if askApp(ctx, e.home, "POST", "/quit", nil) != nil {
+		// An app that was started has its user data, where Chromium notes the process that holds it as host-pid.
+		data := filepath.Join(e.home, "app")
+		if _, err := os.Stat(data); err != nil {
 			return
 		}
+		pid := 0
+		for end := time.Now().Add(20 * time.Second); pid == 0 && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			lock, _ := os.Readlink(filepath.Join(data, "SingletonLock"))
+			pid, _ = strconv.Atoi(lock[strings.LastIndex(lock, "-")+1:])
+		}
+		if pid == 0 {
+			t.Error("the app of the test was started and never ran")
+			return
+		}
+		syscall.Kill(pid, syscall.SIGTERM)
+		for end := time.Now().Add(20 * time.Second); syscall.Kill(pid, 0) == nil && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		}
 		// The app's helpers write into its user data for a moment after it.
-		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-			if _, err := os.Stat(filepath.Join(e.home, "app.sock")); err != nil && os.RemoveAll(filepath.Join(e.home, "app")) == nil {
+		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
+			if _, err := os.Stat(data); err != nil {
 				break
 			}
+			os.RemoveAll(data)
 		}
 	})
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

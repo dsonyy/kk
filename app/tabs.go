@@ -180,8 +180,9 @@ func (b *Browser) attach(ctx context.Context, c *cdp, target string) (*tabPage, 
 	return p, nil
 }
 
-// open returns the tab with this id. With create, a missing one is opened on an empty page.
-func (b *Browser) open(id string, create bool) (*Tab, error) {
+// open returns the tab with this id. With create, a missing one is opened on an empty page. With launch, an app that
+// does not run is started for it: an agent needs its browser whenever it works, a view only shows what is there.
+func (b *Browser) open(id string, create, launch bool) (*Tab, error) {
 	b.mu.Lock()
 	c, tab := b.conn, b.tabs[id]
 	b.mu.Unlock()
@@ -190,9 +191,12 @@ func (b *Browser) open(id string, create bool) (*Tab, error) {
 	}
 	b.starting.Lock()
 	defer b.starting.Unlock()
-	c, err := b.connect(true)
+	c, err := b.connect(launch)
 	if err != nil {
 		return nil, err
+	}
+	if c == nil {
+		return nil, fail(503, "the kk app does not run")
 	}
 	b.mu.Lock()
 	tab = b.tabs[id]
@@ -624,7 +628,7 @@ func (s *Server) handleTabs(*http.Request) (any, error) {
 func (s *Server) handleNewTab(*http.Request) (any, error) {
 	raw := make([]byte, 4)
 	rand.Read(raw)
-	tab, err := s.browser.open(ownTab+hex.EncodeToString(raw), true)
+	tab, err := s.browser.open(ownTab+hex.EncodeToString(raw), true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -637,8 +641,8 @@ func (s *Server) handleCloseTab(r *http.Request) (any, error) {
 }
 
 // tabFor returns the tab of a request: an open one, or a new one for a conversation that has none yet.
-func (s *Server) tabFor(r *http.Request) (*Tab, error) {
+func (s *Server) tabFor(r *http.Request, launch bool) (*Tab, error) {
 	id := r.PathValue("id")
 	c, ok := s.store.get(id)
-	return s.browser.open(id, ok && !c.Closed)
+	return s.browser.open(id, ok && !c.Closed, launch)
 }

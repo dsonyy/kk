@@ -298,7 +298,6 @@ function serve() {
       if (req.method === "POST" && id) out = { targets: await openTab(id) };
       else if (req.method === "DELETE" && id) closeTab(id);
       else if (req.method === "POST" && url.pathname === "/size") arrange();
-      else if (req.method === "POST" && url.pathname === "/quit") setImmediate(() => app.quit());
       else if (req.method === "GET" && url.pathname === "/tabs") {
         for (const [tab, pages] of tabs) out[tab] = { targets: await targets(tab), shown: shown.has(pages.at(-1)) ? pages.at(-1).getBounds() : null };
       } else res.statusCode = 404;

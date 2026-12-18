@@ -87,7 +87,7 @@ func (s *Server) handleTool(r *http.Request) (any, error) {
 	failed := func(err error) (any, error) {
 		return toolResult{Content: []toolContent{{Type: "text", Text: err.Error()}}, IsError: true}, nil
 	}
-	tab, err := s.tabFor(r)
+	tab, err := s.tabFor(r, true)
 	if err != nil {
 		return failed(err)
 	}

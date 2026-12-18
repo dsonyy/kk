@@ -48,7 +48,7 @@ func (e *env) watch(id string) (*websocket.Conn, *int) {
 // A page of the browser is as quick as one in Chrome: it draws at the rate of the screen and takes the mouse at
 // once, also while kk's own page covers it and other tabs are open.
 func TestBrowserPageIsQuick(t *testing.T) {
-	e, site := browserEnv(t)
+	e, site := browserEnv(t, true)
 	var ids []string
 	for i := 0; i < 3; i++ {
 		id := e.mustKK("new", "claude", "-C", e.work, fmt.Sprint("hello ", i))
@@ -75,7 +75,7 @@ func TestBrowserPageIsQuick(t *testing.T) {
 
 // A new tab of the user is there at once, with its picture.
 func TestBrowserNewTabIsPrompt(t *testing.T) {
-	e, _ := browserEnv(t)
+	e, _ := browserEnv(t, true)
 	// The first tab starts Chrome, which takes its time once.
 	e.post("/api/browser", nil)
 	for round := 0; round < 3; round++ {
