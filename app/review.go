@@ -50,6 +50,9 @@ type reviewChange struct {
 	OldCount int    `json:"old_count"`
 	NewLine  int    `json:"new_line"`
 	NewCount int    `json:"new_count"`
+	// Added and Deleted count the lines that differ; the counts above also hold the unchanged lines inside the change.
+	Added   int `json:"added"`
+	Deleted int `json:"deleted"`
 	// Text is the first line of the change with something on it, and Quote the lines of the side it is read on.
 	Text  string `json:"text"`
 	Quote string `json:"quote"`
@@ -372,7 +375,8 @@ var hunkHead = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 // reviewChanges lists the changes of a comparison in these files, file by file in their order. A file git does not track is
 // one change, and so is a file whose lines git does not compare.
 func reviewChanges(sd sides, paths []string, status map[string]string) []reviewChange {
-	args := []string{"-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color", "--no-ext-diff", sd.base}
+	// Changed lines with at most 5 unchanged lines between them are one change, which holds those lines too.
+	args := []string{"-c", "core.quotePath=false", "diff", "-U0", "--inter-hunk-context=5", "--no-renames", "--no-color", "--no-ext-diff", sd.base}
 	if sd.head != "" {
 		args = append(args, sd.head)
 	}
@@ -384,28 +388,30 @@ func reviewChanges(sd sides, paths []string, status map[string]string) []reviewC
 	byPath := map[string][]reviewChange{}
 	var path string
 	var cur *reviewChange
-	var old, new []string
+	// old and new are the lines of each side, oldSide and newSide the same with the unchanged lines between them.
+	var old, new, oldSide, newSide []string
 	done := func() {
 		if cur == nil {
 			return
 		}
-		lines := new
+		lines, side := new, newSide
 		if len(lines) == 0 {
-			lines = old
+			lines, side = old, oldSide
 		}
+		cur.Added, cur.Deleted = len(new), len(old)
 		for _, l := range lines {
 			if strings.TrimSpace(l) != "" {
 				cur.Text = firstLine(l, 120)
 				break
 			}
 		}
-		if cur.Quote = strings.Join(lines, "\n"); len(cur.Quote) > quoteMax {
+		if cur.Quote = strings.Join(side, "\n"); len(cur.Quote) > quoteMax {
 			cur.Quote = strings.ToValidUTF8(cur.Quote[:quoteMax], "")
 		}
 		sum := sha1.Sum([]byte(cur.Path + "\x00" + strings.Join(old, "\n") + "\x00" + strings.Join(new, "\n")))
 		cur.ID = hex.EncodeToString(sum[:6])
 		byPath[cur.Path] = append(byPath[cur.Path], *cur)
-		cur, old, new = nil, nil, nil
+		cur, old, new, oldSide, newSide = nil, nil, nil, nil, nil
 	}
 	for _, line := range strings.Split(string(out), "\n") {
 		switch {
@@ -430,8 +436,13 @@ func reviewChanges(sd sides, paths []string, status map[string]string) []reviewC
 			}
 		case cur != nil && strings.HasPrefix(line, "-"):
 			old = append(old, line[1:])
+			oldSide = append(oldSide, line[1:])
 		case cur != nil && strings.HasPrefix(line, "+"):
 			new = append(new, line[1:])
+			newSide = append(newSide, line[1:])
+		case cur != nil && strings.HasPrefix(line, " "):
+			oldSide = append(oldSide, line[1:])
+			newSide = append(newSide, line[1:])
 		}
 	}
 	done()
@@ -448,7 +459,7 @@ func reviewChanges(sd sides, paths []string, status map[string]string) []reviewC
 		ch := reviewChange{Path: p, Text: status[p] + " file"}
 		if data, err := os.ReadFile(filepath.Join(sd.root, p)); sd.head == "" && status[p] == "added" && err == nil && len(data) <= reviewMax && bytes.IndexByte(data, 0) < 0 {
 			lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-			ch.NewLine, ch.NewCount = 1, len(lines)
+			ch.NewLine, ch.NewCount, ch.Added = 1, len(lines), len(lines)
 			for _, l := range lines {
 				if strings.TrimSpace(l) != "" {
 					ch.Text = firstLine(l, 120)
