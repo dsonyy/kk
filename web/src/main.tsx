@@ -11,6 +11,7 @@ import { Glenz } from "./glenz";
 import { Load } from "./load";
 import { ImageViewer, linkImages, showImages } from "./images";
 import { fitTables } from "./tables";
+import { mountTables } from "./tableview";
 import { CardTitle, Star } from "./card";
 import { arrange, ChainLinks, ChainRefs, type Chains } from "./chain";
 import { AgentsFold, AgentTile, agentState, useUnfolded } from "./subagents";
@@ -88,6 +89,7 @@ function Markdown({ text, images = [], partial, tasks }: { text: string; images?
   useLayoutEffect(() => {
     linkImages(box.current!);
     fitTables(box.current!, key);
+    if (!partial) mountTables(box.current!);
     if (!partial && box.current!.querySelector("code.language-mermaid")) loadDiagram().then((m) => m.mount(box.current!));
   }, [html]);
   useLayoutEffect(() => {
