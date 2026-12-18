@@ -1363,6 +1363,7 @@ func TestDraftsSurvive(t *testing.T) {
 	p.openSession(a)
 	write(box, "half a thought")
 	p.eval(fmt.Sprintf(`document.querySelector("#panel-%s").dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: (() => { const d = new DataTransfer(); d.items.add(new File(["notes"], "notes.txt")); return d })() }))`, a), nil)
+	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .attachments li")`, a))
 	p.openSession(b)
 	p.until(fmt.Sprintf(`document.querySelector("#panel-%s .composer textarea") && !%s`, b, box))
 	p.openSession(a)

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Attachment } from "./api";
 import { useAttachments } from "./prompt";
 
@@ -43,18 +43,17 @@ function push(key: string) {
     );
 }
 
-// useDraft is the text and the files of a message field, kept under key until the field is sent or emptied.
+// useDraft is the text and the files of a message field, kept under key until the field is sent or emptied. It saves in
+// the render that changes them, as a field closed right after would not run a later effect.
 export function useDraft(key: string) {
   const [text, setText] = useState(() => drafts[key]?.text ?? "");
   const shown = useRef(true);
-  // A file that finishes uploading after its field was closed joins the field opened since, or the draft.
+  // A file that finishes uploading is kept with the draft at once, and joins the field opened since its own was closed.
   const attachments = useAttachments(drafts[key]?.files, (a) => {
-    if (shown.current) return;
-    const field = open.get(key);
-    if (field) field(a);
-    else keep(key, { text: drafts[key]?.text ?? "", files: [...(drafts[key]?.files ?? []), a] });
+    keep(key, { text: drafts[key]?.text ?? "", files: [...(drafts[key]?.files ?? []), a] });
+    if (!shown.current) open.get(key)?.(a);
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const put = attachments.put;
     open.set(key, put);
     return () => {
@@ -62,7 +61,7 @@ export function useDraft(key: string) {
       if (open.get(key) === put) open.delete(key);
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const files = attachments.items.filter((d) => d.path).map(({ key: _, ...a }) => a as Attachment);
     keep(key, { text, files: files.length ? files : undefined });
   }, [text, attachments.items]);

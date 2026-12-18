@@ -627,7 +627,7 @@ type ComposeProps = { name: string; place?: Draft; label: string; hint?: string;
 
 function Compose({ name, place, label, hint, onSend, onCancel, onResolve, onType }: ComposeProps) {
   const [text, setText] = useState(() => keptDraft(name)?.text ?? "");
-  useEffect(() => keepDraft(name, { text, place }), [text]);
+  useLayoutEffect(() => keepDraft(name, { text, place }), [text]);
   const input = useRef<HTMLTextAreaElement>(null);
   // The editor puts the box into the page after it is drawn, so the focus waits for that.
   useEffect(() => {
