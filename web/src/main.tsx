@@ -32,6 +32,9 @@ import { PullRequests, reviewed } from "./prs";
 import { Queue } from "./queue";
 import { Review } from "./review";
 import { deliver, type Alert } from "./notify";
+import { own, parseTags, type Side, type Tag as KkTag } from "./tags";
+import { Chat, TagView, type Ui } from "./tagviews";
+import { createPortal } from "preact/compat";
 import "./app.css";
 
 const COORDINATOR = "coordinator";
@@ -74,21 +77,27 @@ const columnWidths: Record<string, number> = JSON.parse(localStorage.getItem("kk
 const ticked: Record<string, boolean> = JSON.parse(localStorage.getItem("kk.ticked") || "{}");
 const taskBoxes = (box: HTMLElement) => [...box.querySelectorAll<HTMLInputElement>("li > input[type=checkbox]")];
 
-const mdCache = new Map<string, string>();
-function Markdown({ text, images = [], tasks }: { text: string; images?: Attachment[]; tasks?: string }) {
-  const key = images.length ? `${text}\0${images.map((i) => i.url).join("\0")}` : text;
-  let html = mdCache.get(key);
-  if (html === undefined) {
-    html = DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true, breaks: true }) as string);
+const mdCache = new Map<string, { html: string; tags: KkTag[] }>();
+// side says who typed the text: the user or kk into the agent, or the agent. The kk tags of the other side stay text.
+function Markdown({ text, images = [], tasks, side = "agent" }: { text: string; images?: Attachment[]; tasks?: string; side?: Side }) {
+  const key = `${side}\0${images.length ? `${text}\0${images.map((i) => i.url).join("\0")}` : text}`;
+  let parsed = mdCache.get(key);
+  if (parsed === undefined) {
+    const { text: md, tags } = parseTags(text, side);
+    let html = DOMPurify.sanitize(marked.parse(md, { async: false, gfm: true, breaks: true }) as string);
     if (images.length) {
       const box = document.createElement("template");
       box.innerHTML = html;
       showImages(box.content, images);
       html = box.innerHTML;
     }
-    mdCache.set(key, html);
+    parsed = { html, tags };
+    mdCache.set(key, parsed);
   }
+  const { html, tags } = parsed;
   const box = useRef<HTMLDivElement>(null);
+  const [slots, setSlots] = useState<HTMLElement[]>([]);
+  useLayoutEffect(() => setSlots(tags.length ? [...box.current!.querySelectorAll<HTMLElement>("[data-kk]")] : []), [html]);
   const { list, show } = useContext(Sessions);
   useLayoutEffect(() => {
     linkImages(box.current!);
@@ -108,15 +117,28 @@ function Markdown({ text, images = [], tasks }: { text: string; images?: Attachm
   }, [html, tasks]);
   const tick = (e: MouseEvent) => {
     const b = e.target as HTMLInputElement;
-    if (b.type !== "checkbox") return;
+    if (b.type !== "checkbox" || !b.matches("li > input")) return;
     e.stopPropagation();
     const key = `${tasks}/${taskBoxes(box.current!).indexOf(b)}`;
     if (b.checked === b.defaultChecked) delete ticked[key];
     else ticked[key] = b.checked;
     localStorage.setItem("kk.ticked", JSON.stringify(ticked));
   };
-  return <div ref={box} class="md" onClick={tick} dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <>
+      <div ref={box} class="md" onClick={tick} dangerouslySetInnerHTML={{ __html: html }} />
+      {slots.map((slot) => createPortal(<TagView tag={tags[Number(slot.dataset.kk)]} ui={ui} />, slot))}
+    </>
+  );
 }
+
+const ui: Ui = {
+  Md: ({ text, side }) => <Markdown text={text} side={side} />,
+  SessionRef: ({ id }) => {
+    const { list, show } = useContext(Sessions);
+    return <SessionRef id={id} list={list} show={show} />;
+  },
+};
 
 // The open panels in order. Pinned ones stay until hidden; the one marked with ~ is reused by the next session the user
 // opens, so at most one panel is unpinned.
@@ -198,6 +220,10 @@ function App() {
   // A directory opens with the view the user looked at last.
   const lastView = useRef<Tab>(isView(tab) ? tab : "Agents");
   if (isView(tab)) lastView.current = tab;
+  // The review lies over the Agents or the Queue view it was opened from, which stays as it was underneath.
+  const under = useRef<Tab>("Agents");
+  if (tab === "Agents" || tab === "Queue") under.current = tab;
+  const beneath = tab === "Review" ? under.current : tab;
   const mine = sessions.filter((c) => c.project === dir);
   const shown = mine.filter((c) => matches(filter, c));
   const list = [...shown].sort(bySidebar);
@@ -216,6 +242,9 @@ function App() {
   const [, setPoked] = useState(0);
   poke = () => setPoked((n) => n + 1);
   const isOpen = (id: string) => placeRef.current.panels.some((p) => p.id === id);
+  // The review agent whose chat the review shows.
+  const reviewer = useRef<string | undefined>(undefined);
+  const isRead = (id: string) => isOpen(id) || id === reading.current || id === reviewer.current;
 
   // Moving to another directory brings back the panels it had open.
   const go = (next: Partial<Place>) => {
@@ -248,7 +277,7 @@ function App() {
   // The session the Queue view shows, and the next one, loaded ahead so it arrives ready.
   const queued = useRef<string[]>([]);
   const [queuedIds, setQueued] = useState<string[]>([]);
-  queued.current = tab === "Queue" ? queuedIds : [];
+  queued.current = beneath === "Queue" ? queuedIds : [];
   const loadList = useCallback(
     () =>
       act(async () => {
@@ -268,12 +297,12 @@ function App() {
       starts.current[id] = c.from;
       setDetails((d) => ({ ...d, [id]: c }));
       loaded.current.add(id);
-      if (c.unread && (isOpen(id) || id === reading.current || queued.current[0] === id) && document.hasFocus()) {
+      if (c.unread && (isRead(id) || queued.current[0] === id) && document.hasFocus()) {
         await api("POST", `/api/conversations/${id}/seen`, {});
       }
     } catch (e) {
       if (!isOpen(id)) {
-        if (!queued.current.includes(id)) setDetails(({ [id]: _, ...d }) => d);
+        if (!queued.current.includes(id) && id !== reviewer.current) setDetails(({ [id]: _, ...d }) => d);
         return;
       }
       // A failed load, such as during a server restart, leaves a pinned panel that has something to show.
@@ -314,7 +343,7 @@ function App() {
       clearTimeout(timer);
       timer = window.setTimeout(() => {
         loadList();
-        for (const id of pending) if (isOpen(id) || id === reading.current || queued.current.includes(id)) loadDetail(id);
+        for (const id of pending) if (isRead(id) || queued.current.includes(id)) loadDetail(id);
         // A subagent changes with its session.
         for (const p of placeRef.current.panels) if (pending.has(p.id.split(":")[0]) && p.id.includes(":")) loadDetail(p.id);
         pending.clear();
@@ -323,6 +352,7 @@ function App() {
     source.onopen = () => {
       loadList();
       if (reading.current) loadDetail(reading.current);
+      if (reviewer.current) loadDetail(reviewer.current);
       for (const id of queued.current) loadDetail(id);
       for (const p of placeRef.current.panels) loadDetail(p.id);
     };
@@ -453,6 +483,20 @@ function App() {
   useEffect(() => {
     if (reading.current) loadDetail(reading.current);
   }, [reading.current]);
+  // The review agent of the session under review: the open one, else the one closed last.
+  const underReview = place.review.split("@")[0];
+  const agent = underReview ? sessions.filter((s) => s.reviews === underReview).sort((a, b) => Number(!!a.closed) - Number(!!b.closed))[0] : undefined;
+  reviewer.current = tab === "Review" ? agent?.id : undefined;
+  useEffect(() => {
+    if (reviewer.current) loadDetail(reviewer.current);
+  }, [reviewer.current]);
+  const reviewChat = !agent ? (
+    <div class="conversation placeholder">No review agent yet. It starts with the first comment.</div>
+  ) : details[agent.id] ? (
+    <ConversationView key={agent.id} c={details[agent.id]} browsing={browsing.includes(agent.id)} onBrowser={() => openBrowser(agent.id)} reload={(from) => loadDetail(agent.id, from)} head={<h1>Review agent</h1>} />
+  ) : (
+    <div class="conversation placeholder">Loading…</div>
+  );
   useEffect(() => {
     for (const id of queued.current) loadDetail(id);
   }, [queued.current.join()]);
@@ -593,13 +637,13 @@ function App() {
                 <Terminal path="/api/tmux" />
               </main>
             )}
-            {/* The review stays in the page once it was opened, so coming back to it finds it as it was left. */}
+            {/* The review lies over the agents and stays in the page once it was opened, so coming back to it finds it as it was left. */}
             {(reviewed.current ||= tab === "Review") && (
-              <div class="review-keep" hidden={tab !== "Review"}>
-                <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
-              </div>
+              <ReviewWindow open={tab === "Review"} onClose={() => placeRef.current.tab === "Review" && go({ tab: under.current })}>
+                <Review all={sessions} sessions={mine} shown={tab === "Review"} at={place.review} chat={reviewChat} onPick={(at) => go({ review: at })} onBack={(id) => show(id)} />
+              </ReviewWindow>
             )}
-            <aside class="sidebar" data-scope="sidebar" hidden={tab !== "Agents" && tab !== "Queue"}>
+            <aside class="sidebar" data-scope="sidebar" hidden={beneath !== "Agents" && beneath !== "Queue"}>
               <Scope>
                 <div class="sidebar-head">
                   <Button label="New session" icon="plus" class="primary" onClick={() => setCreating(true)} />
@@ -608,7 +652,7 @@ function App() {
               </Scope>
               <div class="groups">
                 {list.length === 0 && <div class="empty">{empty}</div>}
-                {going.length > 0 && <Tiles list={going} all={sessions} open={tab === "Queue" ? queued.current.slice(0, 1) : open} onOpen={show} />}
+                {going.length > 0 && <Tiles list={going} all={sessions} open={beneath === "Queue" ? queued.current.slice(0, 1) : open} onOpen={show} />}
                 {gone.length > 0 && (
                   <Group all={sessions} name="Closed" list={gone} open={open} collapsed={!unfolded.includes(goneKey)} onCollapse={(on) => unfold(goneKey, !on)} onOpen={show} />
                 )}
@@ -616,7 +660,7 @@ function App() {
               <Glenz page={`${tab} ${dir} ${konduktor} ${sessions.length} ${open.filter((id) => details[id]).join()}`} />
               <Load />
             </aside>
-            <div class="panels" hidden={tab !== "Agents"}>
+            <div class="panels" hidden={beneath !== "Agents"}>
               {open.length === 0 && <main class="conversation placeholder">Pick a session on the left or start a new one.</main>}
               {panels.map(({ id, pinned }) =>
                 details[id] ? (
@@ -647,7 +691,7 @@ function App() {
                 ),
               )}
             </div>
-            {tab === "Queue" && (
+            {beneath === "Queue" && (
               <Queue
                 list={mine.filter((c) => !c.closed)}
                 dir={dir}
@@ -984,11 +1028,17 @@ function Feed({ c, rewind, retry }: { c: Conversation; rewind?: Rewind; retry?: 
         </div>,
       );
     else if (e.kind === "note") out.push(<div class="note" key={i}>{e.text}</div>);
+    else if (e.kind === "user" && e.text && own(e.text))
+      out.push(
+        <div class={own(e.text) === "answer" ? "msg kk mine" : "msg kk"} key={i} title={when(e.time)} data-event={i}>
+          <Markdown text={e.text} side="user" />
+        </div>,
+      );
     else if (e.kind === "user")
       out.push(
         // Claude Code lists only real prompts in its rewind menu; those carry their transcript id.
         <UserMessage key={i} id={c.id} index={i} event={e} rewind={c.harness !== "claude" || e.id ? rewind : undefined}>
-          {e.text && <Markdown text={e.text} images={e.images} tasks={`${c.id}/${i}`} />}
+          {e.text && <Markdown text={e.text} images={e.images} tasks={`${c.id}/${i}`} side="user" />}
           <Attachments items={e.attachments ?? []} />
         </UserMessage>,
       );
@@ -1235,6 +1285,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
     <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`} style={width ? { flex: `0 0 ${width}px` } : undefined}>
       {onWidth && <ColumnResize onWidth={onWidth} />}
       <Scope>
+       <Chat.Provider value={{ events: c.events, prs: c.prs ?? [], send: sub ? undefined : (text) => send(text, []) }}>
         <header class="conv-head">
           {onPin && (
             <button
@@ -1381,14 +1432,14 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
             <Feed c={c} rewind={sub ? undefined : rewind} retry={c.status === "idle" && !sending.length && !sub ? () => send(RETRY, []) : undefined} />
             {c.queued.map((e, i) => (
               <div class="msg user queued" key={`q${i}`} title="The agent reads this message at its next step">
-                {e.text && <Markdown text={e.text} />}
+                {e.text && <Markdown text={e.text} side="user" />}
                 <Attachments items={e.attachments ?? []} />
                 <span class="queued-note">Queued</span>
               </div>
             ))}
             {sending.map((p, i) => (
-              <div class="msg user sending" key={`p${i}`}>
-                {p.text.trim() && <Markdown text={p.text} />}
+              <div class={own(p.text) === "answer" ? "msg kk mine sending" : "msg user sending"} key={`p${i}`}>
+                {p.text.trim() && <Markdown text={p.text} side="user" />}
                 <Attachments items={p.files} />
               </div>
             ))}
@@ -1446,6 +1497,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
         )}
         {(view === "chat" || view === "browser") && !sub && <Composer c={c} exited={exited || !!c.closed} onResume={resume} onSend={send} insert={composer} />}
         {scheduling && <ScheduleDialog c={c} onClose={() => setScheduling(false)} />}
+       </Chat.Provider>
       </Scope>
     </Tag>
   );
@@ -1947,6 +1999,43 @@ function NewSession({ dir: here, onClose, onCreated }: { dir: string; onClose: (
         </form>
       </Scope>
     </div>
+  );
+}
+
+// ReviewWindow opens the review over the whole page like an opened diagram, and keeps it in the page while closed.
+function ReviewWindow({ open, onClose, children }: { open: boolean; onClose: () => void; children: preact.ComponentChildren }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const d = dialog.current!;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog
+      ref={dialog}
+      class="overlay viewer review-window"
+      aria-label="Review"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClose={(e) => !e.currentTarget.open && onClose()}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => {
+        // Esc in a field leaves the field, as everywhere else, and the next one closes the review.
+        const at = e.target as HTMLElement;
+        if (e.key !== "Escape" || e.defaultPrevented || !at.closest("input, textarea, select, [contenteditable]")) return;
+        e.preventDefault();
+        at.blur();
+      }}
+    >
+      <Scope>
+        <div class="viewer-bar">
+          <Button label="Close" icon="close" autofocus onClick={onClose} />
+        </div>
+      </Scope>
+      {children}
+    </dialog>
   );
 }
 
