@@ -567,6 +567,25 @@ type codexItem struct {
 		Diff string `json:"unified_diff"`
 	} `json:"changes"`
 	Stdout string `json:"stdout"`
+	// Kind names the tool of an Extension item, such as web.search.
+	Kind   string `json:"kind"`
+	Action struct {
+		Type string `json:"type"`
+		URL  string `json:"url"`
+	} `json:"action"`
+	Results []struct {
+		Title string `json:"title"`
+		URL   string `json:"url"`
+	} `json:"results"`
+	Server    string          `json:"server"`
+	McpTool   string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments"`
+	Result    struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	} `json:"result"`
 }
 
 func parseCodex(t *Tail, raw []byte) {
@@ -629,8 +648,28 @@ func parseCodex(t *Tail, raw []byte) {
 				diffs = append(diffs, p+"\n"+ch.Diff)
 			}
 			t.addTool("", Event{Tool: "Edit", Input: strings.Join(paths, ", "), Detail: strings.Join(diffs, "\n"), Output: it.Stdout, Failed: it.Status == "failed", Time: at})
-		case "WebSearch":
-			t.addTool("", Event{Tool: "WebSearch", Input: it.Query, Time: at})
+		case "Extension":
+			if it.Kind != "web.search" {
+				t.addTool("", Event{Tool: it.Kind, Detail: pretty(l.Payload.Item), Time: at})
+				break
+			}
+			var found []string
+			for _, r := range it.Results {
+				found = append(found, r.Title+"\n"+r.URL)
+			}
+			e := Event{Tool: "WebSearch", Input: it.Query, Output: strings.Join(found, "\n\n"), Time: at}
+			if it.Action.Type == "openPage" {
+				e.Tool, e.Input = "WebFetch", it.Action.URL
+			}
+			t.addTool("", e)
+		case "McpToolCall":
+			var texts []string
+			for _, c := range it.Result.Content {
+				texts = append(texts, c.Text)
+			}
+			input, detail := toolSummary(it.Arguments)
+			// Named like Claude Code names the tool of an MCP server.
+			t.addTool("", Event{Tool: "mcp__" + it.Server + "__" + it.McpTool, Input: input, Detail: detail, Output: strings.Join(texts, "\n"), Failed: it.Status == "failed" || it.Result.IsError, Time: at})
 		case "ContextCompaction":
 			t.add(Event{Kind: kindNote, Text: "Conversation compacted", Time: at})
 		default:

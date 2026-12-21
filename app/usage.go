@@ -302,14 +302,21 @@ func claudeSubagents(transcript string) []string {
 	return paths
 }
 
-// List prices from https://developers.openai.com/api/docs/pricing, 2026-11-25. The second price applies to a request
+// List prices from https://developers.openai.com/api/docs/pricing, 2026-12-21. The second price applies to a request
 // with more than 272,000 input tokens; a model without one has no price for such a request.
 var codexPrices = map[string][2]price{
 	"gpt-5.5":       {{input: 5, cacheRead: 0.50, output: 30}, {input: 10, cacheRead: 1, output: 45}},
 	"gpt-5.6-luna":  {{input: 0.20, cacheRead: 0.02, output: 1.20}, {input: 0.40, cacheRead: 0.04, output: 1.80}},
-	"gpt-5.6-sol":   {{input: 4, cacheRead: 0.40, output: 20}, {input: 8, cacheRead: 0.80, output: 30}},
+	"gpt-5.6-sol":   {{input: 5, cacheRead: 0.50, output: 30}, {input: 10, cacheRead: 1, output: 45}},
 	"gpt-5.6-terra": {{input: 2, cacheRead: 0.20, output: 12}, {input: 4, cacheRead: 0.40, output: 18}},
 	"gpt-6-astra":   {{input: 10, cacheRead: 1, output: 50}, {input: 20, cacheRead: 2, output: 75}},
+	"gpt-6-luna":    {{input: 0.10, cacheRead: 0.01, output: 0.50}, {input: 0.20, cacheRead: 0.02, output: 0.75}},
+	"gpt-6-sol":     {{input: 2, cacheRead: 0.20, output: 10}, {input: 4, cacheRead: 0.40, output: 15}},
+	"gpt-6.1-sol":   {{input: 2, cacheRead: 0.10, output: 10}, {input: 4, cacheRead: 0.20, output: 15}},
+	"gpt-6.1-terra": {{input: 1, cacheRead: 0.05, output: 5}, {input: 2, cacheRead: 0.10, output: 7.50}},
+	"gpt-6.2-astra": {{input: 8, cacheRead: 0.40, output: 40}, {input: 16, cacheRead: 0.80, output: 60}},
+	"gpt-6.2-sol":   {{input: 2, cacheRead: 0.10, output: 10}, {input: 4, cacheRead: 0.20, output: 15}},
+	"gpt-6.3-astra": {{input: 8, cacheRead: 0.40, output: 40}, {input: 16, cacheRead: 0.80, output: 60}},
 	"gpt-5.3-codex": {{input: 1.75, cacheRead: 0.175, output: 14}},
 }
 
