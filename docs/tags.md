@@ -38,6 +38,25 @@ The user's answer comes to you as a message, one `kk:value` per value given, non
 
 The user can answer a form again later: the latest answer with that id counts. Text the user types instead comes as a normal message.
 
+## Custom HTML
+
+When a form, a Mermaid diagram or a table cannot show it, for example a chart to hover, two designs side by side to pick from, or a mock to click through, write HTML, CSS and script in `kk:html`:
+
+```
+<kk:html id="cards" title="Sidebar card, two variants">
+  <button data-v="a">Variant A</button> <button data-v="b">Variant B</button>
+  <script>
+    document.querySelectorAll("button").forEach((b) => (b.onclick = () => kk.answer({ variant: b.dataset.v })));
+  </script>
+</kk:html>
+```
+
+- It runs in a sandboxed frame of the kk app, as tall as its content up to most of the window, or `height` pixels. In a web browser kk shows its source instead.
+- It loads nothing: no network, no outside images, fonts or scripts. Put data, styles and script inline, and keep it small.
+- kk's colors and fonts are its CSS variables, such as `var(--text)`, `var(--text-dim)`, `var(--surface)`, `var(--line)` and `var(--font-ui)`; the theme is dark.
+- `kk.answer({ name: value })` hands values to kk, which shows them under the frame. They reach you only when the user clicks Send, as a `kk:answer` with the frame's `id`, like a form's. Values are strings, numbers or lists of them.
+- Never ask for secrets, tokens or passwords in it.
+
 ## References
 
 - `<kk:session id="3fa2b1c0"/>` - a session, shown with its current title. Links to `session:<id>` still work.

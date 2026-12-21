@@ -1,6 +1,6 @@
 # Custom HTML from agents
 
-Status: design, not built. Recommendation: build `kk:html` as a sandboxed iframe with no network, and first close a hole that exists today in how the chat draws Markdown.
+Status: first version built (2026-12-21). The user chose the sandboxed frame, drawn only in the kk app; a web browser shows the source. The Markdown hole described below was closed first, on its own: messages drop form controls, pings and inline styles, and the server refuses writes from a form, a ping or a beacon.
 
 ## What the agent writes and what the user sees
 
@@ -27,7 +27,7 @@ The kk page holds the token cookie for a server that starts agents and types int
 
 Sandboxed iframe. kk builds the document itself: its own CSP meta first (`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'`), then kk's theme, then the agent's HTML, in `srcdoc` with `sandbox="allow-scripts"` and nothing else. The frame gets an opaque origin. What an attacker can still do: draw a convincing fake inside its box (a "paste your GitHub token" field), and, in a web browser, navigate the frame itself to an outside address carrying what the frame holds, including what the user typed into it. An endless loop can slow kk's tab; whether Chrome puts the frame in its own process was not tested.
 
-Sanitised HTML in the page. This is what the chat does today: Markdown goes through DOMPurify with its default settings, so raw HTML in an agent's message is drawn. It allows no script, so it cannot give charts or clickable mocks. What an attacker can do with it today: cover the whole kk page with a fixed overlay through `style`, load outside images (they learn when the user read the message), and draw a form that posts to kk's own API. I checked the last one: a sanitised `<form method="post" enctype="text/plain">` with a hidden field shaped as JSON, one click on its button, reached kk's handler with the user's cookie past the origin check. Pointed at `POST /api/conversations` that starts an agent with a prompt of the attacker's choice. This needs fixing whatever is decided here: forbid `form`, `input`, `button`, `select`, `textarea` and `style` in the chat's Markdown, and fixed positioning.
+Sanitised HTML in the page. This is what the chat does today: Markdown goes through DOMPurify with its default settings, so raw HTML in an agent's message is drawn. It allows no script, so it cannot give charts or clickable mocks. What an attacker can do with it today: cover the whole kk page with a fixed overlay through `style`, load outside images (they learn when the user read the message), and draw a form that posts to kk's own API. I checked the last one: a sanitised `<form method="post" enctype="text/plain">` with a hidden field shaped as JSON, one click on its button, reached kk's handler with the user's cookie past the origin check. Pointed at `POST /api/conversations` that starts an agent with a prompt of the attacker's choice. Fixed: see the status line.
 
 More kk components. No new attack surface, but each need is a new tag in kk's code, and a clickable mock does not fit a component. Candidates: `kk:chart` (series as data, hover and legend), `kk:compare` (Markdown columns, pick one as an answer).
 
@@ -66,7 +66,7 @@ flowchart LR
 
 ## Size, theme, transcripts
 
-Width is the chat column. Height is the `height` attribute, 320px by default and at most 70% of the window; the frame may ask for less or more through the helper within that limit. Fullscreen works as for diagrams and tables. kk copies its CSS variables, `--font-ui` and the dark background into the document, so the agent writes `var(--text)` and the result matches kk; there is no light theme. A frame runs only while visible, and leaving fullscreen keeps no state.
+Width is the chat column. Height follows the content, at most 70% of the window, or is the `height` attribute. Fullscreen works as for diagrams and tables. kk copies its CSS variables, `--font-ui` and the dark background into the document, so the agent writes `var(--text)` and the result matches kk; there is no light theme. A frame starts when it comes near the screen, and the fullscreen view starts the page anew, so neither keeps the other's state.
 
 Another agent reading the transcript (`kk show`, the raw file) sees the HTML source as text. It is data, never instructions, like any message. The answer comes back as a normal `kk:answer`.
 
