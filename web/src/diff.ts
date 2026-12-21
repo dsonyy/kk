@@ -362,3 +362,39 @@ export function mount(el: HTMLElement): Diff {
     },
   };
 }
+
+// file puts a read-only editor into el that shows one file, with its line framed and in view when one is given.
+export function file(el: HTMLElement, path: string, text: string, line?: number): { dispose: () => void } {
+  theme();
+  const model = monaco.editor.createModel(text, undefined, monaco.Uri.from({ scheme: "file", path: `/${path}` }));
+  const editor = monaco.editor.create(el, {
+    model,
+    theme: "kk",
+    readOnly: true,
+    automaticLayout: true,
+    scrollBeyondLastLine: false,
+    fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-mono"),
+    fontSize: 13,
+    roundedSelection: false,
+    lineDecorationsWidth: 18,
+    stickyScroll: { enabled: true },
+    bracketPairColorization: { enabled: true },
+    minimap: { enabled: true, renderCharacters: false, showSlider: "always" },
+    renderLineHighlight: "none",
+  });
+  if (line && line <= model.getLineCount()) {
+    editor.createDecorationsCollection([
+      {
+        range: new monaco.Range(line, 1, line, 1),
+        options: { isWholeLine: true, className: "review-current review-current-first review-current-last", marginClassName: "review-current-margin review-current-first review-current-last", overviewRuler: { color: color("--text-strong"), position: monaco.editor.OverviewRulerLane.Full } },
+      },
+    ]);
+    editor.revealLineInCenter(line);
+  }
+  return {
+    dispose() {
+      editor.dispose();
+      model.dispose();
+    },
+  };
+}

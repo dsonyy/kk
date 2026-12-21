@@ -180,6 +180,7 @@ func (s *Server) routes() *http.ServeMux {
 	api("POST /api/conversations/{id}/prs", s.handleReportPR)
 	api("GET /api/conversations/{id}/review", s.handleReview)
 	api("GET /api/conversations/{id}/review/file", s.handleReviewFile)
+	api("GET /api/conversations/{id}/file", s.handleFile)
 	api("GET /api/conversations/{id}/review/threads", s.handleThreads)
 	api("POST /api/conversations/{id}/review/threads", s.handleComment)
 	api("POST /api/conversations/{id}/review/threads/{thread}/messages", s.handleThreadMessage)
