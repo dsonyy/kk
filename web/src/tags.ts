@@ -8,6 +8,7 @@ export type Tag = { name: string; attrs: Record<string, string>; children: (Tag 
 export type Side = "user" | "agent";
 export const TAGS: Record<string, { block: boolean; side?: Side }> = {
   form: { block: true, side: "agent" },
+  html: { block: true, side: "agent" },
   answer: { block: true, side: "user" },
   notification: { block: true, side: "user" },
   message: { block: true, side: "user" },

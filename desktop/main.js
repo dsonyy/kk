@@ -71,6 +71,10 @@ function policy(contents) {
     shell.openExternal(url);
     return { action: "deny" };
   });
+  // A frame in kk's page holds an agent's HTML (kk:html) and stays on what kk gave it, so it cannot carry what it holds out.
+  contents.on("will-frame-navigate", (e) => {
+    if (!e.isMainFrame && !e.url.startsWith("about:")) e.preventDefault();
+  });
   contents.on("did-create-window", (child) => policy(child.webContents));
   contents.on("dom-ready", () => contents.executeJavaScript(darkDocuments).catch(() => {}));
   contents.on("render-process-gone", () => contents.reload());

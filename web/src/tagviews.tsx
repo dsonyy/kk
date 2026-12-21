@@ -3,6 +3,7 @@ import { createContext } from "preact";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, flash, when, type Event, type PullRequest } from "./api";
 import { Button, Check, Field, Scope } from "./mnemonic";
+import { HtmlView } from "./htmlview";
 import { escape, parseTags, tagText, type Side, type Tag } from "./tags";
 
 // Chat is what the tags in a chat need from it: its session, its messages, its pull requests, and a way to send a message
@@ -53,7 +54,7 @@ function answerText(id: string, form: Tag, values: Values) {
 }
 
 // tagsOf reads the tags of one side out of the messages of a chat that hold any.
-function tagsOf(events: Event[], name: string, side: Side) {
+export function tagsOf(events: Event[], name: string, side: Side) {
   const out: { tag: Tag; time: string }[] = [];
   for (const e of events) {
     if ((e.kind === "user") !== (side === "user") || !e.text?.includes(`<kk:${name}`)) continue;
@@ -312,6 +313,8 @@ export function TagView({ tag, ui }: { tag: Tag; ui: Ui }) {
       return <FormView tag={tag} />;
     case "answer":
       return <AnswerView tag={tag} />;
+    case "html":
+      return <HtmlView tag={tag} />;
     case "session":
       return tag.attrs.id ? <ui.SessionRef id={tag.attrs.id} /> : <span>{tag.source}</span>;
     case "pr":
