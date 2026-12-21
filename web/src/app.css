@@ -687,6 +687,9 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .check input:checked { background: var(--text); box-shadow: inset 0 0 0 3px var(--bg); }
 .check:has(:disabled) { color: var(--text-dim); }
 .check input:disabled { border-color: var(--line); }
+.check input[type="radio"] { border-radius: 50%; }
+.check:hover input:enabled { border-color: var(--text); }
+.check input:focus-visible { outline-offset: 2px; }
 .settings .row { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: 0; padding: 12px 0 20px; background: var(--bg); }
 .settings table { border-collapse: collapse; font-size: 13px; }
 .settings td { padding: 3px 16px 3px 0; }

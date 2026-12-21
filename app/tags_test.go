@@ -107,6 +107,11 @@ func TestFormsInChat(t *testing.T) {
 	if look.Button != "Answer" || !look.Disabled {
 		t.Errorf("before the required fields are filled the button is %q, disabled %v", look.Button, look.Disabled)
 	}
+	var shapes []string
+	p.eval(`[...document.querySelectorAll(".panels .msg.assistant .kk-form .check input")].map((i) => i.type + " " + getComputedStyle(i).borderRadius)`, &shapes)
+	if !slices.Equal(shapes, []string{"radio 50%", "radio 50%", "checkbox 0px", "checkbox 0px", "radio 50%", "radio 50%"}) {
+		t.Errorf("radio buttons are round and checkboxes square: %v", shapes)
+	}
 	p.shot("form-asked")
 
 	option := func(label string) string {
