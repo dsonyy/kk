@@ -1,13 +1,13 @@
 import type * as preact from "preact";
 import { createContext } from "preact";
-import { useContext, useEffect, useMemo, useState } from "preact/hooks";
-import { when, type Event, type PullRequest } from "./api";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { api, flash, when, type Event, type PullRequest } from "./api";
 import { Button, Check, Field, Scope } from "./mnemonic";
 import { escape, parseTags, tagText, type Side, type Tag } from "./tags";
 
-// Chat is what the tags in a chat need from it: its messages, its pull requests, and a way to send a message to its
-// agent, which a chat that takes no input has not.
-export const Chat = createContext<{ events: Event[]; prs: PullRequest[]; send?: (text: string) => Promise<boolean> }>({ events: [], prs: [] });
+// Chat is what the tags in a chat need from it: its session, its messages, its pull requests, and a way to send a message
+// to its agent, which a chat that takes no input has not.
+export const Chat = createContext<{ id?: string; events: Event[]; prs: PullRequest[]; send?: (text: string) => Promise<boolean> }>({ events: [], prs: [] });
 
 // What the views of the tags take from the chat around them: Markdown for text inside a tag, and the badge of a session.
 export type Ui = { Md: (p: { text: string; side: Side }) => preact.JSX.Element; SessionRef: (p: { id: string }) => preact.JSX.Element };
@@ -215,14 +215,57 @@ function PrRef({ tag }: { tag: Tag }) {
 }
 
 function FileRef({ tag }: { tag: Tag }) {
+  const { id } = useContext(Chat);
+  const [shown, setShown] = useState<{ path: string; text: string }>();
   const { path, line } = tag.attrs;
   if (!path) return <span>{tag.source}</span>;
   const at = line ? `${path}:${line}` : path;
+  const open = async (e: MouseEvent) => {
+    e.preventDefault();
+    if (!id) return;
+    try {
+      setShown(await api<{ path: string; text: string }>("GET", `/api/conversations/${id}/file?path=${encodeURIComponent(path)}`));
+    } catch (err) {
+      flash(`${(err as Error).message}: ${path}`);
+    }
+  };
   return (
-    <span class="kk-file mono" title={at}>
-      <i class="icon icon-file" />
-      {at}
-    </span>
+    <>
+      <a class="kk-file mono" href="#" title={at} onClick={open}>
+        <i class="icon icon-file" />
+        {at}
+      </a>
+      {shown && <FileViewer path={shown.path} text={shown.text} line={Number(line) || undefined} onClose={() => setShown(undefined)} />}
+    </>
+  );
+}
+
+// FileViewer shows a file of the session read-only, its line framed and in view, in a modal dialog that closes on Escape.
+function FileViewer({ path, text, line, onClose }: { path: string; text: string; line?: number; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    dialog.current!.showModal();
+    let gone = false;
+    let view: { dispose: () => void } | undefined;
+    import("./diff").then((m) => {
+      if (!gone) view = m.file(box.current!, path, text, line);
+    });
+    return () => {
+      gone = true;
+      view?.dispose();
+    };
+  }, [path, text, line]);
+  return (
+    <dialog ref={dialog} class="overlay viewer" aria-label={path} onClose={onClose} onClick={(e) => e.target === e.currentTarget && dialog.current!.close()}>
+      <Scope>
+        <div class="viewer-bar">
+          <span class="mono">{line ? `${path}:${line}` : path}</span>
+          <Button label="Close" icon="close" autofocus onClick={() => dialog.current!.close()} />
+        </div>
+      </Scope>
+      <div class="review-editor file-view" ref={box} />
+    </dialog>
   );
 }
 
