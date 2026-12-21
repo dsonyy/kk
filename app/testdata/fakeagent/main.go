@@ -37,6 +37,8 @@ var (
 	reverted bool
 	// Codex reports a session cleared with /clear only when its first turn starts.
 	cleared bool
+	// unreported is the source of a codex session start that no hook has reported yet.
+	unreported string
 	// turn keeps a turn the harness starts by itself, when a background task ends, apart from the user's turns.
 	turnMu sync.Mutex
 	// tasks are the background tasks of claude that are still running.
@@ -178,6 +180,11 @@ func openSession(fresh bool, source string) {
 	if mode == "claude" && fresh {
 		write(map[string]any{"type": "attachment"})
 	}
+	// Codex 0.179 reports a session it started or resumed only when its first turn starts.
+	if mode == "codex" && source != "clear" {
+		unreported = source
+		return
+	}
 	// Cursor CLI 2026.11 reports no session start when it resumes a chat.
 	if mode != "cursor-agent" || source != "resume" {
 		hook("SessionStart", map[string]any{"source": source})
@@ -257,6 +264,8 @@ func logArgs(args []string) {
 	}
 }
 
+var codexEvents = []string{"PreModelRequest", "PostModelRequest", "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact", "SessionStart", "SessionEnd", "UserPromptSubmit", "SubagentStart", "SubagentStop", "Stop", "Interrupt"}
+
 var codexHook = regexp.MustCompile(`^hooks\.(\w+)=.*command=("(?:[^"\\]|\\.)*")`)
 
 func parseArgs(args []string) (prompt string, resume bool) {
@@ -296,6 +305,11 @@ func parseArgs(args []string) (prompt string, resume bool) {
 			}
 		case a == "-c":
 			if m := codexHook.FindStringSubmatch(next()); m != nil {
+				// Codex 0.179 does not start with a hook it does not know.
+				if !slices.Contains(codexEvents, m[1]) {
+					fmt.Fprintf(os.Stderr, "Error: unknown configuration field `hooks.%s` for -c/--config. Use a dedicated flag or set the key in config.toml.\n", m[1])
+					os.Exit(1)
+				}
 				cmd, _ := strconv.Unquote(m[2])
 				hooks[m[1]] = []string{cmd}
 			}
@@ -595,6 +609,10 @@ func handle(prompt string) {
 	if cleared {
 		cleared = false
 		openSession(true, "clear")
+	}
+	if unreported != "" {
+		hook("SessionStart", map[string]any{"source": unreported})
+		unreported = ""
 	}
 	if reverted {
 		// Codex reloads a reverted thread and reports it at the start of the next turn.

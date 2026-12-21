@@ -46,9 +46,12 @@ var controls = map[string]struct {
 	// so a turn without tool calls looks idle and must stay interruptible. It also reports no session start when it
 	// resumes a chat, so a resumed agent counts as started.
 	blind bool
+	// late marks a harness that reports a session only when its first turn starts: Codex, started or resumed without
+	// a prompt, counts as started.
+	late bool
 }{
 	"claude": {interrupt: "Escape", reset: "/clear"},
-	"codex":  {interrupt: "Escape", reset: "/clear"},
+	"codex":  {interrupt: "Escape", reset: "/clear", late: true},
 	"cursor": {interrupt: "C-c", blind: true},
 }
 
@@ -94,14 +97,12 @@ func codexModels() []string {
 	}
 	data, _ := os.ReadFile(filepath.Join(codexHome(), "models_cache.json"))
 	json.Unmarshal(data, &cache)
-	var out []string
+	// The first is the model of the user's Codex configuration.
+	out := []string{""}
 	for _, m := range cache.Models {
 		if m.Visibility == "list" {
 			out = append(out, m.Slug)
 		}
-	}
-	if len(out) == 0 {
-		out = []string{""}
 	}
 	return out
 }
@@ -197,6 +198,10 @@ func (s *Server) command(c *Conversation, resume bool) ([]string, error) {
 	case "codex":
 		argv := []string{"codex", "--dangerously-bypass-hook-trust"}
 		for _, e := range hookEvents {
+			// Codex has no Notification hook, and from 0.179 it does not start with a hook it does not know.
+			if e == "Notification" {
+				continue
+			}
 			argv = append(argv, "-c", fmt.Sprintf(`hooks.%s=[{hooks=[{type="command",command=%q}]}]`, e, shellJoin([]string{s.bin, "hook", e})))
 		}
 		// Codex gives an MCP server none of its environment, so the conversation goes in the arguments.

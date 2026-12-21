@@ -419,7 +419,7 @@ func TestCodexConversation(t *testing.T) {
 	var hs []Harness
 	out, _ := exec.Command("curl", "-s", "--unix-socket", filepath.Join(e.home, "kk.sock"), "http://kk/api/harnesses").Output()
 	json.Unmarshal(out, &hs)
-	if len(hs) != 3 || hs[1].Name != "codex" || strings.Join(hs[1].Models, ",") != "gpt-test" {
+	if len(hs) != 3 || hs[1].Name != "codex" || strings.Join(hs[1].Models, ",") != ",gpt-test" {
 		t.Fatalf("harnesses: %s", out)
 	}
 	id := e.mustKK("new", "codex", "-m", "gpt-test", "-C", e.work, "hi codex")
