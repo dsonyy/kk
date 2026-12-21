@@ -3,7 +3,7 @@ import type * as preact from "preact";
 import { createContext, render } from "preact";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { sanitize } from "./sanitize";
 import { act, api, flash, harnessLabel, usageLabel, usageTitle, when, type Attachment, type Conversation, type Event, type Harness, type PastSession, type Repo, type Rewind } from "./api";
 import { Controls } from "./controls";
 import { DirField } from "./dirpicker";
@@ -84,7 +84,7 @@ function Markdown({ text, images = [], tasks, side = "agent" }: { text: string; 
   let parsed = mdCache.get(key);
   if (parsed === undefined) {
     const { text: md, tags } = parseTags(text, side);
-    let html = DOMPurify.sanitize(marked.parse(md, { async: false, gfm: true, breaks: true }) as string);
+    let html = sanitize(marked.parse(md, { async: false, gfm: true, breaks: true }) as string);
     if (images.length) {
       const box = document.createElement("template");
       box.innerHTML = html;
