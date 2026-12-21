@@ -1,4 +1,4 @@
-import DOMPurify from "dompurify";
+import { sanitize } from "./sanitize";
 import { marked } from "marked";
 import { createPortal } from "preact/compat";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -705,7 +705,7 @@ function ThreadView({ c, t, gone, onNote }: { c: Conversation; t: Thread; gone: 
             <b>{FROM[m.from]}</b>
             <span>{when(m.time)}</span>
           </div>
-          <div class="md" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(marked.parse(m.text, { async: false, gfm: true, breaks: true }) as string) }} />
+          <div class="md" dangerouslySetInnerHTML={{ __html: sanitize(marked.parse(m.text, { async: false, gfm: true, breaks: true }) as string) }} />
         </div>
       ))}
       {waiting && <p class="note">The review agent is answering…</p>}

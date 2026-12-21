@@ -308,6 +308,11 @@ func (s *Server) guard(next http.Handler) http.Handler {
 					return
 				}
 			}
+			// A form, a link's ping or a beacon from kk's own page passes the origin check; only the page's script writes.
+			if m := r.Header.Get("Sec-Fetch-Mode"); m != "" && m != "cors" && m != "same-origin" {
+				http.Error(w, "request from a form or a link refused", http.StatusForbidden)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
