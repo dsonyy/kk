@@ -561,7 +561,8 @@ func (s *Server) launch(c *Conversation, resume bool, prompt string) error {
 	if !h.Hooks {
 		c.Status = statusWorking
 	}
-	if resume && controls[c.Harness].blind {
+	ct := controls[c.Harness]
+	if resume && ct.blind || ct.late && (resume && prompt == "" || !resume && c.Prompt == "") {
 		c.Status = statusIdle
 	}
 	c.Attention, c.Sleeping = "", false
