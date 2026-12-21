@@ -687,6 +687,9 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .check input:checked { background: var(--text); box-shadow: inset 0 0 0 3px var(--bg); }
 .check:has(:disabled) { color: var(--text-dim); }
 .check input:disabled { border-color: var(--line); }
+.check input[type="radio"] { border-radius: 50%; }
+.check:hover input:enabled { border-color: var(--text); }
+.check input:focus-visible { outline-offset: 2px; }
 .settings .row { display: flex; justify-content: flex-end; gap: 8px; position: sticky; bottom: 0; padding: 12px 0 20px; background: var(--bg); }
 .settings table { border-collapse: collapse; font-size: 13px; }
 .settings td { padding: 3px 16px 3px 0; }
@@ -913,6 +916,9 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 .kk-own .md { font-size: 13px; line-height: 1.5; color: var(--text-dim); }
 .kk-file { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 0 5px; border: 1px solid var(--line); font-size: .85em; line-height: 1.5; vertical-align: baseline; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kk-file .icon { flex: none; width: 11px; height: 11px; }
+.md a.kk-file { color: inherit; text-decoration: none; }
+.md a.kk-file:hover { border-color: var(--text-dim); }
+.file-view { align-self: stretch; border: 1px solid var(--line); background: var(--bg); }
 .md .kk-pr { display: inline-flex; max-width: min(100%, 360px); font-size: .9em; line-height: 1.4; vertical-align: baseline; text-decoration: none; }
 .kk-quote-text { color: var(--read-text); white-space: pre-wrap; }
 .kk-quote > .kk-head { margin-bottom: 4px; }

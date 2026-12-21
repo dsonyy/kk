@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -603,4 +604,48 @@ func (s *Server) prHead(root string, p PullRequest) (string, error) {
 type prHeadTry struct {
 	commit string
 	tried  time.Time
+}
+
+// handleFile returns the text of a file in the session's directory, for a file tag in the chat. The path is relative to
+// that directory or absolute inside it; the file is opened through os.Root, which refuses "..", and links, that lead out.
+func (s *Server) handleFile(r *http.Request) (any, error) {
+	c, err := s.conv(r)
+	if err != nil {
+		return nil, err
+	}
+	notFound := fail(404, "File not found")
+	path := r.URL.Query().Get("path")
+	if filepath.IsAbs(path) {
+		// The directory may be named through a link, such as /tmp for /private/tmp on macOS.
+		real, _ := filepath.EvalSymlinks(c.Dir)
+		for _, dir := range []string{c.Dir, real} {
+			if rel, err := filepath.Rel(dir, path); err == nil && filepath.IsLocal(rel) {
+				path = rel
+				break
+			}
+		}
+	}
+	root, err := os.OpenRoot(c.Dir)
+	if err != nil {
+		return nil, notFound
+	}
+	defer root.Close()
+	f, err := root.Open(path)
+	if err != nil {
+		return nil, notFound
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, notFound
+	} else if st.Size() > reviewMax {
+		return nil, fail(413, "The file is too large to show")
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, notFound
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return nil, fail(415, "The file is not text")
+	}
+	return map[string]string{"path": path, "text": string(data)}, nil
 }

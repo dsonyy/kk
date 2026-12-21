@@ -1313,7 +1313,7 @@ function ConversationView({ c, reload, side, onHide, pinned, onPin, of, onShow, 
     <Tag class={onPin && !pinned ? "conversation unpinned" : "conversation"} id={`panel-${c.id}`} onInput={(e) => (e.target as HTMLTextAreaElement).closest(".composer") && (e.target as HTMLTextAreaElement).value && onAcknowledge?.()} data-scope={side ? "coordinator" : `conversation-${c.id}`} style={width ? { flex: `0 0 ${width}px` } : undefined}>
       {onWidth && <ColumnResize onWidth={onWidth} />}
       <Scope>
-       <Chat.Provider value={{ events: c.events, prs: c.prs ?? [], send: sub ? undefined : (text) => send(text, []) }}>
+       <Chat.Provider value={{ id: c.id, events: c.events, prs: c.prs ?? [], send: sub ? undefined : (text) => send(text, []) }}>
         <header class="conv-head">
           {onPin && (
             <button
