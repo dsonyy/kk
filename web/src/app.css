@@ -606,6 +606,7 @@ button.session-ref:hover { border-color: var(--read-strong); color: var(--read-s
 /* A table keeps the bar of a diagram, and opens over the page, where it scrolls both ways under its header. */
 .md .table-host { margin: 0 0 12px; }
 .table-frame { margin: 0; border: 1px solid var(--line); background: var(--read-bg); }
+.msg.user .table-frame { background: var(--user-bg); }
 .table-frame table { margin: 0; padding: 0 12px; }
 .table-viewer .table-scroll { flex: 1; min-height: 0; align-self: stretch; overflow: auto; padding: 0 12px 12px; background: var(--read-bg); border: 1px solid var(--line); }
 .table-viewer table { display: table; margin: 0; border-collapse: separate; border-spacing: 0; }
