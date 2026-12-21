@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -84,6 +85,29 @@ func TestParseRealCodexTranscript(t *testing.T) {
 	}
 	if tail.Context != 17806 {
 		t.Fatalf("context %d", tail.Context)
+	}
+}
+
+// Lines of a rollout of Codex 0.165: a web search, a tool of an MCP server, a page it opened and a tool of its own.
+func TestParseCodexToolItems(t *testing.T) {
+	tail := readFixture(t, "testdata/codex-tools.jsonl", parseCodex)
+	want := []Event{
+		{Tool: "WebSearch", Input: "site.learn.chatgpt.com scheduled tasks", Output: "Scheduled tasks in ChatGPT | OpenAI Help Center\nhttps://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt\n\nScheduled tasks | ChatGPT Learn\nhttps://learn.chatgpt.com/docs/automations?trk=article-ssr-frontend-pulse_little-text-block"},
+		{Tool: "mcp__codex_apps__plugin_management.search_plugins", Input: "Slack Gmail", Output: "Action completed."},
+		{Tool: "WebFetch", Input: "https://learn.chatgpt.com/docs/automations", Output: "Scheduled tasks | ChatGPT Learn\nhttps://learn.chatgpt.com/docs/automations"},
+		{Tool: "clock.sleep"},
+	}
+	if len(tail.Events) != len(want) {
+		t.Fatalf("events: %+v", tail.Events)
+	}
+	for i, w := range want {
+		got := tail.Events[i]
+		if got.Kind != kindTool || got.Tool != w.Tool || got.Input != w.Input || got.Output != w.Output || got.Failed {
+			t.Fatalf("event %d: got %+v, want %+v", i, got, w)
+		}
+	}
+	if d := tail.Events[3].Detail; !strings.Contains(d, `"durationMs": 1000`) {
+		t.Fatalf("detail of the sleep: %q", d)
 	}
 }
 
