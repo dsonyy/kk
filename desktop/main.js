@@ -4,6 +4,9 @@ const fs = require("fs");
 const http = require("http");
 const os = require("os");
 const path = require("path");
+const { promisify } = require("util");
+
+const run = promisify(execFile);
 
 let config = {};
 try {
@@ -59,16 +62,28 @@ function local(url) {
   }
 }
 
+// openLink opens an address in the user's browser. macOS hands it to any running copy of that browser, also to a headless
+// one that some tool started, where nobody sees the page. A new copy passes it on to the one with the user's windows.
+async function openLink(url) {
+  if (mac && /^https?:/.test(url)) {
+    const { path: browser } = await app.getApplicationInfoForProtocol(url);
+    const { stdout } = await run("ps", ["-axww", "-o", "command="], { maxBuffer: 1 << 26 });
+    const headless = stdout.split("\n").some((line) => line.startsWith(`${browser}/Contents/MacOS/`) && line.includes(" --headless"));
+    if (headless) return run("open", ["-na", browser, "--args", url]);
+  }
+  return shell.openExternal(url);
+}
+
 // policy keeps a page of kk on kk: any other address opens in the user's browser.
 function policy(contents) {
   contents.on("will-navigate", (e, url) => {
     if (local(url) || url.startsWith("data:")) return;
     e.preventDefault();
-    shell.openExternal(url);
+    openLink(url);
   });
   contents.setWindowOpenHandler(({ url }) => {
     if (local(url)) return { action: "allow", overrideBrowserWindowOptions: { autoHideMenuBar: true, backgroundColor: "#000" } };
-    shell.openExternal(url);
+    openLink(url);
     return { action: "deny" };
   });
   // A frame in kk's page holds an agent's HTML (kk:html) and stays on what kk gave it, so it cannot carry what it holds out.

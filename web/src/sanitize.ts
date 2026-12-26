@@ -8,6 +8,13 @@ const config = {
   FORBID_ATTR: ["style", "ping", "action", "form", "formaction", "formmethod", "formenctype", "formtarget", "background"],
 };
 
+// A link out of kk leaves kk's page where it is: a new tab in a browser, the user's browser in the app.
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (!/^(https?:)?\/\//i.test(node.getAttribute("href") ?? "") || node.nodeName !== "A") return;
+  node.setAttribute("target", "_blank");
+  node.setAttribute("rel", "noreferrer");
+});
+
 export function sanitize(html: string): string {
   const clean = DOMPurify.sanitize(html, config);
   if (!clean.includes("<input")) return clean;
